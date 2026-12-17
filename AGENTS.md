@@ -1,0 +1,10 @@
+- Read docs/DESIGN.md before changing src/. If the design and a request disagree, say so and ask.
+- Node runs the .ts files directly. Use only syntax that can be erased: no enums, no parameter properties.
+- Run `npm run check` before saying a task is done.
+- One test file per source file, in test/. New code needs at least 80% coverage, or SonarQube's gate fails.
+- Never add a dependency without asking. Never install anything from the @omega scope.
+- Plain code decides what counts. A model's answer never sets a verdict, a count or a status.
+- Tests never call the network, the real Tirion or the real SonarQube.
+- Never print, log or commit a token.
+- Work on a branch, never on main. Small commits, one logical step each, with a one-line imperative message.
+- Every change reaches main through a pull request. Descriptions are short and plain, with the template filled in.
