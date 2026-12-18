@@ -54,8 +54,14 @@ function resetTime(message: string): Date | undefined {
   const wait = /\bresets? in\s+((?:\d+\s*(?:days?|hours?|minutes?|seconds?|[dhms])\b\s*)+)/i.exec(message);
   if (!wait) return undefined;
   const seconds: Record<string, number> = { d: 86400, h: 3600, m: 60, s: 1 };
-  const delay = Array.from(wait[1].matchAll(/(\d+)\s*([dhms])/gi), ([, count, unit]) => Number(count) * seconds[unit.toLowerCase()]);
-  return new Date(Date.now() + delay.reduce((sum, value) => sum + value, 0) * 1000);
+  // The wait expression already checked the grammar. Tokenize numbers and
+  // units separately so a failed suffix never retries at every digit.
+  const parts = wait[1].match(/\d+|[a-z]+/gi)!;
+  let delay = 0;
+  for (let index = 0; index < parts.length; index += 2) {
+    delay += Number(parts[index]) * seconds[parts[index + 1][0].toLowerCase()];
+  }
+  return new Date(Date.now() + delay * 1000);
 }
 
 function record(value: unknown): Record<string, unknown> {

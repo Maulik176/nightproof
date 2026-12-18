@@ -126,6 +126,10 @@ it("keeps the checkout and never signals if process inspection fails", async () 
   vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
   try {
     await expect(sweepCopies(target, night)).rejects.toThrow("Cannot read the process group table");
+    await writeFile(join(bin, "ps"), "#!/bin/sh\nprintf '12x 1 0 S start\\n'\n");
+    await expect(sweepCopies(target, night)).rejects.toThrow("Cannot read the process group table");
+    await writeFile(join(bin, "ps"), `#!/bin/sh\nprintf '${" ".repeat(30_000)}1 1 0 S\\n'\n`);
+    await expect(sweepCopies(target, night)).rejects.toThrow("Cannot read the process group table");
     await writeFile(join(bin, "ps"), "#!/bin/sh\nprintf '1 1 0 S start\\n'\n");
     await expect(sweepCopies(target, night)).rejects.toThrow("Incomplete process group table");
     expect(kill).not.toHaveBeenCalled();

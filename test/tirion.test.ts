@@ -55,19 +55,27 @@ it.each([
   ["limit resets at 2027-01-01T15:30:00Z", new Date("2027-01-01T15:30:00Z")],
   ['limit {"resets_at":1798817400}', new Date(1798817400000)],
   ["limit", undefined],
+  ["limit resets in 12fortnights", undefined],
+  ["limit resets in 1h2m", undefined],
 ])("reports plan limit: %s", async (prompt, resetAt) => {
   const error = await setup(prompt).brain.generate(request).catch((err: unknown) => err);
   expect(error).toBeInstanceOf(PlanLimitError);
   expect(error).toHaveProperty("resetAt", resetAt);
 });
 
-it("uses a relative reset when the provider gives a wait", async () => {
+it.each([
+  ["1h 2m", 3720000],
+  ["1 day 2 hours 3 minutes 4 seconds", 93784000],
+  ["2 D 0 HOURS 5 m 6 S", 173106000],
+  ["0 seconds", 0],
+  ["1h not a duration 99m", 3600000],
+])("uses a relative reset when the provider gives a wait: %s", async (wait, delay) => {
   const start = Date.now();
-  const error = await setup("limit resets in 1h 2m").brain.generate(request).catch((err: unknown) => err);
+  const error = await setup(`limit resets in ${wait}`).brain.generate(request).catch((err: unknown) => err);
   expect(error).toBeInstanceOf(PlanLimitError);
   const time = (error as PlanLimitError).resetAt!.getTime();
-  expect(time).toBeGreaterThanOrEqual(start + 3720000);
-  expect(time).toBeLessThanOrEqual(Date.now() + 3720000);
+  expect(time).toBeGreaterThanOrEqual(start + delay);
+  expect(time).toBeLessThanOrEqual(Date.now() + delay);
 });
 
 it("distinguishes connection loss, malformed output, incomplete work and an abrupt death", async () => {

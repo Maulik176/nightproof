@@ -70,9 +70,12 @@ async function members(): Promise<Member[]> {
   // No command lines: use PID + start time as identity, never the worker name.
   const { stdout } = await run("ps", ["-A", "-o", "pid=,pgid=,uid=,stat=,lstart="], options);
   const rows = stdout.trim().split("\n").map((line) => {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/.exec(line);
-    if (!match) throw new Error("Cannot read the process group table.");
-    const [, pid, pgid, uid, state, start] = match;
+    const fields = Array.from(line.matchAll(/\S+/g));
+    if (fields.length < 5 || !fields.slice(0, 3).every(field => /^\d+$/.test(field[0]))) {
+      throw new Error("Cannot read the process group table.");
+    }
+    const [pid, pgid, uid, state] = fields.map(field => field[0]);
+    const start = line.slice(fields[4].index);
     return { pid: Number(pid), pgid: Number(pgid), uid: Number(uid), key: `${pid}/${start}`, zombie: state.startsWith("Z") };
   });
   if (!rows.some((p) => p.pid === process.pid)) throw new Error("Incomplete process group table.");
