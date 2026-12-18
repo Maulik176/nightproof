@@ -1,0 +1,197 @@
+import { spawn } from "node:child_process";
+import type { NightproofConfig } from "../config.ts";
+import { cleanEnvironment } from "../environment.ts";
+
+type Kind = "related" | "full" | "file";
+type Result = { state: "passed" | "failed"; ms: number; output: string; reason?: string; compileError?: boolean };
+export const INITIAL_TEST_TIMEOUT_MS = 600_000;
+const graceMs = 5_000;
+export class TestCommandError extends Error { override name = "TestCommandError"; }
+const cancelled = () => new DOMException("Test run cancelled", "AbortError");
+const running = new Set<{ stop(): Promise<void>; done: Promise<Result> }>();
+
+/** Cancel every active target run and wait until its process group and pipes are cleaned up. */
+export async function stopRunningTests(): Promise<void> {
+  const active = [...running];
+  await Promise.all(active.map(run => run.stop()));
+  await Promise.allSettled(active.map(run => run.done));
+}
+const maxCharacters = 32_768;
+const maxLines = 100;
+
+// This is word splitting, not a shell: no expansion, pipelines or redirection.
+function words(command: string): string[] {
+  if (typeof command !== "string" || /[\0\r\n]/.test(command)) throw new Error("Invalid test command.");
+  const result: string[] = [];
+  let word = "", quote = "", started = false;
+  for (let index = 0; index < command.length; index++) {
+    const char = command[index];
+    if (char === "\\" && quote !== "'") {
+      if (++index === command.length) throw new Error("Incomplete escape in test command.");
+      word += command[index];
+      started = true;
+    } else if (quote) {
+      if (char === quote) quote = "";
+      else word += char;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      started = true;
+    } else if (/\s/.test(char)) {
+      if (started) result.push(word);
+      word = "";
+      started = false;
+    } else {
+      if ("|&;<>()`$".includes(char)) throw new Error("Shell syntax is not supported in test commands.");
+      word += char;
+      started = true;
+    }
+  }
+  if (quote) throw new Error("Unclosed quote in test command.");
+  if (started) result.push(word);
+  if (!result[0]) throw new Error("Missing test executable.");
+  return result;
+}
+
+function invocation(command: string, kind: Kind, file: string): string[] {
+  const args = words(command);
+  let placeholders = 0;
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (arg === "{file}" && index > 0) {
+      if (typeof file !== "string" || !file || file.includes("\0")) throw new Error("Invalid test file.");
+      placeholders++;
+      args[index] = file;
+    } else if (/[{}]/.test(arg)) {
+      throw new Error("Use {file} only as a standalone test argument.");
+    }
+  }
+  if (placeholders > 1 || (kind !== "full" && placeholders !== 1)) {
+    throw new Error("File test commands need exactly one standalone {file} argument.");
+  }
+  return args;
+}
+
+function tail(text: string): string {
+  const lines = text.slice(-maxCharacters).split("\n");
+  // A trailing newline terminates the last line; it is not an extra line.
+  const count = lines.at(-1) === "" ? maxLines + 1 : maxLines;
+  return lines.slice(-count).join("\n");
+}
+
+// Vitest's failed-suite framing plus compiler diagnostics, not a test's assertion text.
+// This is evidence from the runner, not a substitute for validating the changed source.
+function compilationFailure(output: string): boolean {
+  return /(?:^|\n)[^\n]*Failed Suites\s+\d+/.test(output)
+    && /(?:^|\n)(?:Error: Transform failed with \d+ errors?:|(?:SyntaxError|RollupError): (?:Unexpected|Parse failure|Expected|Invalid))/.test(output);
+}
+
+/** Run the target's configured command in its own process group; only a zero exit passes. */
+export async function runTests(copy: string, commands: NightproofConfig["tests"], kind: Kind, file: string,
+  options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Result> {
+  if (options.signal?.aborted) throw cancelled();
+  const timeoutMs = options.timeoutMs ?? INITIAL_TEST_TIMEOUT_MS;
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2**31 - 1) throw new TestCommandError("Invalid test time limit.");
+  let args: string[];
+  try {
+    if (!["related", "full", "file"].includes(kind)) throw new Error("Invalid test command kind.");
+    args = invocation(commands[kind], kind, file);
+  } catch {
+    // Never echo configured commands, paths or underlying errors: they can contain credentials.
+    throw new TestCommandError("Invalid test command configuration.");
+  }
+  const started = performance.now();
+  let child: ReturnType<typeof spawn>;
+  try {
+    child = spawn(args[0], args.slice(1), { cwd: copy, detached: true, shell: false,
+      env: cleanEnvironment(), stdio: ["ignore", "pipe", "pipe"] });
+  } catch { throw new TestCommandError("Unable to execute test command."); }
+  let output = "", compilerOutput = "";
+  let compileError = false, timedOut = false, aborted = false;
+  let commandError: TestCommandError | undefined;
+  let cleanup: Promise<void> | undefined;
+  let pipesClosed = false;
+  const append = (text: string) => {
+    output = tail(output + text);
+    // Retain diagnostic recognition across chunks, without growing the output buffer.
+    compilerOutput = tail(compilerOutput + text).replace(/\x1b\[[0-9;]*m/g, "");
+    compileError ||= compilationFailure(compilerOutput);
+  };
+  const groupExists = () => {
+    if (!child.pid) return false;
+    try { process.kill(-child.pid, 0); return true; }
+    catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+  };
+  const signalGroup = (signal: NodeJS.Signals) => {
+    if (!child.pid) return;
+    try { process.kill(-child.pid, signal); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
+        commandError = new TestCommandError("Unable to stop test process group.");
+        child.kill(signal);
+      }
+    }
+  };
+  const closePipes = () => { child.stdout?.destroy(); child.stderr?.destroy(); };
+  function terminate(): Promise<void> {
+    // Keep escalation alive even when the group leader exits before its descendants.
+    cleanup ??= Promise.resolve().then(async () => {
+      if (!groupExists()) return;
+      signalGroup("SIGTERM");
+      const deadline = performance.now() + graceMs;
+      while (groupExists() && performance.now() < deadline) {
+        await new Promise<void>(done => setTimeout(done, Math.min(25, Math.max(1, deadline - performance.now()))));
+      }
+      if (groupExists()) {
+        signalGroup("SIGKILL");
+        // Escaped descendants can retain inherited descriptors. Never wait forever on EOF.
+        closePipes();
+      }
+    });
+    return cleanup;
+  }
+  const stop = () => { aborted = true; return terminate(); };
+  const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(done => {
+    child.once("error", () => {
+      commandError = new TestCommandError("Unable to execute test command.");
+      void terminate();
+      done({ code: null, signal: null });
+    });
+    child.once("exit", (code, signal) => done({ code, signal }));
+  });
+  const closed = new Promise<void>(done => { child.once("close", () => { pipesClosed = true; done(); }); });
+  for (const stream of [child.stdout, child.stderr]) {
+    stream!.setEncoding("utf8").on("data", append).on("error", () => {
+      commandError = new TestCommandError("Unable to read test command output.");
+      void terminate();
+    });
+  }
+  const timeout = setTimeout(() => { timedOut = true; void terminate(); }, timeoutMs);
+  const abort = () => { void stop(); };
+  options.signal?.addEventListener("abort", abort, { once: true });
+  // Also cover an abort that happened during synchronous setup.
+  if (options.signal?.aborted) abort();
+  let pipeDeadline: NodeJS.Timeout | undefined;
+  const done = (async (): Promise<Result> => {
+    try {
+      const { code, signal } = await ended;
+      await terminate();
+      if (!pipesClosed) {
+        pipeDeadline = setTimeout(closePipes, graceMs);
+        await closed;
+      }
+      if (aborted) throw cancelled();
+      if (commandError) throw commandError;
+      if (timedOut) return { state: "failed", ms: performance.now() - started, output, reason: "the tests never finished" };
+      if (!output && code !== 0) append(signal ? `Test command stopped by ${signal}.` : `Test command exited with code ${code}.`);
+      return { state: code === 0 && signal === null ? "passed" : "failed", ms: performance.now() - started, output,
+        ...(code !== 0 && compileError ? { compileError: true } : {}) };
+    } finally {
+      clearTimeout(timeout);
+      clearTimeout(pipeDeadline);
+      options.signal?.removeEventListener("abort", abort);
+    }
+  })();
+  const active = { stop, done };
+  running.add(active);
+  try { return await done; } finally { running.delete(active); }
+}

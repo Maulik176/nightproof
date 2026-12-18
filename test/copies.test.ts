@@ -117,21 +117,22 @@ it("cleans partial worktrees if the dependencies cannot be linked", async () => 
   expect(await git("worktree", "list", "--porcelain")).not.toContain(join(night, "copies"));
 });
 
-it("keeps the checkout and never signals if process inspection fails", async () => {
+it.each(["sweep", "remove"] as const)("%s keeps the checkout and never signals if process inspection fails", async (action) => {
   const copy = await createCopy(target, night, "referee");
+  const cleanup = () => action === "sweep" ? sweepCopies(target, night) : removeCopy(target, night, copy);
   const kill = vi.spyOn(process, "kill");
   const bin = join(directory, "bin");
   await mkdir(bin);
   await writeFile(join(bin, "ps"), "#!/bin/sh\nprintf 'truncated row\\n'\n", { mode: 0o700 });
   vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
   try {
-    await expect(sweepCopies(target, night)).rejects.toThrow("Cannot read the process group table");
+    await expect(cleanup()).rejects.toThrow("Cannot read the process group table");
     await writeFile(join(bin, "ps"), "#!/bin/sh\nprintf '12x 1 0 S start\\n'\n");
-    await expect(sweepCopies(target, night)).rejects.toThrow("Cannot read the process group table");
+    await expect(cleanup()).rejects.toThrow("Cannot read the process group table");
     await writeFile(join(bin, "ps"), `#!/bin/sh\nprintf '${" ".repeat(30_000)}1 1 0 S\\n'\n`);
-    await expect(sweepCopies(target, night)).rejects.toThrow("Cannot read the process group table");
+    await expect(cleanup()).rejects.toThrow("Cannot read the process group table");
     await writeFile(join(bin, "ps"), "#!/bin/sh\nprintf '1 1 0 S start\\n'\n");
-    await expect(sweepCopies(target, night)).rejects.toThrow("Incomplete process group table");
+    await expect(cleanup()).rejects.toThrow("Incomplete process group table");
     expect(kill).not.toHaveBeenCalled();
     expect(await readFile(join(copy, "source"), "utf8")).toBe("committed\n");
   } finally {
@@ -157,12 +158,12 @@ it("rechecks a vanished signal target before retrying the verified worker", asyn
   expect(kill.mock.calls).toEqual([[child.pid, "SIGTERM"], [child.pid, "SIGTERM"]]);
 });
 
-it("retains the copy if signalling a verified worker is refused", async () => {
+it.each(["sweep", "remove"] as const)("%s retains the copy if signalling a verified worker is refused", async (action) => {
   const copy = await createCopy(target, night, "writer");
   const child = await worker(copy);
   const denied = Object.assign(new Error("Cannot signal worker"), { code: "EPERM" });
   const kill = vi.spyOn(process, "kill").mockImplementationOnce(() => { throw denied; });
-  await expect(sweepCopies(target, night)).rejects.toBe(denied);
+  await expect(action === "sweep" ? sweepCopies(target, night) : removeCopy(target, night, copy)).rejects.toBe(denied);
   expect(kill.mock.calls).toEqual([[child.pid, "SIGTERM"]]);
   expect(await readFile(join(copy, "source"), "utf8")).toBe("committed\n");
 });
@@ -203,6 +204,49 @@ it("stops an orphan by its cwd, escalates after grace, and spares outside member
   expect(await readdir(join(night, "copies"))).toEqual([]);
 }, 45_000);
 
+it("removeCopy stops nested workers and a stubborn orphan without touching sibling copies or outside processes", async () => {
+  const copy = await createCopy(target, night, "referee");
+  const nested = join(copy, "nested");
+  await mkdir(nested);
+  const sibling = await createCopy(target, night, "writer");
+  const siblingWorker = await worker(sibling);
+  const prefixSibling = `${copy}-sibling`;
+  await mkdir(prefixSibling);
+  const outside = await worker(prefixSibling);
+  const mixed = await worker(nested);
+  const script = `process.on('SIGTERM', () => require('node:fs').writeFileSync('term', 'received'));
+    require('node:fs').writeSync(1, String(process.pid)); require('node:fs').closeSync(1); setTimeout(() => {}, 30_000)`;
+  const parent = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(script)}],
+    {detached:true, stdio:['ignore', 1, 'ignore']}).unref()`;
+  const orphan = Number((await exec(process.execPath, ["-e", parent], { cwd: nested })).stdout.trim());
+  expect(orphan).toBeGreaterThan(1);
+  const kill = vi.spyOn(process, "kill");
+  try {
+    const started = performance.now();
+    const removed = removeCopy(target, night, copy);
+    await Promise.all([removed, vi.waitFor(async () => {
+      expect(await readFile(join(nested, "term"), "utf8")).toBe("received");
+      expect(await readFile(join(copy, "source"), "utf8")).toBe("committed\n");
+    }, { timeout: 10_000 })]);
+    expect(performance.now() - started).toBeGreaterThanOrEqual(5_000);
+    expect(kill).toHaveBeenCalledWith(-orphan, "SIGTERM");
+    expect(kill).toHaveBeenCalledWith(-orphan, "SIGKILL");
+    expect(kill).toHaveBeenCalledWith(mixed.pid, "SIGTERM");
+    expect(kill.mock.calls.every(([pid]) => pid === -orphan || pid === mixed.pid)).toBe(true);
+    await expect(access(copy)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(join(sibling, "source"), "utf8")).toBe("committed\n");
+    expect(await git("worktree", "list", "--porcelain")).toContain(sibling);
+    expect(await git("worktree", "list", "--porcelain")).not.toContain(copy);
+    for (const child of [siblingWorker, outside]) {
+      expect(child.exitCode).toBeNull();
+      expect(child.signalCode).toBeNull();
+      expect(process.kill(child.pid!, 0)).toBe(true);
+    }
+  } finally {
+    try { process.kill(orphan, "SIGKILL"); } catch { /* Already reaped. */ }
+  }
+}, 45_000);
+
 async function workerGroup(copy: string) {
   const script = `require('node:child_process').spawn(process.execPath,
     ['-e', "console.log(process.pid); setTimeout(() => {}, 30_000)"], {stdio: ['ignore', 1, 'ignore']});
@@ -233,11 +277,11 @@ it("signals a wholly in-scope group once and counts both workers", async () => {
   expect(kill.mock.calls).toEqual([[-leader.pid!, "SIGTERM"]]);
 }, 15_000);
 
-it("revalidates cwd before SIGKILL and keeps a copy if its worker is still alive outside", async () => {
+it.each(["sweep", "remove"] as const)("%s revalidates cwd before SIGKILL and keeps a copy if its worker is still alive outside", async (action) => {
   const copy = await createCopy(target, night, "writer");
   const mover = await worker(copy, "process.on('SIGTERM', () => process.chdir('../..'))");
   const kill = vi.spyOn(process, "kill");
-  await expect(sweepCopies(target, night)).rejects.toThrow("retaining project copies");
+  await expect(action === "sweep" ? sweepCopies(target, night) : removeCopy(target, night, copy)).rejects.toThrow("retaining project copies");
   expect(kill).toHaveBeenCalledWith(mover.pid, "SIGTERM");
   expect(kill.mock.calls.every(([, signal]) => signal !== "SIGKILL")).toBe(true);
   expect(await readFile(join(copy, "source"), "utf8")).toBe("committed\n");

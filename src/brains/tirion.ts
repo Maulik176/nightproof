@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import type { JsonObject, ModelProvider, ModelRequest, ModelResponse, ModelUsage, Sandbox, SandboxCommandResult, SandboxRunCommand } from "@future-agi/omega-core";
 import { CommandSubagentRunner, type SubagentRunResult } from "@future-agi/omega-core/subagents";
 import type { RunLog } from "../log.ts";
+import { cleanEnvironment } from "../environment.ts";
 
 type Log = Pick<RunLog, "append">;
 export interface PreparedTirionRun {
@@ -42,7 +43,7 @@ export async function deleteTirionSessions(night: string, ids: readonly string[]
   if (!ids.length) return;
   if (!ids.every(id => sessionIdPattern.test(id))) throw new Error("Invalid Tirion session id");
   await promisify(execFile)(command, ["sessions", "delete", "--yes", ...ids], {
-    env: { ...process.env, TIRION_SESSION_STORAGE_DIR: sessionsDir(night) },
+    env: cleanEnvironment({ TIRION_SESSION_STORAGE_DIR: sessionsDir(night) }),
   });
 }
 
@@ -99,7 +100,7 @@ const graceMs = 5_000;
 // Here Tirion gets its full grace period, and its result-json and real exit code survive.
 async function runDetached(cmd: SandboxRunCommand, onFirstLine: (line: string) => Promise<void>): Promise<SandboxCommandResult> {
   if (cmd.signal?.aborted) return { exitCode: 143, stdout: "", stderr: "", timedOut: false, cancelled: true };
-  const child = spawn(cmd.command, cmd.args, { cwd: cmd.cwd, detached: true, stdio: "pipe", env: { ...process.env, ...cmd.env } });
+  const child = spawn(cmd.command, cmd.args, { cwd: cmd.cwd, detached: true, stdio: "pipe", env: cleanEnvironment(cmd.env) });
   let timedOut = false;
   let escalation: NodeJS.Timeout | undefined;
   function terminate() {
@@ -217,7 +218,7 @@ export function createTirionBrain(id: string, prepare: Prepare, command = "tirio
 }
 
 /** Install once at the program boundary; dispose on normal exit. Not a side effect of importing a provider. */
-export function installTirionShutdown(brains: readonly TirionBrain[], log: Log): () => void {
+export function installTirionShutdown(brains: readonly TirionBrain[], log: Log, stopTests?: () => Promise<void>): () => void {
   const signals = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
   let stopping = false;
   function dispose() { for (const signal of signals) process.off(signal, handle); }
@@ -225,8 +226,12 @@ export function installTirionShutdown(brains: readonly TirionBrain[], log: Log):
     if (stopping) return;
     stopping = true;
     const stopped = brains.map(brain => brain.stop());
+    const testsStopped = stopTests?.() ?? Promise.resolve();
     const exitCode = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 }[signal];
-    void waitForGrace([...stopped, log.append({ event: "shutdown", message: `Stopping Tirion on ${signal}` })]).then(() => {
+    // Target cleanup owns a TERM grace period and must finish its KILL/pipe cleanup,
+    // rather than racing the equally long deadline used for model shutdown/logging.
+    void Promise.all([Promise.allSettled([testsStopped]),
+      waitForGrace([...stopped, log.append({ event: "shutdown", message: `Stopping Tirion on ${signal}` })])]).then(() => {
       dispose();
       process.exit(exitCode);
     });

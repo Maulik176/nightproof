@@ -1,0 +1,25 @@
+{
+  "target": {
+    "folder": "../nightproof-hono",
+    "repository": "Maulik176/nightproof-hono"
+  },
+  "tests": {
+    "related": "node_modules/.bin/vitest related {file} --run --config vitest.nightproof.config.ts",
+    "full": "node_modules/.bin/vitest run --config vitest.nightproof.config.ts",
+    "file": "node_modules/.bin/vitest run --config vitest.nightproof.config.ts {file}"
+  },
+  "closingTime": "06:30",
+  "bugsPerFile": 15,
+  "maxRounds": 3,
+  "models": {
+    "everyday": "gpt-6.1-terra",
+    "stronger": "gpt-6.2-astra",
+    "providerProfile": "chatgpt"
+  },
+  "tirionTimeoutSeconds": 600,
+  "sonarqube": {
+    "projectKey": "Maulik176_nightproof-hono",
+    "organisation": "maulik176",
+    "url": "https://sonarcloud.io"
+  }
+}
