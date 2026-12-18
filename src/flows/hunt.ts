@@ -2,11 +2,13 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AgentWorkflowRunner, createHandoffReceipt, OmegaRuntime, ProviderRegistry,
-  type AgentWorkflow, type AgentWorkflowCheckpoint } from "@future-agi/omega-core";
+  type AgentWorkflow, type AgentWorkflowCheckpoint, type ModelProvider } from "@future-agi/omega-core";
 import { safeWriteFile } from "../files.ts";
 import { breakerAgent, createBreakerBrain, type BreakerOptions } from "../agents/breaker.ts";
 import { createRefereeBrain, refereeAgent, type HuntResult } from "../agents/referee.ts";
 import { installTirionShutdown } from "../brains/tirion.ts";
+import { errorDetails } from "../errors.ts";
+import { stopRunningTests } from "../tests/vitest.ts";
 
 export const huntWorkflow: AgentWorkflow = {
   id: "hunt", name: "Hunt", entryNodeIds: ["breaker"], outputNodeId: "referee",
@@ -28,7 +30,16 @@ export async function hunt(options: HuntOptions): Promise<HuntResult> {
   await mkdir(directory, { recursive: true });
   const workItem = `hunt:${file}:r${round}`;
   const breaker = createBreakerBrain(options);
-  const providers = new ProviderRegistry().register(breaker).register(createRefereeBrain(config, nightDir, file, log));
+  let failure: unknown;
+  const track = (brain: ModelProvider): ModelProvider => ({ ...brain, async generate(request) {
+    try { return await brain.generate(request); }
+    catch (error) { failure = error; throw error; }
+  } });
+  const referee = createRefereeBrain(config, nightDir, file, log, {
+    progressPath: join(directory, "referee-progress.json"),
+    onResult: (bug, result, index) => memory.rememberBreaker(file, bug, result, `${directory}:${index}:${bug.id}`),
+  });
+  const providers = new ProviderRegistry().register(track(breaker)).register(track(referee));
   const runtime = new OmegaRuntime({ providers });
   const runner = new AgentWorkflowRunner({ runtime, agents: [breakerAgent, refereeAgent], async onEvent(event) {
     if (event.kind === "workflow.checkpointed" && event.checkpoint) {
@@ -45,14 +56,8 @@ export async function hunt(options: HuntOptions): Promise<HuntResult> {
     await safeWriteFile(join(directory, `${from}-handoff.json`), JSON.stringify(receipt, null, 2));
     await log.append({ event: "handoff", agent: from, workItem, message: `${from} to ${to}: ${summary}`, data: receipt });
     await safeWriteFile(join(directory, `${from}.json`), output.content);
-    if (from === "referee") {
-      const result = JSON.parse(output.content) as HuntResult;
-      for (let index = 0; index < result.results.length; index++) {
-        await memory.rememberBreaker(file, result.bugs[index], result.results[index]);
-      }
-    }
   } });
-  const dispose = installTirionShutdown([breaker], log);
+  const dispose = installTirionShutdown([breaker], log, stopRunningTests);
   try {
     const input = { input: workItem };
     const run = options.checkpoint ? await runner.resume(huntWorkflow, input, { checkpoint: options.checkpoint })
@@ -60,6 +65,10 @@ export async function hunt(options: HuntOptions): Promise<HuntResult> {
     if (run.status !== "succeeded") throw new Error(`Hunt ${run.status}: ${JSON.stringify(run.output)}`);
     const output = run.output as { content: string };
     return JSON.parse(output.content) as HuntResult;
+  } catch (error) {
+    const details = errorDetails(failure ?? error);
+    await log.append({ event: "hunt.failed", workItem, message: `${details.name}: ${details.message}`, data: details });
+    throw error;
   } finally {
     dispose();
     await breaker.stop();

@@ -36,20 +36,30 @@ copy of its current commit, not uncommitted changes. Run:
 node src/cli.ts hunt src/path/to/file.ts --bugs 15
 ```
 
-`--bugs` defaults to `bugsPerFile`. This first flow asks Breaker for realistic bugs,
-then Referee checks the unchanged project's full suite before planting anything.
+`--bugs` defaults to `bugsPerFile`. Breaker may return fewer usable suggestions;
+extra suggestions are ignored and malformed rows are dropped with a log entry.
+Referee runs both related tests and the full suite on the clean project first.
+If either fails or cannot start, the file is skipped without inventing verdicts.
 Each bug gets its own copy: failing related tests catch it first; otherwise the
-whole suite decides whether it is caught or a gap. Invalid replacements are
-unusable. A failing baseline skips the file without inventing results.
+whole suite decides whether it is caught or a gap. Invalid replacements and
+changes that no longer compile are unusable. A test command that cannot start
+after planting is an error, never a caught verdict.
+
+Each first clean test command has a ten-minute startup deadline. Each planted
+test command gets five times its own clean-run duration, with a 30-second minimum. A timeout counts as caught with the reason "the tests never
+finished". Tests run in their own process groups; timeouts and shutdown send
+SIGTERM, then SIGKILL after five seconds if needed. Tests and Tirion do not inherit
+`SONAR_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`. Failure logs redact token values.
 
 Test commands run without a shell. Quote words containing spaces in the config;
 `{file}` must be one standalone argument and is substituted literally.
 
-Logs go to `runs/<UTC-date>/`; `hunts/<file-hash>-r1/` holds agent answers, handoff
-receipts and the latest Omega checkpoint. The workflow API accepts that checkpoint
-to resume without repeating completed steps. Run one hunt at a time per date.
-Breaker recalls up to ten previous records for the file from `runs/memory.sqlite`;
-plain code writes its bugs and Referee's results back afterwards. Memory, project
+Logs go to `runs/<local-date>/`; `hunts/<file-hash>-r1/` holds agent answers, handoff
+receipts, the latest Omega checkpoint and per-bug Referee progress. The workflow
+API accepts that checkpoint to resume at the first unchecked bug without repeating
+completed tests or memory writes. Run one hunt at a time per date.
+Breaker recalls up to 50 previous records for the file from `runs/memory.sqlite`;
+plain code writes each bug and Referee result with a restart-safe record key. Memory, project
 copies and Tirion session storage stay local; night logs remain committable.
 This command does not yet write tests, scan SonarQube or open a pull request.
 

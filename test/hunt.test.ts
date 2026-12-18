@@ -1,7 +1,9 @@
 import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ModelProvider } from "@future-agi/omega-core";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { SqliteMemoryStore } from "@future-agi/omega-core";
+import * as targetTests from "../src/tests/vitest.ts";
 import { hunt, readHuntCheckpoint } from "../src/flows/hunt.ts";
 import type { LogInput } from "../src/log.ts";
 import { openMemory } from "../src/memory.ts";
@@ -9,7 +11,7 @@ import { fixture, suggestions } from "./hunt-fixture.ts";
 
 let directory: string;
 let memory: Awaited<ReturnType<typeof openMemory>> | undefined;
-afterEach(async () => { memory?.close(); memory = undefined; if (directory) await rm(directory, { recursive: true, force: true }); });
+afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); memory?.close(); memory = undefined; if (directory) await rm(directory, { recursive: true, force: true }); });
 it("runs Breaker then Referee, checkpoints both, writes receipts and recalls a previous hunt after reopening", async () => {
   const f = await fixture(); directory = f.directory;
   const path = join(directory, "memory.sqlite");
@@ -83,6 +85,54 @@ it("resumes a failed Referee from its checkpoint without asking Breaker again", 
   expect((await hunt({ ...options, checkpoint })).results[0]).toMatchObject({ state: "caught", caughtBy: "related" });
   expect(calls).toBe(1);
 }, 30_000);
+it("saves each known result and resumes only unchecked bugs without duplicate memories", async () => {
+  const f = await fixture(); directory = f.directory;
+  const database = join(directory, "memory.sqlite");
+  memory = await openMemory(database, f.log);
+  const run = vi.spyOn(targetTests, "runTests");
+  let checked = 0;
+  let calls = 0;
+  const log = { async append(event: LogInput) {
+    await f.log.append(event);
+    if (event.event === "bug.checked" && ++checked === 2) throw new Error("stop after two bugs");
+  } };
+  const options = { ...f, log, memory, file: "price.js", count: 4, round: 1,
+    fakeBreaker: { id: "fake", supports: ["text" as const], async generate() {
+      calls++; return { content: JSON.stringify({ bugs: suggestions }) };
+    } } };
+  await expect(hunt(options)).rejects.toThrow("Hunt failed");
+  expect(run).toHaveBeenCalledTimes(5); // Two clean commands, related catch, related+full catch.
+  const [job] = await readdir(join(f.nightDir, "hunts"));
+  const jobDir = join(f.nightDir, "hunts", job);
+  const saved = JSON.parse(await readFile(join(jobDir, "referee-progress.json"), "utf8"));
+  expect(saved.results.map((result: unknown) => result !== null)).toEqual([true, true, false, false]);
+  memory.close(); memory = await openMemory(database, f.log);
+  const checkpoint = await readHuntCheckpoint(join(jobDir, "checkpoint.json"));
+  const result = await hunt({ ...options, memory, checkpoint });
+  expect(result.results.map(item => item.state)).toEqual(["caught", "caught", "gap", "unusable"]);
+  expect(run).toHaveBeenCalledTimes(7); // Only the gap's two commands; no clean or checked bug reruns.
+  expect(calls).toBe(1);
+  const store = await SqliteMemoryStore.open(database);
+  try { expect(await store.list("agent")).toHaveLength(4); } finally { store.close(); }
+  expect(f.events.filter(event => event.event === "memory.write" && (event.data as { count: number }).count === 1)).toHaveLength(4);
+}, 30_000);
+it("logs a failed hunt's original error name and message with token values removed", async () => {
+  const f = await fixture(); directory = f.directory;
+  memory = await openMemory(join(directory, "memory.sqlite"), f.log);
+  vi.stubEnv("SONAR_TOKEN", "synthetic-sonar-value");
+  vi.stubEnv("GH_TOKEN", "synthetic-gh-value");
+  vi.stubEnv("GITHUB_TOKEN", "synthetic-github-value");
+  await expect(hunt({ ...f, memory, file: "price.js", count: 1, round: 1,
+    fakeBreaker: { id: "fake", supports: ["text"], async generate() {
+      const error = new Error("failed synthetic-sonar-value synthetic-gh-value synthetic-github-value");
+      error.name = "ProviderDisconnected";
+      throw error;
+    } } })).rejects.toThrow("Hunt failed");
+  const failure = f.events.find(event => event.event === "hunt.failed")!;
+  expect(failure.data).toMatchObject({ name: "ProviderDisconnected" });
+  expect(failure.message).toContain("failed");
+  for (const token of ["synthetic-sonar-value", "synthetic-gh-value", "synthetic-github-value"]) expect(JSON.stringify(failure)).not.toContain(token);
+});
 it("rejects invalid counts and preserves workflow failures", async () => {
   const f = await fixture(); directory = f.directory;
   memory = await openMemory(join(directory, "memory.sqlite"), f.log);
