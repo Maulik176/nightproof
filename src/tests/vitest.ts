@@ -1,8 +1,21 @@
 import { spawn } from "node:child_process";
 import type { NightproofConfig } from "../config.ts";
+import { cleanEnvironment } from "../environment.ts";
 
 type Kind = "related" | "full" | "file";
-type Result = { state: "passed" | "failed"; ms: number; output: string };
+type Result = { state: "passed" | "failed"; ms: number; output: string; reason?: string; compileError?: boolean };
+export const INITIAL_TEST_TIMEOUT_MS = 600_000;
+const graceMs = 5_000;
+export class TestCommandError extends Error { override name = "TestCommandError"; }
+const cancelled = () => new DOMException("Test run cancelled", "AbortError");
+const running = new Set<{ stop(): Promise<void>; done: Promise<Result> }>();
+
+/** Cancel every active target run and wait until its process group and pipes are cleaned up. */
+export async function stopRunningTests(): Promise<void> {
+  const active = [...running];
+  await Promise.all(active.map(run => run.stop()));
+  await Promise.allSettled(active.map(run => run.done));
+}
 const maxCharacters = 32_768;
 const maxLines = 100;
 
@@ -65,37 +78,120 @@ function tail(text: string): string {
   return lines.slice(-count).join("\n");
 }
 
-/** Run the target's configured command in its copy; only a zero exit passes. */
-export async function runTests(copy: string, commands: NightproofConfig["tests"], kind: Kind, file: string): Promise<Result> {
-  const started = performance.now();
-  let output = "";
-  const append = (text: string) => { output = tail(output + text); };
-  const result = (state: Result["state"]): Result => ({ state, ms: performance.now() - started, output });
+// Vitest's failed-suite framing plus compiler diagnostics, not a test's assertion text.
+// This is evidence from the runner, not a substitute for validating the changed source.
+function compilationFailure(output: string): boolean {
+  return /(?:^|\n)[^\n]*Failed Suites\s+\d+/.test(output)
+    && /(?:^|\n)(?:Error: Transform failed with \d+ errors?:|(?:SyntaxError|RollupError): (?:Unexpected|Parse failure|Expected|Invalid))/.test(output);
+}
+
+/** Run the target's configured command in its own process group; only a zero exit passes. */
+export async function runTests(copy: string, commands: NightproofConfig["tests"], kind: Kind, file: string,
+  options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Result> {
+  if (options.signal?.aborted) throw cancelled();
+  const timeoutMs = options.timeoutMs ?? INITIAL_TEST_TIMEOUT_MS;
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2**31 - 1) throw new TestCommandError("Invalid test time limit.");
   let args: string[];
   try {
     if (!["related", "full", "file"].includes(kind)) throw new Error("Invalid test command kind.");
     args = invocation(commands[kind], kind, file);
-  } catch (error) {
-    append(error instanceof Error ? error.message : "Invalid test command.");
-    return result("failed");
-  }
-  try {
-    const child = spawn(args[0], args.slice(1), { cwd: copy, shell: false, stdio: ["ignore", "pipe", "pipe"] });
-    child.stdout.setEncoding("utf8").on("data", append);
-    child.stderr.setEncoding("utf8").on("data", append);
-    const state = await new Promise<Result["state"]>((done) => {
-      child.once("error", () => {
-        append("\nUnable to execute test command.");
-        done("failed");
-      });
-      child.once("close", (code, signal) => {
-        if (!output && code !== 0) append(signal ? `Test command stopped by ${signal}.` : `Test command exited with code ${code}.`);
-        done(code === 0 && signal === null ? "passed" : "failed");
-      });
-    });
-    return result(state);
   } catch {
-    append("\nUnable to execute test command.");
-    return result("failed");
+    // Never echo configured commands, paths or underlying errors: they can contain credentials.
+    throw new TestCommandError("Invalid test command configuration.");
   }
+  const started = performance.now();
+  let child: ReturnType<typeof spawn>;
+  try {
+    child = spawn(args[0], args.slice(1), { cwd: copy, detached: true, shell: false,
+      env: cleanEnvironment(), stdio: ["ignore", "pipe", "pipe"] });
+  } catch { throw new TestCommandError("Unable to execute test command."); }
+  let output = "", compilerOutput = "";
+  let compileError = false, timedOut = false, aborted = false;
+  let commandError: TestCommandError | undefined;
+  let cleanup: Promise<void> | undefined;
+  let pipesClosed = false;
+  const append = (text: string) => {
+    output = tail(output + text);
+    // Retain diagnostic recognition across chunks, without growing the output buffer.
+    compilerOutput = tail(compilerOutput + text).replace(/\x1b\[[0-9;]*m/g, "");
+    compileError ||= compilationFailure(compilerOutput);
+  };
+  const groupExists = () => {
+    if (!child.pid) return false;
+    try { process.kill(-child.pid, 0); return true; }
+    catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+  };
+  const signalGroup = (signal: NodeJS.Signals) => {
+    if (!child.pid) return;
+    try { process.kill(-child.pid, signal); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
+        commandError = new TestCommandError("Unable to stop test process group.");
+        child.kill(signal);
+      }
+    }
+  };
+  const closePipes = () => { child.stdout?.destroy(); child.stderr?.destroy(); };
+  function terminate(): Promise<void> {
+    // Keep escalation alive even when the group leader exits before its descendants.
+    cleanup ??= Promise.resolve().then(async () => {
+      if (!groupExists()) return;
+      signalGroup("SIGTERM");
+      const deadline = performance.now() + graceMs;
+      while (groupExists() && performance.now() < deadline) {
+        await new Promise<void>(done => setTimeout(done, Math.min(25, Math.max(1, deadline - performance.now()))));
+      }
+      if (groupExists()) {
+        signalGroup("SIGKILL");
+        // Escaped descendants can retain inherited descriptors. Never wait forever on EOF.
+        closePipes();
+      }
+    });
+    return cleanup;
+  }
+  const stop = () => { aborted = true; return terminate(); };
+  const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(done => {
+    child.once("error", () => {
+      commandError = new TestCommandError("Unable to execute test command.");
+      void terminate();
+      done({ code: null, signal: null });
+    });
+    child.once("exit", (code, signal) => done({ code, signal }));
+  });
+  const closed = new Promise<void>(done => { child.once("close", () => { pipesClosed = true; done(); }); });
+  for (const stream of [child.stdout, child.stderr]) {
+    stream!.setEncoding("utf8").on("data", append).on("error", () => {
+      commandError = new TestCommandError("Unable to read test command output.");
+      void terminate();
+    });
+  }
+  const timeout = setTimeout(() => { timedOut = true; void terminate(); }, timeoutMs);
+  const abort = () => { void stop(); };
+  options.signal?.addEventListener("abort", abort, { once: true });
+  // Also cover an abort that happened during synchronous setup.
+  if (options.signal?.aborted) abort();
+  let pipeDeadline: NodeJS.Timeout | undefined;
+  const done = (async (): Promise<Result> => {
+    try {
+      const { code, signal } = await ended;
+      await terminate();
+      if (!pipesClosed) {
+        pipeDeadline = setTimeout(closePipes, graceMs);
+        await closed;
+      }
+      if (aborted) throw cancelled();
+      if (commandError) throw commandError;
+      if (timedOut) return { state: "failed", ms: performance.now() - started, output, reason: "the tests never finished" };
+      if (!output && code !== 0) append(signal ? `Test command stopped by ${signal}.` : `Test command exited with code ${code}.`);
+      return { state: code === 0 && signal === null ? "passed" : "failed", ms: performance.now() - started, output,
+        ...(code !== 0 && compileError ? { compileError: true } : {}) };
+    } finally {
+      clearTimeout(timeout);
+      clearTimeout(pipeDeadline);
+      options.signal?.removeEventListener("abort", abort);
+    }
+  })();
+  const active = { stop, done };
+  running.add(active);
+  try { return await done; } finally { running.delete(active); }
 }

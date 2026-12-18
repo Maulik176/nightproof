@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -33,7 +33,10 @@ beforeEach(async () => {
   await chmod(command, 0o700);
   events = [];
 });
-afterEach(() => rm(night, { recursive: true, force: true }));
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await rm(night, { recursive: true, force: true });
+});
 
 it("runs the prepared prompt through Omega in the copy, with per-night sessions and turn usage", async () => {
   const prompt = "usage_limit_reached\n$(not a shell command) 🌙";
@@ -49,6 +52,31 @@ it("runs the prepared prompt through Omega in the copy, with per-night sessions 
     "--reasoning-effort", "low", "--output-schema", '{"type":"object"}',
   ] });
   expect(events).toMatchObject([{ event: "tirion.session", agent: "breaker", workItem: "hunt:file", data: { sessionId: "sess_fake" } }]);
+});
+
+it("isolates tokens for both model commands and session cleanup, while preserving ordinary settings", async () => {
+  vi.stubEnv("SONAR_TOKEN", "synthetic-sonar");
+  vi.stubEnv("GH_TOKEN", "synthetic-gh");
+  vi.stubEnv("GITHUB_TOKEN", "synthetic-github");
+  vi.stubEnv("NIGHTPROOF_ENV_TEST", "ordinary-setting");
+  await writeFile(command, `#!/usr/bin/env node
+    import { writeFileSync } from 'node:fs';
+    import { join } from 'node:path';
+    const absent = ['SONAR_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN'].every(name => !Object.hasOwn(process.env, name));
+    const evidence = JSON.stringify({ absent, ordinary: process.env.NIGHTPROOF_ENV_TEST });
+    if (process.argv[2] === 'sessions') writeFileSync(join(process.env.TIRION_SESSION_STORAGE_DIR, 'environment.json'), evidence);
+    else {
+      process.stdin.resume();
+      process.stdin.on('end', () => {
+        writeFileSync('environment.json', evidence);
+        console.log(JSON.stringify({ outcome: { status: 'completed' }, final_text: 'done' }));
+      });
+    }
+  `);
+  expect(await setup("test").brain.generate(request)).toMatchObject({ content: "done" });
+  expect(JSON.parse(await readFile(join(copy, "environment.json"), "utf8"))).toEqual({ absent: true, ordinary: "ordinary-setting" });
+  await deleteTirionSessions(night, ["sess_fake"], command);
+  expect(JSON.parse(await readFile(join(night, "tirion-sessions", "environment.json"), "utf8"))).toEqual({ absent: true, ordinary: "ordinary-setting" });
 });
 
 it.each([
@@ -162,6 +190,66 @@ it("deletes only named sessions with the same per-night store", async () => {
     "sessions", "delete", "--yes", "sess_one", "sess_two",
   ]);
 });
+
+it("waits for target group escalation and pipe cleanup before exiting on all three shutdown signals", async () => {
+  await Promise.all(([['SIGHUP', 129], ['SIGINT', 130], ['SIGTERM', 143]] as const).map(async ([signal, code]) => {
+    const target = join(copy, signal);
+    await mkdir(target);
+    const script = join(target, "target.mjs");
+    await writeFile(script, `import { spawn } from 'node:child_process';
+      import { writeFileSync } from 'node:fs';
+      process.on('SIGTERM', () => process.exit(0));
+      const worker = spawn(process.execPath, ['-e', \`const { writeFileSync } = require('node:fs');
+        process.on('SIGTERM', () => writeFileSync('worker-term', 'SIGTERM'));
+        setInterval(() => {}, 60000); process.send('ready');\`], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+      worker.on('message', () => writeFileSync('pids.json', JSON.stringify({ pid: process.pid, worker: worker.pid })));
+    `);
+    const program = `
+      import { readFile } from 'node:fs/promises';
+      import { setTimeout } from 'node:timers/promises';
+      import { installTirionShutdown } from './src/brains/tirion.ts';
+      import { runTests, stopRunningTests } from './src/tests/vitest.ts';
+      const [copy, script] = process.argv.slice(1);
+      const log = { async append(event) { process.send(event.event); } };
+      installTirionShutdown([], log, stopRunningTests);
+      const command = JSON.stringify(process.execPath) + ' ' + JSON.stringify(script);
+      const pending = runTests(copy, { full: command }, 'full', '').catch(error => {
+        if (error.name === 'AbortError') process.send('tests.cancelled');
+        else throw error;
+      });
+      while (true) {
+        try { await readFile(copy + '/pids.json'); break; } catch { await setTimeout(10); }
+      }
+      process.send('tests.ready');
+      await pending;
+    `;
+    const parent = spawn(process.execPath, ["--input-type=module", "-e", program, target, script], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
+    const closed = once(parent, "close");
+    const messages: unknown[] = [];
+    parent.on("message", value => messages.push(value));
+    let pids: { pid: number; worker: number } | undefined;
+    try {
+      expect(await Promise.race([once(parent, "message"), closed])).toEqual(["tests.ready", undefined]);
+      pids = JSON.parse(await readFile(join(target, "pids.json"), "utf8"));
+      const started = performance.now();
+      parent.kill(signal);
+      expect(await closed).toEqual([code, null]);
+      expect(performance.now() - started).toBeGreaterThanOrEqual(4900);
+      expect(messages).toContain("shutdown");
+      expect(messages).toContain("tests.cancelled");
+      expect(await readFile(join(target, "worker-term"), "utf8")).toBe("SIGTERM");
+      for (const pid of [pids!.pid, pids!.worker]) {
+        await vi.waitFor(async () => {
+          const result = await promisify(execFile)("ps", ["-o", "stat=", "-p", String(pid)]).catch(() => ({ stdout: "" }));
+          expect(result.stdout.trim() === "" || result.stdout.trim().startsWith("Z")).toBe(true);
+        });
+      }
+    } finally {
+      parent.kill("SIGKILL");
+      if (pids) { try { process.kill(-pids.pid, "SIGKILL"); } catch { /* Already reaped. */ } }
+    }
+  }));
+}, 12_000);
 
 it.each([['SIGHUP', 129], ['SIGINT', 130], ['SIGTERM', 143]] as const)("turns %s into a graceful program shutdown", async (signal, code) => {
   // Exercise real signal handlers in a disposable program, never in Vitest's worker.
