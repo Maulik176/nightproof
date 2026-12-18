@@ -2,8 +2,8 @@ import { spawn } from "node:child_process";
 import type { NightproofConfig } from "../config.ts";
 import { cleanEnvironment } from "../environment.ts";
 
-type Kind = "related" | "full" | "file";
-type Result = { state: "passed" | "failed"; ms: number; output: string; reason?: string; compileError?: boolean };
+type Kind = "related" | "full" | "file" | "types";
+type Result = { state: "passed" | "failed"; ms: number; output: string; reason?: string; compileError?: boolean; fileDiagnostic?: string };
 export const INITIAL_TEST_TIMEOUT_MS = 600_000;
 const graceMs = 5_000;
 export class TestCommandError extends Error { override name = "TestCommandError"; }
@@ -65,7 +65,7 @@ function invocation(command: string, kind: Kind, file: string): string[] {
       throw new Error("Use {file} only as a standalone test argument.");
     }
   }
-  if (placeholders > 1 || (kind !== "full" && placeholders !== 1)) {
+  if (placeholders > 1 || ((kind === "file" || kind === "related") && placeholders !== 1)) {
     throw new Error("File test commands need exactly one standalone {file} argument.");
   }
   return args;
@@ -93,8 +93,8 @@ export async function runTests(copy: string, commands: Pick<NightproofConfig["te
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2**31 - 1) throw new TestCommandError("Invalid test time limit.");
   let args: string[];
   try {
-    if (!["related", "full", "file"].includes(kind)) throw new Error("Invalid test command kind.");
-    args = invocation(commands[kind], kind, file);
+    if (!["related", "full", "file", "types"].includes(kind)) throw new Error("Invalid test command kind.");
+    args = invocation(commands[kind] ?? "", kind, file);
   } catch {
     // Never echo configured commands, paths or underlying errors: they can contain credentials.
     throw new TestCommandError("Invalid test command configuration.");
@@ -110,8 +110,16 @@ export async function runTests(copy: string, commands: Pick<NightproofConfig["te
   let commandError: TestCommandError | undefined;
   let cleanup: Promise<void> | undefined;
   let pipesClosed = false;
+  let fileDiagnostic: string | undefined;
+  const escape = (path: string) => path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const named = new RegExp(`(?:^|[\\s'\"(])(?:${escape(copy)}/|\\./)?${escape(file)}(?=$|[\\s:'\"(),])`);
   const append = (text: string) => {
-    output = tail(output + text);
+    const combined = output + text;
+    if (kind === "types" && !fileDiagnostic) {
+      // Inspect complete lines before trimming: there may be hundreds of unrelated errors after ours.
+      fileDiagnostic = combined.split("\n").slice(0, -1).find(line => named.test(line))?.slice(0, maxCharacters);
+    }
+    output = tail(combined);
     // Retain diagnostic recognition across chunks, without growing the output buffer.
     compilerOutput = tail(compilerOutput + text).replace(/\x1b\[[0-9;]*m/g, "");
     compileError ||= compilationFailure(compilerOutput);
@@ -179,12 +187,13 @@ export async function runTests(copy: string, commands: Pick<NightproofConfig["te
         pipeDeadline = setTimeout(closePipes, graceMs);
         await closed;
       }
+      if (kind === "types" && !fileDiagnostic && named.test(output.split("\n").at(-1)!)) fileDiagnostic = output.split("\n").at(-1);
       if (aborted) throw cancelled();
       if (commandError) throw commandError;
-      if (timedOut) return { state: "failed", ms: performance.now() - started, output, reason: "the tests never finished" };
+      if (timedOut) return { state: "failed", ms: performance.now() - started, output, fileDiagnostic, reason: "the tests never finished" };
       if (!output && code !== 0) append(signal ? `Test command stopped by ${signal}.` : `Test command exited with code ${code}.`);
       return { state: code === 0 && signal === null ? "passed" : "failed", ms: performance.now() - started, output,
-        ...(code !== 0 && compileError ? { compileError: true } : {}) };
+        ...(fileDiagnostic && { fileDiagnostic }), ...(code !== 0 && compileError ? { compileError: true } : {}) };
     } finally {
       clearTimeout(timeout);
       clearTimeout(pipeDeadline);

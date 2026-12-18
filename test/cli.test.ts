@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { localDateName, main, parseHuntArgs, runCli } from "../src/cli.ts";
 import { loadConfig } from "../src/config.ts";
 import { sweepCopies } from "../src/copies.ts";
+import { close } from "../src/flows/close.ts";
 import { hunt } from "../src/flows/hunt.ts";
 import { openLog, type LogInput } from "../src/log.ts";
 import { openMemory } from "../src/memory.ts";
@@ -17,11 +18,12 @@ vi.mock("../src/sonar/next-gap.ts", () => ({ openIssues: vi.fn() }));
 
 vi.mock("../src/config.ts", () => ({ loadConfig: vi.fn() }));
 vi.mock("../src/copies.ts", () => ({ sweepCopies: vi.fn() }));
+vi.mock("../src/flows/close.ts", () => ({ close: vi.fn() }));
 vi.mock("../src/flows/hunt.ts", () => ({ hunt: vi.fn() }));
 vi.mock("../src/log.ts", () => ({ openLog: vi.fn() }));
 vi.mock("../src/memory.ts", () => ({ openMemory: vi.fn() }));
 const log = { append: vi.fn(async (_event: LogInput) => {}), close: vi.fn(async () => {}), flush: vi.fn(async () => {}), error: undefined };
-const memory = { recallBreaker: vi.fn(async () => []), rememberBreaker: vi.fn(async () => {}), close: vi.fn() };
+const memory = { recallWriter: vi.fn(), rememberWriter: vi.fn(), recallBreaker: vi.fn(async () => []), rememberBreaker: vi.fn(async () => {}), close: vi.fn() };
 let oldCode: typeof process.exitCode;
 beforeEach(() => {
   vi.clearAllMocks();
@@ -47,11 +49,20 @@ it("accepts the requested command and defaults the count to configuration", asyn
   expect(parseHuntArgs(["hunt", "src/a.ts", "--bugs", "15"])).toEqual({ file: "src/a.ts", count: 15 });
   await runCli(["hunt", "price.js"]);
   expect(hunt).toHaveBeenCalledWith(expect.objectContaining({ file: "price.js", count: 15, round: 1, memory, log }));
-  expect(sweepCopies).toHaveBeenCalledWith("/fake-target", expect.stringContaining(resolve("runs")));
+  expect(sweepCopies).toHaveBeenCalledWith("/fake-target", expect.stringContaining(resolve("runs")), expect.any(Function));
   expect(openMemory).toHaveBeenCalledWith(undefined, log);
   expect(console.log).toHaveBeenCalledWith(expect.stringContaining("1 caught, 1 gaps, 1 unusable"));
   expect(memory.close).toHaveBeenCalledOnce();
   expect(log.close).toHaveBeenCalledOnce();
+});
+it("sweeps and closes one named gap with readable progress", async () => {
+  await runCli(["close", "gap-abc"]);
+  expect(close).toHaveBeenCalledWith(expect.objectContaining({ key: "gap-abc", print: console.log, memory, log }));
+  expect(sweepCopies).toHaveBeenCalledOnce();
+  await expect(runCli(["close", "../bad"])).rejects.toThrow("Usage");
+  await runCli(["close", "gap-abc", "--night", "previous-night"]);
+  expect(close).toHaveBeenLastCalledWith(expect.objectContaining({ nightDir: resolve("runs", "previous-night") }));
+  for (const args of [["--night"], ["--night", "../escape"], ["--wrong", "night"]]) await expect(runCli(["close", "gap-abc", ...args])).rejects.toThrow("Usage");
 });
 it("names the run folder using the local calendar date across a UTC year boundary", async () => {
   vi.stubEnv("TZ", "America/Los_Angeles");

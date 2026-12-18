@@ -3,7 +3,9 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 
+import { checkOutputSchema } from './schema.mjs';
 const args = process.argv.slice(2);
+checkOutputSchema(args);
 if (args[0] === "sessions") {
   writeFileSync(join(process.env.TIRION_SESSION_STORAGE_DIR, "deletion.json"), JSON.stringify(args));
 } else {

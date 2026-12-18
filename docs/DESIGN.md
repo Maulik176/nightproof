@@ -49,8 +49,8 @@ All records are JSON lines or JSON files under `runs/<night>/`. A file that matt
 - **Bug:** `id` (short hash of file, original and replacement), `file`, `line`, `original`, `replacement`, `userSees`, `round`
 - **Bug result:** `bugId`, `state` (`caught`, `gap`, `unusable`), `caughtBy` (`related`, `full`), `ms`
 - **Gap:** the bug, plus `key` (`gap-<hash>`), `sonarIssue`, `state`
-- **Writer's answer, one of:**
-  - `test`: the full new content of the source file's Nightproof test file
+- **Writer's answer:** one flat object with `kind`, `reason` and `quote` (empty unless `looks-like-a-bug`):
+  - `test`: a reason, in one or two lines. The test itself isn't in the answer: Tirion writes it into the source file's Nightproof test file, in its own copy
   - `no-visible-difference`: a reason
   - `looks-like-a-bug`: a reason and an exact quote
 - **Evidence:** `gapKey`, `pass`, `verdict` (`CLOSED`, `REJECTED`), `reason`, `realRuns` (three booleans), `failsOnBug`, `testFile`
@@ -66,10 +66,11 @@ All records are JSON lines or JSON files under `runs/<night>/`. A file that matt
 6. If the changed file no longer compiles, the bug is `unusable`, not caught. If the test command itself can't start, that's an error of ours, never a verdict.
 
 **Does the test close it?**
-1. Only this source file's Nightproof test file was added or changed.
+1. Only this source file's Nightproof test file was added or changed. Tirion edits it in Writer's copy, plain code compares that copy with how it looked before Tirion started, and takes this one file, only if no other tracked or non-ignored file changed. Ignore Git-ignored test artifacts. The test must exercise exported behaviour, not read source text. Our code never writes or repairs a test.
 2. It passes on the real code three times in a row.
 3. It fails when the bug is put in.
 4. Every gap already closed in this file is still caught. Adding a test must not weaken an earlier one.
+5. If `tests.types` is configured, run it once in a fresh real-code copy with the new test. Reject a failure that names the test file and keep its diagnostic. Log failures that don't name it and keep the runtime proof.
 
 If any rule fails, the verdict is `REJECTED`, with the reason and the output that shows it.
 
@@ -89,7 +90,7 @@ Jobs live in Omega's work queue (`createWorkQueue` with a `filePath`). Each job 
 |---|---|---|
 | `hunt` | `hunt:<file>:r<round>` | Breaker, then Referee's bug check |
 | `list` | `list:<file>:r<round>` | Scans main with the gap report, stores SonarQube's issue keys |
-| `close` | `close:<gapKey>` | Writer and Referee, up to three passes |
+| `close` | `close:<gapKey>` | Writer (Tirion edits the test file in its copy) and Referee (proves it in fresh copies), up to three passes |
 | `publish` | `publish:<file>:r<round>` | Commit, push, scan, gate |
 | `report` | `report:<night>` | Morning report |
 
@@ -168,7 +169,19 @@ The report opens with what needs a person, then what was proven, then what went 
 - **The proof:** passes 3 times on the real code, fails with the bug, the file's earlier gaps still caught, SonarQube's gate passed.
 - **The trail:** every attempt, each rejection with the Referee's reason, the model used, and the handoff receipts, kept in `runs/<night>/traces/<gap key>.json` and linked from the card.
 
-After the cards: what went wrong (gave up, rejected, restarts, waits, holes in the log), and the "might be a bug" list for a person. The same text is saved as `runs/<night>/report.md`.
+**The first screen is short and honest.** A tired person reads it in 30 seconds, without opening anything. At most 25 lines, in this order:
+
+1. **Needs you:** what a person must do, first of all the pull request to approve, then the `might-be-a-bug` list.
+2. **The night in one line:** start, end, hours worked, and SonarQube's quality gate.
+3. **Best catches:** at most three, each one sentence in plain words from the bug's `userSees` ("A wrong password would have let anyone in"), with file and line.
+4. **What went wrong:** restarts, waits, gaps given up, tests rejected, files not reached, holes in the log. This part is always there and never folded. If nothing broke, it says what wasn't finished.
+
+Below it, folded with `<details>`: the cards, then the night hour by hour.
+
+- **Best catches are picked by plain code:** files in the folders the team marked as sensitive in the config (`report.sensitive`, for hono: basic-auth, bearer-auth, jwt, csrf, cors, cookie), then the highest risk score.
+- **GitHub refuses a pull request description over 65,536 characters.** The report stops at 60,000. Cards that don't fit stay whole in `runs/<night>/report.md`, and the description says how many and links to it. A card is never cut in half.
+- The tone is plain and a little dry ("Nobody was woken up."), from fixed sentences in the code. No model writes the report.
+- `runs/<night>/report.md` always has everything. `node src/cli.ts report --night <name>` makes it again from the log, with the same numbers.
 
 ## 12. Omega notes
 

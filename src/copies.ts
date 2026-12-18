@@ -196,7 +196,7 @@ async function stopWorkers(root: string): Promise<number> {
 }
 
 /** Startup only, before this night starts creating new copies. */
-export async function sweepCopies(target: string, nightDir: string): Promise<number> {
+export async function sweepCopies(target: string, nightDir: string, beforeDiscard?: (night: string, copy: string) => Promise<void>): Promise<number> {
   const root = await copiesRoot(nightDir);
   const project = await realpath(target);
   const worktrees = await registered(target);
@@ -208,6 +208,9 @@ export async function sweepCopies(target: string, nightDir: string): Promise<num
     ...(await readdir(root)).map((name) => join(root, name)),
     ...worktrees.filter((path) => dirname(path) === root),
   ]);
-  for (const path of paths) await discard(target, path, worktrees);
+  for (const path of paths) {
+    await beforeDiscard?.(nightDir, path);
+    await discard(target, path, worktrees);
+  }
   return count;
 }

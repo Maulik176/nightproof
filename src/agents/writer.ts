@@ -1,0 +1,119 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { createHash } from "node:crypto";
+import { lstat, readFile, readlink, rename, rm } from "node:fs/promises";
+import { basename, extname, join } from "node:path";
+import { buildReconciliationPrompt, type AgentSpec, type JsonObject, type ModelRequest, type VerifiedHandoff } from "@future-agi/omega-core";
+import { createTirionBrain, type PreparedTirionRun } from "../brains/tirion.ts";
+import type { NightproofConfig } from "../config.ts";
+import { createCopy, removeCopy } from "../copies.ts";
+import { readOptional, safeWriteFile } from "../files.ts";
+import { sourcePath, type HuntLog } from "./breaker.ts";
+import type { Gap } from "../sonar/gap-report.ts";
+
+export const writerAgent: AgentSpec = { id: "writer", name: "Writer", model: "writer-brain", tools: [],
+  instructions: "Write one missing behaviour test in your checkout. Do not decide the verdict." };
+const kinds = ["test", "no-visible-difference", "looks-like-a-bug"] as const;
+type Answer = { kind: typeof kinds[number]; reason: string; quote: string };
+export const writerSchema: JsonObject = { type: "object", additionalProperties: false, required: ["kind", "reason", "quote"],
+  properties: { kind: { type: "string", enum: [...kinds] }, reason: { type: "string" }, quote: { type: "string" } } };
+export interface Draft { answer?: Answer; before?: string; test?: string; problem?: string; model: string }
+export function testName(file: string): string {
+  const ext = extname(file);
+  return file.slice(0, file.length - ext.length) + ".nightproof.test." + (ext.endsWith("x") ? "tsx" : "ts");
+}
+
+// Snapshot actual checkout contents, not git status codes: an already-untracked file can change too.
+async function inventory(root: string) {
+  const { stdout } = await promisify(execFile)("git", ["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { maxBuffer: 32 * 1024 * 1024 });
+  const entries = new Map<string, string>();
+  for (const file of stdout.split("\0").filter(Boolean)) {
+    const path = join(root, file);
+    const stat = await lstat(path).catch(error => { if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error; });
+    if (!stat) continue;
+    const value = stat.isFile() ? createHash("sha256").update(await readFile(path)).digest("hex")
+      : stat.isSymbolicLink() ? await readlink(path) : "";
+    entries.set(file, `${stat.mode}:${value}`);
+  }
+  return entries;
+}
+
+export function parseAnswer(raw: string): Answer {
+  let a;
+  try { a = JSON.parse(raw); } catch { throw new Error("Writer answer is not JSON"); }
+  if (!a || !kinds.includes(a.kind) || typeof a.reason !== "string" || !a.reason.trim() || Object.keys(a).length !== 3
+    || typeof a.quote !== "string" || (a.kind === "looks-like-a-bug" ? !a.quote.trim() : a.quote !== "")) throw new Error("Invalid Writer answer: expected kind, reason and quote");
+  return a;
+}
+
+export async function readDraft(path: string): Promise<Draft> {
+  const saved = await readOptional(path);
+  if (saved === undefined) throw new Error("Missing Writer handoff");
+  try {
+    const draft = JSON.parse(saved);
+    if (typeof draft?.problem === "string") return draft;
+    return { ...draft, answer: parseAnswer(JSON.stringify(draft?.answer)) };
+  } catch { return { model: "unknown", problem: "Invalid saved Writer handoff" }; }
+}
+
+interface WriteOptions {
+  config: NightproofConfig; nightDir: string; gap: Gap; log: HuntLog; pass: number; path: string;
+  records: string[]; rejection?: VerifiedHandoff; command?: string;
+}
+interface Received { raw: string; model: string; file: string; original?: string; baseline: [string,string][]; path: string }
+const receiptPath = (night: string, copy: string) => join(night, `${basename(copy)}.received.json`);
+
+/** Finish collecting an answered run even if the crew died before its post-run comparison. */
+export async function captureReceived(night: string, copy: string) {
+  const receipt = receiptPath(night, copy), saved = await readOptional(receipt);
+  if (saved === undefined) return;
+  let r: Received;
+  try {
+    r = JSON.parse(saved);
+    if (!r || typeof r.path !== "string" || typeof r.file !== "string" || !Array.isArray(r.baseline) || !r.baseline.every(entry => Array.isArray(entry) && entry.length === 2)) throw new Error("Invalid receipt");
+  } catch { await rename(receipt, `${receipt}.invalid`); return; }
+  const draft: Draft = { model: r.model };
+  try { draft.answer = parseAnswer(r.raw); } catch (error) { draft.problem = (error as Error).message; }
+  if (draft.answer?.kind === "test") {
+    const baseline = new Map(r.baseline), after = await inventory(copy);
+    const other = [...new Set([...baseline.keys(), ...after.keys()])].find(k => k !== r.file && baseline.get(k) !== after.get(k));
+    const path = join(copy, r.file);
+    if (other) draft.problem = `Changed another file: ${other}`;
+    else if (baseline.get(r.file) === after.get(r.file)) draft.problem = "The test file did not change";
+    else if (!after.has(r.file) || !(await lstat(path)).isFile()) draft.problem = "Expected a regular test file";
+    else { draft.before = r.original; draft.test = await readFile(path, "utf8"); }
+  }
+  await safeWriteFile(r.path, JSON.stringify(draft));
+  await rm(receipt);
+}
+
+export async function writeDraft(o: WriteOptions, request: ModelRequest): Promise<void> {
+  const copy = await createCopy(o.config.target.folder, o.nightDir, "writer");
+  const file = testName(o.gap.file), path = join(copy, file);
+  const model = o.pass === 3 ? o.config.models.stronger : o.config.models.everyday;
+  let received = false;
+  try {
+    await sourcePath(copy, o.gap.file);
+    const saved = await readOptional(join(o.nightDir, "tests", file));
+    if (saved !== undefined) await safeWriteFile(path, saved);
+    const baseline = await inventory(copy);
+    if (baseline.has(file) && !(await lstat(path)).isFile()) throw new Error("Expected a regular Nightproof test file");
+    const original = await readOptional(path);
+    const context = [writerAgent.instructions, `Edit only ${file}. Preserve earlier tests. Add one uniquely named it/test with a literal title.`,
+      "Follow nearby test style. Test visible behaviour through exports. Explicitly import every Vitest helper you use from 'vitest', even if nearby tests use globals.",
+      "Test exported behaviour, not source text. No fs, fs/promises or child_process (including node:, require or dynamic import), import queries such as ?raw, or import.meta.glob.",
+      "Return kind, a short reason, and quote. Use an empty quote unless looks-like-a-bug; then quote the source or project documents exactly (at least 20 characters after collapsing whitespace). Do not put code in the answer.",
+      `Gap in ${o.gap.file}: ${o.gap.userSees}\nOriginal: ${o.gap.original}\nBug: ${o.gap.replacement}`,
+      "Writer memory (past rejections for this file):", ...o.records].join("\n");
+    const plan: PreparedTirionRun = { copy, model, prompt: o.rejection ? buildReconciliationPrompt(o.rejection, context) : context,
+      outputSchema: writerSchema, providerProfile: o.config.models.providerProfile, timeoutSeconds: o.config.tirionTimeoutSeconds, log: o.log };
+    const brain = createTirionBrain(writerAgent.model, () => plan, o.command);
+    try {
+      const raw = String((await brain.generate(request)).content);
+      await safeWriteFile(receiptPath(o.nightDir, copy), JSON.stringify({ raw, model, file, original, baseline: [...baseline], path: o.path } satisfies Received));
+      received = true;
+    } finally { await brain.stop(); }
+    await captureReceived(o.nightDir, copy);
+    received = false;
+  } finally { if (!received) await removeCopy(o.config.target.folder, o.nightDir, copy); }
+}
