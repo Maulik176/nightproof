@@ -1,11 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { main, parseHuntArgs, runCli } from "../src/cli.ts";
+import { localDateName, main, parseHuntArgs, runCli } from "../src/cli.ts";
 import { loadConfig } from "../src/config.ts";
 import { sweepCopies } from "../src/copies.ts";
 import { hunt } from "../src/flows/hunt.ts";
-import { openLog } from "../src/log.ts";
+import { openLog, type LogInput } from "../src/log.ts";
 import { openMemory } from "../src/memory.ts";
 
 vi.mock("../src/config.ts", () => ({ loadConfig: vi.fn() }));
@@ -13,7 +13,7 @@ vi.mock("../src/copies.ts", () => ({ sweepCopies: vi.fn() }));
 vi.mock("../src/flows/hunt.ts", () => ({ hunt: vi.fn() }));
 vi.mock("../src/log.ts", () => ({ openLog: vi.fn() }));
 vi.mock("../src/memory.ts", () => ({ openMemory: vi.fn() }));
-const log = { append: vi.fn(async () => {}), close: vi.fn(async () => {}), flush: vi.fn(async () => {}), error: undefined };
+const log = { append: vi.fn(async (_event: LogInput) => {}), close: vi.fn(async () => {}), flush: vi.fn(async () => {}), error: undefined };
 const memory = { recallBreaker: vi.fn(async () => []), rememberBreaker: vi.fn(async () => {}), close: vi.fn() };
 let oldCode: typeof process.exitCode;
 beforeEach(() => {
@@ -30,7 +30,7 @@ beforeEach(() => {
     { bugId: "c", state: "unusable", ms: 1, output: "" },
   ] });
 });
-afterEach(() => { process.exitCode = oldCode; vi.restoreAllMocks(); });
+afterEach(() => { process.exitCode = oldCode; vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.useRealTimers(); });
 it("accepts the requested command and defaults the count to configuration", async () => {
   expect(parseHuntArgs(["hunt", "src/a.ts", "--bugs", "15"])).toEqual({ file: "src/a.ts", count: 15 });
   await runCli(["hunt", "price.js"]);
@@ -40,6 +40,16 @@ it("accepts the requested command and defaults the count to configuration", asyn
   expect(console.log).toHaveBeenCalledWith(expect.stringContaining("1 caught, 1 gaps, 1 unusable"));
   expect(memory.close).toHaveBeenCalledOnce();
   expect(log.close).toHaveBeenCalledOnce();
+});
+it("names the run folder using the local calendar date across a UTC year boundary", async () => {
+  vi.stubEnv("TZ", "America/Los_Angeles");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-01-01T00:30:00.000Z"));
+  expect(new Date().toISOString().slice(0, 10)).toBe("2026-01-01");
+  expect(localDateName()).toBe("2025-12-31");
+  expect(localDateName(new Date(2026, 0, 2, 12))).toBe("2026-01-02");
+  await runCli(["hunt", "price.js"]);
+  expect(openLog).toHaveBeenCalledWith(resolve("runs", "2025-12-31"), "hunt:price.js:r1");
 });
 it("uses an explicit count and reports a failing baseline as skipped", async () => {
   vi.mocked(hunt).mockResolvedValue({ file: "a", bugs: [], results: [], skipped: true, reason: "tests already fail", baseline: { state: "failed", ms: 1, output: "failure" } });
@@ -56,10 +66,45 @@ it("closes resources on workflow and memory-open failures without exposing diagn
   await main(["hunt", "a"]);
   expect(process.exitCode).toBe(1);
   expect(console.error).toHaveBeenCalledWith(expect.not.stringContaining("private diagnostic"));
+  expect(log.append).toHaveBeenCalledWith(expect.objectContaining({ event: "cli.failed", workItem: "a",
+    data: { name: "Error", message: "private diagnostic" } }));
+  expect(log.append.mock.invocationCallOrder.at(-1)).toBeLessThan(memory.close.mock.invocationCallOrder[0]);
+  expect(log.append.mock.invocationCallOrder.at(-1)).toBeLessThan(log.close.mock.invocationCallOrder[0]);
   expect(memory.close).toHaveBeenCalledOnce();
   expect(log.close).toHaveBeenCalledOnce();
   vi.mocked(openMemory).mockRejectedValueOnce(new Error("database unavailable"));
   await expect(runCli(["hunt", "a"])).rejects.toThrow("database unavailable");
+  expect(log.close).toHaveBeenCalledTimes(2);
+  expect(log.append).toHaveBeenLastCalledWith(expect.objectContaining({ event: "cli.failed",
+    data: { name: "Error", message: "database unavailable" } }));
+});
+it("writes only redacted error names and messages for a failed hunt", async () => {
+  vi.stubEnv("SONAR_TOKEN", "fake-sonar-private");
+  vi.stubEnv("GH_TOKEN", "fake-gh-private");
+  vi.stubEnv("GITHUB_TOKEN", "fake-github-private");
+  const failure = new Error("Rejected fake-sonar-private fake-gh-private fake-github-private Bearer embedded-private");
+  failure.name = "Failure:fake-sonar-private:ghp_fakeEmbedded";
+  vi.mocked(hunt).mockRejectedValueOnce(failure);
+  await main(["hunt", "a"]);
+  const event = log.append.mock.calls.find(([event]) => event.event === "cli.failed")?.[0];
+  expect(event).toMatchObject({ event: "cli.failed", data: {
+    name: "Failure:[REDACTED]:[REDACTED]", message: "Rejected [REDACTED] [REDACTED] [REDACTED] Bearer [REDACTED]",
+  } });
+  for (const secret of ["fake-sonar-private", "fake-gh-private", "fake-github-private", "embedded-private", "ghp_fakeEmbedded"]) {
+    expect(JSON.stringify(log.append.mock.calls)).not.toContain(secret);
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(secret);
+  }
+  expect(memory.close).toHaveBeenCalledOnce();
+  expect(log.close).toHaveBeenCalledOnce();
+});
+it("closes resources even when recording a failure or closing memory fails", async () => {
+  vi.mocked(hunt).mockRejectedValueOnce(new Error("hunt failed"));
+  log.append.mockResolvedValueOnce().mockRejectedValueOnce(new Error("log unavailable"));
+  await expect(runCli(["hunt", "a"])).rejects.toThrow("log unavailable");
+  expect(memory.close).toHaveBeenCalledOnce();
+  expect(log.close).toHaveBeenCalledOnce();
+  memory.close.mockImplementationOnce(() => { throw new Error("memory close failed"); });
+  await expect(runCli(["hunt", "a"])).rejects.toThrow("memory close failed");
   expect(log.close).toHaveBeenCalledTimes(2);
 });
 it("main accepts its default argv and does not mark successful work failed", async () => {

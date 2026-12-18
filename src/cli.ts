@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { loadConfig } from "./config.ts";
 import { sweepCopies } from "./copies.ts";
 import { hunt } from "./flows/hunt.ts";
+import { errorDetails } from "./errors.ts";
 import { openLog } from "./log.ts";
 import { openMemory } from "./memory.ts";
 
@@ -16,10 +17,14 @@ export function parseHuntArgs(args: string[]): { file: string; count?: number } 
   return { file, count };
 }
 
+export function localDateName(date = new Date()): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
 export async function runCli(args: string[]): Promise<void> {
   const { file, count } = parseHuntArgs(args);
   const config = await loadConfig();
-  const nightDir = resolve("runs", new Date().toISOString().slice(0, 10));
+  const nightDir = resolve("runs", localDateName());
   const log = await openLog(nightDir, `hunt:${file}:r1`);
   let memory: Awaited<ReturnType<typeof openMemory>> | undefined;
   try {
@@ -33,9 +38,14 @@ export async function runCli(args: string[]): Promise<void> {
       : `${file}: ${counts.caught} caught, ${counts.gap} gaps, ${counts.unusable} unusable`;
     await log.append({ event: "hunt.finished", workItem: file, message: summary, data: { counts, skipped: result.skipped } });
     console.log(`${summary}\nLog: ${nightDir}`);
+  } catch (error) {
+    const details = errorDetails(error);
+    await log.append({ event: "cli.failed", workItem: file,
+      message: `Hunt command failed: ${details.name}: ${details.message}`, data: details });
+    throw error;
   } finally {
-    memory?.close();
-    await log.close();
+    try { memory?.close(); }
+    finally { await log.close(); }
   }
 }
 

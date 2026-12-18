@@ -1,0 +1,40 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { errorDetails } from "../src/errors.ts";
+
+beforeEach(() => {
+  for (const key of ["SONAR_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"]) vi.stubEnv(key, "");
+});
+afterEach(() => { vi.unstubAllEnvs(); });
+
+it("retains useful error diagnostics but never stack or cause", () => {
+  const error = new TypeError("Could not read the checkpoint", { cause: new Error("private cause") });
+  expect(errorDetails(error)).toEqual({ name: "TypeError", message: "Could not read the checkpoint" });
+});
+it("redacts every exact configured credential in names and messages, including repeats and overlapping values", () => {
+  vi.stubEnv("SONAR_TOKEN", "fake.sonar+/value");
+  vi.stubEnv("GH_TOKEN", "fake-prefix");
+  vi.stubEnv("GITHUB_TOKEN", "fake-prefix-longer");
+  const error = new Error("fake.sonar+/value fake-prefix-longer fake-prefix fake.sonar+/value");
+  error.name = "Failure:fake.sonar+/value:fake-prefix-longer:fake-prefix";
+  expect(errorDetails(error)).toEqual({ name: "Failure:[REDACTED]:[REDACTED]:[REDACTED]",
+    message: "[REDACTED] [REDACTED] [REDACTED] [REDACTED]" });
+});
+it.each(["ghp_fakePersonal", "gho_fakeOAuth", "ghu_fakeUser", "ghs_fakeServer", "ghr_fakeRefresh",
+  "github_pat_fakeFineGrained", "sqp_fakeSonar", "sqa_fakeAnalysis", "squ_fakeUser"])("redacts recognizable embedded token forms: %s", token => {
+  expect(errorDetails({ name: token, message: `Rejected ${token}` })).toEqual({ name: "[REDACTED]", message: "Rejected [REDACTED]" });
+});
+it("redacts bearer credentials and token parameters even without environment values", () => {
+  expect(errorDetails("Authorization: Bearer fake.access-token==; /api?access_token=private-value&other=ok"))
+    .toEqual({ name: "Error", message: "Authorization: Bearer [REDACTED]; /api?access_token=[REDACTED]&other=ok" });
+  expect(errorDetails("SONAR_TOKEN='private-value', GH_TOKEN=another-value GITHUB_TOKEN: \"last-value\""))
+    .toEqual({ name: "Error", message: "SONAR_TOKEN='[REDACTED]', GH_TOKEN=[REDACTED] GITHUB_TOKEN: \"[REDACTED]\"" });
+});
+it.each([null, undefined, 42, false, "plain failure", {}, { message: 42 }])("handles non-Error throws: %j", value => {
+  expect(errorDetails(value)).toEqual({ name: "Error", message: String(value) });
+});
+it("keeps plain-object messages and survives hostile diagnostic getters or string conversion", () => {
+  expect(errorDetails({ message: "checkpoint missing" })).toEqual({ name: "Error", message: "checkpoint missing" });
+  for (const value of [{ get message() { throw new Error("private"); } }, { toString() { throw new Error("private"); } }]) {
+    expect(errorDetails(value)).toEqual({ name: "Error", message: "Unknown error (diagnostic unavailable)" });
+  }
+});

@@ -15,15 +15,66 @@ it("defines an Omega Breaker with a concrete answer schema and realistic visible
   expect(buildBreakerPrompt("a", "b", 1, [], [])).toContain("lines: none");
   expect(buildBreakerPrompt("a", "b", 1, [])).toContain("unknown");
 });
-it("derives stable ids and line numbers in plain code and rejects malformed answers and counts", () => {
+it("derives stable ids and line numbers in plain code and rejects malformed top-level answers", () => {
   const source = "header\namount + 1";
   const [bug] = parseBugs(JSON.stringify({ bugs: [suggestions[0]] }), "price.js", source, 1, 3);
   expect(bug).toMatchObject({ line: 2, round: 3, file: "price.js" });
   expect(parseBugs(JSON.stringify({ bugs: [suggestions[0]] }), "price.js", source, 1, 4)[0].id).toBe(bug.id);
   expect(parseBugs(JSON.stringify({ bugs: [suggestions[3]] }), "price.js", source, 1, 1)[0].line).toBe(0);
-  for (const answer of ["null", "{}", '{"bugs":[]}', '{"bugs":[null]}', '{"bugs":[{"original":4}]}']) {
+  for (const answer of ["not JSON", "null", "[]", "4", "{}", '{"bugs":{}}', '{"bugs":[]}', '{"bugs":[null]}', '{"bugs":[{"original":4}]}']) {
     expect(() => parseBugs(answer, "price.js", source, 1, 1)).toThrow();
   }
+});
+it("accepts fewer suggestions, caps valid bugs and ignores every extra row", () => {
+  const answer = JSON.stringify({ bugs: [suggestions[0]] });
+  expect(parseBugs(answer, "price.js", "amount + 1", 15, 1)).toHaveLength(1);
+  const onDrop = vi.fn();
+  const extra = JSON.stringify({ bugs: [suggestions[0], suggestions[1], null, suggestions[2]] });
+  expect(parseBugs(extra, "price.js", "amount + 1", 2, 1, onDrop).map(bug => bug.original))
+    .toEqual([suggestions[0].original, suggestions[1].original]);
+  expect(onDrop).not.toHaveBeenCalled();
+});
+it("drops malformed objects, missing or wrong fields and blank strings without consuming the cap", () => {
+  const malformed = [null, [], "private-row", 42, {}, { ...suggestions[0], original: 4 },
+    { ...suggestions[0], replacement: "" }, { ...suggestions[0], userSees: "  \n " }];
+  const onDrop = vi.fn();
+  const bugs = parseBugs(JSON.stringify({ bugs: [...malformed, suggestions[0], suggestions[1], suggestions[2]] }),
+    "price.js", "amount + 1", 2, 1, onDrop);
+  expect(bugs).toHaveLength(2);
+  expect(onDrop).toHaveBeenCalledTimes(malformed.length);
+  expect(onDrop.mock.calls.map(([, index]) => index)).toEqual(malformed.map((_, index) => index));
+  expect(JSON.stringify(onDrop.mock.calls)).not.toContain("private-row");
+  expect(() => parseBugs(JSON.stringify({ bugs: malformed }), "price.js", "source", 2, 1, onDrop))
+    .toThrow("no structurally valid bugs");
+});
+it("leaves source matching and unchanged mutations for Referee, not the model or parser", () => {
+  const unchanged = { ...suggestions[0], replacement: suggestions[0].original, id: "model-id", line: 123, round: 100 };
+  const bugs = parseBugs(JSON.stringify({ bugs: [unchanged, suggestions[3]] }), "price.js", "amount + 1", 2, 1);
+  expect(bugs[0]).toMatchObject({ original: "amount + 1", replacement: "amount + 1", line: 1, round: 1 });
+  expect(bugs[0].id).not.toBe("model-id");
+  expect(bugs[1].line).toBe(0);
+});
+it.each([false, true])("awaits one safe log per malformed row even when all rows are invalid (%s)", async allInvalid => {
+  const f = await fixture(); directory = f.directory;
+  const log = { async append(event: Parameters<typeof f.log.append>[0]) {
+    await new Promise(resolve => setTimeout(resolve, 1));
+    f.events.push(event);
+  } };
+  const memory = await openMemory(join(directory, "memory.sqlite"), log);
+  const bugs = [null, { original: "private-malformed-row", replacement: 7 }, ...(allInvalid ? [] : [suggestions[0]])];
+  const brain = createBreakerBrain({ ...f, log, memory, file: "price.js", count: 4, round: 1,
+    fakeBreaker: { id: "fake", supports: ["text"], async generate() { return { content: JSON.stringify({ bugs }) }; } } });
+  try {
+    const result = brain.generate({ agent: breakerAgent, messages: [], modalities: ["text"], tools: [] });
+    if (allInvalid) await expect(result).rejects.toThrow("no structurally valid bugs");
+    else expect(JSON.parse((await result).content as string).bugs).toHaveLength(1);
+    const dropped = f.events.filter(event => event.event === "breaker.bug-dropped");
+    expect(dropped).toHaveLength(2);
+    expect(dropped.map(event => (event.data as { index: number }).index)).toEqual([0, 1]);
+    expect(dropped.every(event => event.agent === "breaker" && event.workItem === "price.js")).toBe(true);
+    expect(JSON.stringify(f.events)).not.toContain("private-malformed-row");
+    expect((await f.git("worktree", "list", "--porcelain")).stdout).not.toContain(f.nightDir);
+  } finally { await brain.stop(); memory.close(); }
 });
 it("refuses source path escapes including symlinks", async () => {
   const f = await fixture(); directory = f.directory;

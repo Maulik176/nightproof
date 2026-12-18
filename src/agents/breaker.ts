@@ -55,19 +55,32 @@ export function buildBreakerPrompt(file: string, source: string, count: number, 
   ].join("\n");
 }
 
-export function parseBugs(answer: string, file: string, source: string, count: number, round: number): Bug[] {
-  const value: unknown = JSON.parse(answer);
+/** Accept up to count structurally valid rows; onDrop gets a safe reason and zero-based row index. */
+export function parseBugs(answer: string, file: string, source: string, count: number, round: number,
+  onDrop?: (reason: string, index: number) => void): Bug[] {
+  let value: unknown;
+  try { value = JSON.parse(answer); }
+  catch { throw new Error("Invalid Breaker JSON answer"); }
   const rows = (value as { bugs?: unknown } | null)?.bugs;
-  if (!Array.isArray(rows) || rows.length !== count) throw new Error("Breaker must return the requested number of bugs");
-  return rows.map(row => {
-    if (!row || typeof row !== "object" || !["original", "replacement", "userSees"].every(key => typeof row[key] === "string")) {
-      throw new Error("Invalid Breaker bug answer");
+  if (!Array.isArray(rows)) throw new Error("Breaker answer must contain a bugs array");
+  const bugs: Bug[] = [];
+  for (const [rowIndex, row] of rows.entries()) {
+    if (bugs.length >= count) break;
+    if (!row || typeof row !== "object" || Array.isArray(row)) {
+      onDrop?.("Expected a bug object", rowIndex);
+      continue;
+    }
+    if (!["original", "replacement", "userSees"].every(key => typeof row[key] === "string" && row[key].trim().length > 0)) {
+      onDrop?.("original, replacement and userSees must be nonempty strings", rowIndex);
+      continue;
     }
     const { original, replacement, userSees } = row as Pick<Bug, "original" | "replacement" | "userSees">;
     const id = createHash("sha256").update(JSON.stringify([file, original, replacement])).digest("hex").slice(0, 12);
     const index = source.indexOf(original);
-    return { id, file, line: index < 0 ? 0 : source.slice(0, index).split("\n").length, original, replacement, userSees, round };
-  });
+    bugs.push({ id, file, line: index < 0 ? 0 : source.slice(0, index).split("\n").length, original, replacement, userSees, round });
+  }
+  if (!bugs.length) throw new Error("Breaker returned no structurally valid bugs");
+  return bugs;
 }
 
 export interface BreakerOptions {
@@ -100,7 +113,17 @@ export function createBreakerBrain(options: BreakerOptions): TirionBrain {
           ? await options.fakeBreaker.generate({ ...request, messages: [{ role: "user", content: prompt }] })
           : await realBrain.generate(request);
         if (typeof response.content !== "string") throw new Error("Breaker returned a non-text answer");
-        return { content: JSON.stringify({ bugs: parseBugs(response.content, file, source, count, round) }), usage: response.usage };
+        const dropped: { reason: string; index: number }[] = [];
+        let bugs: Bug[];
+        try {
+          bugs = parseBugs(response.content, file, source, count, round, (reason, index) => dropped.push({ reason, index }));
+        } finally {
+          for (const { reason, index } of dropped) {
+            await log.append({ event: "breaker.bug-dropped", agent: "breaker", workItem: file,
+              message: `Dropped Breaker bug row ${index + 1}: ${reason}`, data: { index, reason } });
+          }
+        }
+        return { content: JSON.stringify({ bugs }), usage: response.usage };
       } finally { await removeCopy(config.target.folder, nightDir, copy); }
     },
   };
