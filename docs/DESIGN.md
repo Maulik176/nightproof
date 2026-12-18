@@ -58,10 +58,12 @@ All records are JSON lines or JSON files under `runs/<night>/`. A file that matt
 ## 5. Referee's rules
 
 **Is it a gap?**
-1. The project's tests must pass before anything is planted. If they don't, skip the file and say so.
+1. Before anything is planted, both the related tests and the whole suite must pass in a clean copy. If either fails or can't start, skip the file and say so. Otherwise a broken test command would make every bug look caught.
 2. `original` must appear exactly once in the file and differ from `replacement`. Otherwise the bug is `unusable`.
 3. Run the tests related to the file. If one fails, the bug is caught.
 4. If they all pass, run the whole suite. Only if that passes too is it a gap.
+5. Every test run has a time limit: five times its own clean run, and at least 30 seconds. A planted bug can cause an endless loop. Tests that never finish count as caught (a developer would notice), with that reason in the log, and the whole process group is stopped.
+6. If the changed file no longer compiles, the bug is `unusable`, not caught. If the test command itself can't start, that's an error of ours, never a verdict.
 
 **Does the test close it?**
 1. Only this source file's Nightproof test file was added or changed.
@@ -93,6 +95,7 @@ Jobs live in Omega's work queue (`createWorkQueue` with a `filePath`). Each job 
 
 - When a gap closes, the file's new Nightproof test is saved under `runs/<night>/tests/`. The next gap in the same source file starts from it.
 - `hunt` and `close` are Omega workflows whose steps are agents. A checkpoint is saved after every step.
+- Referee's bug check is one long step, so it also saves each bug's result as soon as it's known. After a restart it continues with the first bug that has no saved result.
 - A job that was running when the crew died is picked up again when its hold runs out. It resumes from its checkpoint.
 - Every outside effect checks first whether it already happened. A commit carries the trailer `Nightproof-Job: <key>`. The pull request is looked up by its branch before one is created.
 - At start, stop any Tirion process left over from a dead crew and remove its project copy.
@@ -123,6 +126,7 @@ tirion --cd <copy> --prompt - --access workspace --prompt-permission-mode fail-o
 
 - The answer is in `final_text`, the outcome in `outcome.status`, tokens in `usage.turn`.
 - A headless run is its own process (checked Dec 18): it doesn't start or use Tirion's background service, its command line holds the copy's path, and `--build-provider-profile chatgpt --build-base-model gpt-6.1-terra` works headless (a one-word answer took 5 seconds, 8,260 input tokens).
+- Tirion and the target's tests never get our tokens: `SONAR_TOKEN`, `GH_TOKEN` and `GITHUB_TOKEN` are removed from their environment.
 - Exit code 143 means the run was cancelled, by SIGTERM or by `--timeout`; `outcome.status` is then `cancelled`.
 - No `--ephemeral` at night: every headless run lands in Tirion's global session list anyway, and an ephemeral one can't be removed afterwards. Runs keep their sessions in `runs/<night>/tirion-sessions` (`--session-storage-dir`), the log records each session id (stderr's first line names it, even for a killed run), and the crew deletes its own sessions with `TIRION_SESSION_STORAGE_DIR` set, so a person's own Tirion list stays clean. The kept conversations can be linked from the report's trail.
 - Exit code 75 means the connection dropped. Try again.
@@ -187,8 +191,8 @@ Omega's agent memory, kept on disk in `runs/memory.sqlite` (`SqliteMemoryStore.o
 | Breaker | Each bug it suggested, and the Referee's result: caught, missed (a gap) or unusable | What was already tried in this file and which kinds were caught, so it suggests new ones |
 | Writer | Each rejection: the Referee's reason and evidence, in one or two lines | The rejections in this file, so its next test avoids the same mistake |
 
-- A record: `scope: "agent"`, `agentId` (`breaker` or `writer`), `content` in plain words, `tags` with `file:<path>` and the result, `importance` from 0 to 1. Recall searches `scopes: ["agent"]`, the agent's id and the file's tag, at most 10 records.
-- Plain code writes every record, from the Referee's results. A model never writes to memory.
+- A record: `scope: "agent"`, `agentId` (`breaker` or `writer`), `content` in plain words, `tags` with `file:<path>` and the result, `importance` from 0 to 1. Recall searches `scopes: ["agent"]`, the agent's id and the file's tag: up to 50 records for Breaker, which must not repeat itself over several rounds, and 10 for Writer.
+- Plain code writes every record, from the Referee's results. A model never writes to memory. A restart never writes the same record twice.
 - Memory only adds lines to a prompt. It never sets a verdict, a count or a status, and the Referee never reads it.
 - The log records each recall and each write: which agent, which file, how many records.
 - Checked Dec 17 on Node 22.18 with omega-core 1.4.0: a record written, the store reopened from disk, the record found. Node warns that its built-in SQLite is experimental; that's expected.
