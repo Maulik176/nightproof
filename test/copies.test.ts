@@ -1,0 +1,204 @@
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { access, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { promisify } from "node:util";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createCopy, removeCopy, sweepCopies } from "../src/copies.ts";
+
+const exec = promisify(execFile);
+let directory: string;
+let target: string;
+let night: string;
+const children = new Set<ChildProcess>();
+
+async function git(...args: string[]): Promise<string> {
+  return (await exec("git", ["-C", target, ...args])).stdout.trimEnd();
+}
+
+beforeEach(async () => {
+  directory = await realpath(await mkdtemp(join(tmpdir(), "nightproof copies-")));
+  target = join(directory, "target");
+  night = join(directory, "night");
+  await mkdir(target);
+  await git("init", "--quiet");
+  await writeFile(join(target, "source"), "committed\n");
+  await git("add", "source");
+  await git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "Fixture");
+  await mkdir(join(target, "node_modules"));
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  for (const child of children) {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit");
+      child.kill("SIGKILL");
+      await exited;
+    }
+  }
+  children.clear();
+  await rm(directory, { recursive: true, force: true });
+});
+
+it("makes distinct detached checkouts of the current commit with shared dependencies", async () => {
+  await writeFile(join(target, "source"), "uncommitted");
+  const copies = await Promise.all([createCopy(target, night, "writer"), createCopy(target, night, "writer")]);
+  expect(new Set(copies).size).toBe(2);
+  for (const copy of copies) {
+    expect(dirname(copy)).toBe(join(night, "copies"));
+    expect(basename(copy)).toMatch(new RegExp(`^writer-${process.pid}-\\d+-`));
+    expect(await git("-C", copy, "rev-parse", "HEAD")).toBe(await git("rev-parse", "HEAD"));
+    expect(await git("-C", copy, "branch", "--show-current")).toBe("");
+    expect(await readFile(join(copy, "source"), "utf8")).toBe("committed\n");
+    expect((await lstat(join(copy, "node_modules"))).isSymbolicLink()).toBe(true);
+    expect(await realpath(join(copy, "node_modules"))).toBe(join(target, "node_modules"));
+    await removeCopy(target, night, copy);
+    await expect(access(copy)).rejects.toMatchObject({ code: "ENOENT" });
+  }
+  expect(await git("worktree", "list", "--porcelain")).not.toContain(join(night, "copies"));
+  expect(await readFile(join(target, "source"), "utf8")).toBe("uncommitted");
+});
+
+it("removes damaged copies and registrations without globally pruning the target's worktrees", async () => {
+  const missing = await createCopy(target, night, "breaker");
+  await rm(missing, { recursive: true });
+  const damaged = await createCopy(target, night, "referee");
+  await rm(join(damaged, ".git"));
+  const unregistered = await createCopy(target, night, "writer");
+  const metadata = await git("-C", unregistered, "rev-parse", "--absolute-git-dir");
+  await rm(metadata, { recursive: true });
+  const unrelated = join(directory, "other-checkout");
+  await git("worktree", "add", "--detach", unrelated, "HEAD");
+  await rm(unrelated, { recursive: true });
+
+  expect(await sweepCopies(target, night)).toBe(0);
+  expect(await readdir(join(night, "copies"))).toEqual([]);
+  const list = await git("worktree", "list", "--porcelain");
+  expect(list).toContain(unrelated);
+  expect(list).not.toContain(join(night, "copies"));
+  await removeCopy(target, night, missing); // idempotent
+});
+
+it("rejects path escapes, a symlinked copies root and attempts to remove the target", async () => {
+  await expect(createCopy(target, night, "../escape")).rejects.toThrow("agent");
+  await expect(removeCopy(target, night, target)).rejects.toThrow("Not a project copy");
+  await rm(join(night, "copies"), { recursive: true });
+  await symlink(target, join(night, "copies"));
+  await expect(sweepCopies(target, night)).rejects.toThrow("symlink");
+  const otherNight = join(directory, "other-night");
+  await mkdir(join(otherNight, "copies"), { recursive: true });
+  const held = join(otherNight, "copies", "subproject");
+  await exec("git", ["init", held]);
+  await expect(removeCopy(held, otherNight, held)).rejects.toThrow("target checkout");
+  await expect(sweepCopies(held, otherNight)).rejects.toThrow("target checkout");
+  expect(await git("rev-parse", "HEAD")).not.toBe("");
+});
+
+it("cleans partial worktrees if the dependencies cannot be linked", async () => {
+  await writeFile(join(target, "node_modules", "tracked"), "fixture");
+  await git("add", "-f", "node_modules/tracked");
+  await git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "Track dependency");
+  await expect(createCopy(target, night, "breaker")).rejects.toMatchObject({ code: "EEXIST" });
+  expect(await readdir(join(night, "copies"))).toEqual([]);
+  expect(await git("worktree", "list", "--porcelain")).not.toContain(join(night, "copies"));
+});
+
+it("keeps the checkout and never signals if process inspection fails", async () => {
+  const copy = await createCopy(target, night, "referee");
+  const kill = vi.spyOn(process, "kill");
+  const bin = join(directory, "bin");
+  await mkdir(bin);
+  await writeFile(join(bin, "ps"), "#!/bin/sh\nprintf 'truncated row\\n'\n", { mode: 0o700 });
+  vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+  try {
+    await expect(sweepCopies(target, night)).rejects.toThrow("Cannot read the process group table");
+    await writeFile(join(bin, "ps"), "#!/bin/sh\nprintf '1 1 0 S start\\n'\n");
+    await expect(sweepCopies(target, night)).rejects.toThrow("Incomplete process group table");
+    expect(kill).not.toHaveBeenCalled();
+    expect(await readFile(join(copy, "source"), "utf8")).toBe("committed\n");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+async function worker(cwd: string, handler = ""): Promise<ChildProcess> {
+  const child = spawn(process.execPath, ["-e", `${handler}; console.log('ready'); setTimeout(() => {}, 30_000)`], {
+    cwd, stdio: ["ignore", "pipe", "inherit"],
+  });
+  children.add(child);
+  await once(child.stdout!, "data");
+  return child;
+}
+
+it("rechecks after a vanished PID and propagates denied signals without deleting the checkout", async () => {
+  const copy = await createCopy(target, night, "writer");
+  await worker(copy);
+  const kill = vi.spyOn(process, "kill")
+    .mockImplementationOnce(() => { throw Object.assign(new Error("gone"), { code: "ESRCH" }); })
+    .mockImplementationOnce(() => { throw Object.assign(new Error("denied"), { code: "EPERM" }); });
+  await expect(sweepCopies(target, night)).rejects.toMatchObject({ code: "EPERM" });
+  expect(kill).toHaveBeenCalledTimes(2);
+  expect(await readFile(join(copy, "source"), "utf8")).toBe("committed\n");
+});
+
+it("stops an orphan by its cwd, escalates after grace, and spares outside members of a mixed group", async () => {
+  const copy = await createCopy(target, night, "breaker");
+  const nested = join(copy, "nested");
+  await mkdir(nested);
+  const sibling = join(night, "copies-sibling");
+  await mkdir(sibling);
+  const unrelated = await worker(sibling);
+  const mixed = await worker(nested); // shares a process group with the unrelated worker
+
+  // The intermediate parent exits. Its worker has its own group, no copy
+  // path in argv, and a finite lifetime even if this test is interrupted.
+  const script = `process.on('SIGTERM', () => require('node:fs').writeFileSync('term', 'received'));
+    require('node:fs').writeSync(1, String(process.pid)); require('node:fs').closeSync(1); setTimeout(() => {}, 30_000)`;
+  const parent = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(script)}],
+    {detached:true, stdio:['ignore', 1, 'ignore']}).unref()`;
+  const orphan = Number((await exec(process.execPath, ["-e", parent], { cwd: nested })).stdout.trim());
+  expect(orphan).toBeGreaterThan(1);
+  const kill = vi.spyOn(process, "kill");
+  const start = performance.now();
+  const swept = sweepCopies(target, night);
+  // Assert inside the grace period, not just that a delete happened eventually.
+  await Promise.all([swept, vi.waitFor(async () => {
+    expect(await readFile(join(nested, "term"), "utf8")).toBe("received");
+  }, { timeout: 10_000 })]);
+  expect(await swept).toBe(2);
+  expect(performance.now() - start).toBeGreaterThanOrEqual(5_000);
+  expect(kill).toHaveBeenCalledWith(-orphan, "SIGTERM");
+  expect(kill).toHaveBeenCalledWith(-orphan, "SIGKILL");
+  expect(kill).toHaveBeenCalledWith(mixed.pid, "SIGTERM");
+  expect(mixed.signalCode).toBe("SIGTERM");
+  expect(unrelated.exitCode).toBeNull();
+  expect(unrelated.signalCode).toBeNull();
+  expect(process.kill(unrelated.pid!, 0)).toBe(true);
+  expect(await readdir(join(night, "copies"))).toEqual([]);
+}, 45_000);
+
+it("signals a wholly in-scope group once and counts both workers", async () => {
+  const copy = await createCopy(target, night, "referee");
+  const script = `require('node:child_process').spawn(process.execPath,
+    ['-e', "console.log('ready'); setTimeout(() => {}, 30_000)"], {stdio: ['ignore', 1, 'ignore']})`;
+  const leader = spawn(process.execPath, ["-e", script], {
+    cwd: copy, detached: true, stdio: ["ignore", "pipe", "inherit"],
+  });
+  children.add(leader);
+  await once(leader.stdout!, "data");
+  const kill = vi.spyOn(process, "kill");
+  expect(await sweepCopies(target, night)).toBe(2);
+  expect(kill.mock.calls).toEqual([[-leader.pid!, "SIGTERM"]]);
+}, 15_000);
+
+it("revalidates cwd before SIGKILL and keeps a copy if its worker is still alive outside", async () => {
+  const copy = await createCopy(target, night, "writer");
+  const mover = await worker(copy, "process.on('SIGTERM', () => process.chdir('../..'))");
+  const kill = vi.spyOn(process, "kill");
+  await expect(sweepCopies(target, night)).rejects.toThrow("retaining project copies");
+  expect(kill).toHaveBeenCalledWith(mover.pid, "SIGTERM");
+  expect(kill.mock.calls.every(([, signal]) => signal !== "SIGKILL")).toBe(true);
+  expect(await readFile(join(copy, "source"), "utf8")).toBe("committed\n");
+}, 30_000);
