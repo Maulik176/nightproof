@@ -25,7 +25,7 @@ export function sonarClient(config: NightproofConfig["sonarqube"], options: {
     const url = new URL(`${config.url.replace(/\/$/, "")}/${path}`);
     const form = new URLSearchParams(params);
     if (method === "GET") url.search = form.toString();
-    const deadline = timeoutMs === undefined ? Infinity : Date.now() + timeoutMs;
+    const deadline = timeoutMs === undefined ? Number.POSITIVE_INFINITY : Date.now() + timeoutMs;
     for (let attempt = 0; ; attempt++) {
       let response: Response;
       try {
@@ -38,7 +38,7 @@ export function sonarClient(config: NightproofConfig["sonarqube"], options: {
       if (response.status === 429) {
         if (attempt >= 3) throw new SonarError("SonarQube 429: retry limit reached; try again later.");
         const retry = response.headers.get("retry-after");
-        const seconds = retry === null ? NaN : Number(retry);
+        const seconds = retry === null ? Number.NaN : Number(retry);
         const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retry ?? "") - Date.now();
         const ms = Number.isFinite(delay) ? Math.max(1000, delay) : 180_000;
         // Normal requests may wait a few minutes; task polling also has an overall deadline.
