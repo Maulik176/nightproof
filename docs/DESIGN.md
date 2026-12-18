@@ -106,6 +106,7 @@ Every attempt by Breaker, Writer or Referee works in its own git worktree, made 
 - So leftovers are found by **working directory**, not by command line: any process of ours whose working directory is inside this night's copies folder (`lsof -a -d cwd` on macOS, `/proc/<pid>/cwd` on Linux). That catches Tirion itself and the commands it started.
 - Stop each one by process group: SIGTERM, then SIGKILL after 5 seconds if it's still there. Only then remove the copy. Never signal a process whose working directory is outside the copies folder.
 - Stopped with SIGTERM, Tirion cancels cleanly: it stops its own commands, exits with 143, and still writes its result with `outcome.status` `cancelled`. So the crew stops its own Tirion with SIGTERM, never SIGKILL first.
+- **Closing the terminal window** (SIGHUP, the event's own example of pulling the plug) kills Tirion at once, like SIGKILL: no result, and its shell command lives on (measured Dec 18). So each Tirion starts in its own process group, out of reach of the window's hangup, and Nightproof catches SIGHUP, SIGINT (Ctrl+C) and SIGTERM: it logs the stop, sends SIGTERM to its running Tirion, and exits. If Nightproof itself is killed outright, the leftover sweep at the next start still finds everything by working directory.
 
 ## 9. Tirion
 
@@ -113,7 +114,8 @@ Called through Omega's `CommandSubagentRunner`, with the prompt on standard inpu
 
 ```text
 tirion --cd <copy> --prompt - --access workspace --prompt-permission-mode fail-on-ask
-  --shell-sandbox required --no-subagents --no-memory-auto-save --ephemeral
+  --shell-sandbox required --no-subagents --no-memory-auto-save
+  --session-storage-dir runs/<night>/tirion-sessions
   --timeout <seconds> --format result-json
   --build-provider-profile <profile> --build-base-model <model> --reasoning-effort low
   [--output-schema <json>]
@@ -122,6 +124,7 @@ tirion --cd <copy> --prompt - --access workspace --prompt-permission-mode fail-o
 - The answer is in `final_text`, the outcome in `outcome.status`, tokens in `usage.turn`.
 - A headless run is its own process (checked Dec 18): it doesn't start or use Tirion's background service, its command line holds the copy's path, and `--build-provider-profile chatgpt --build-base-model gpt-6.1-terra` works headless (a one-word answer took 5 seconds, 8,260 input tokens).
 - Exit code 143 means the run was cancelled, by SIGTERM or by `--timeout`; `outcome.status` is then `cancelled`.
+- No `--ephemeral` at night: every headless run lands in Tirion's global session list anyway, and an ephemeral one can't be removed afterwards. Runs keep their sessions in `runs/<night>/tirion-sessions` (`--session-storage-dir`), the log records each session id (stderr's first line names it, even for a killed run), and the crew deletes its own sessions with `TIRION_SESSION_STORAGE_DIR` set, so a person's own Tirion list stays clean. The kept conversations can be linked from the report's trail.
 - Exit code 75 means the connection dropped. Try again.
 - `usage_limit_reached` means the plan's limit. Put the job back with the queue's `defer`, which doesn't use up a try, until the reset time in the message, or for 15 minutes if there is none. Log the wait and the reason.
 
