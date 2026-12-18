@@ -43,7 +43,9 @@ export function sonarClient(config: NightproofConfig["sonarqube"], options: {
         const ms = Number.isFinite(delay) ? Math.max(1000, delay) : 180_000;
         // Normal requests may wait a few minutes; task polling also has an overall deadline.
         if (Date.now() + ms >= deadline) throw new SonarError("SonarQube processing timed out while rate limited.");
-        await wait(Math.min(ms, 300_000));
+        if (ms > 300_000) throw new SonarError("SonarQube 429: retry wait exceeds five minutes; try again later.");
+        await response.body?.cancel();
+        await wait(ms);
         continue;
       }
       if (!response.ok) throw new SonarError(`SonarQube request failed (HTTP ${response.status}).`);

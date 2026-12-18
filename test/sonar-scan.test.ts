@@ -1,0 +1,124 @@
+import { execFile } from "node:child_process";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { sonarClient } from "../src/sonar/client.ts";
+import { assertCleanMain, scanMain, waitForAnalysis } from "../src/sonar/scan.ts";
+import { readGaps, saveGaps } from "../src/sonar/gap-report.ts";
+import { fixture } from "./hunt-fixture.ts";
+
+vi.mock("node:child_process", async importOriginal => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  const mocked = vi.fn((file: string, args: string[], options: object, callback: any) => {
+    if (file === "npx") return actual.execFile(process.execPath, [fileURLToPath(new URL("./fixtures/sonar/fake-scanner.mjs", import.meta.url)), ...args], options, callback);
+    return actual.execFile(file, args, options, callback);
+  });
+  const { promisify } = await import("node:util");
+  Object.defineProperty(mocked, promisify.custom, { value: (file: string, args: string[], options: object) =>
+    new Promise((resolve, reject) => mocked(file, args, options, (error: Error | null, stdout: string, stderr: string) => {
+      if (error) reject(error); else resolve({ stdout, stderr });
+    })) });
+  return { ...actual, execFile: mocked };
+});
+let f: Awaited<ReturnType<typeof fixture>>;
+const fetcher = vi.fn<typeof fetch>();
+const client = () => sonarClient(f.config.sonarqube, { fetch: fetcher });
+const saved = async (name: string) => JSON.parse(await readFile(new URL(`./fixtures/sonar/${name}.json`, import.meta.url), "utf8"));
+beforeEach(async () => {
+  vi.clearAllMocks();
+  vi.stubEnv("SONAR_TOKEN", "synthetic-private-token");
+  vi.stubEnv("GH_TOKEN", "synthetic-github-token");
+  f = await fixture();
+  await f.git("switch", "-C", "main");
+  await writeFile(join(f.target, ".gitignore"), "node_modules\ncoverage/\n.scannerwork/\n");
+  await f.git("add", ".gitignore");
+  await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "Ignore generated files");
+  f.config.tests.coverage = `${JSON.stringify(process.execPath)} ${JSON.stringify(fileURLToPath(new URL("./fixtures/sonar/fake-coverage.mjs", import.meta.url)))}`;
+  const huntDir = join(f.nightDir, "hunts", "one");
+  await mkdir(huntDir, { recursive: true });
+  await writeFile(join(huntDir, "referee.json"), JSON.stringify({ bugs: [{ id: "abc", file: "price.js", line: 3,
+    original: "amount - 1", replacement: "amount - 2", userSees: "A customer is overcharged", round: 1 }], results: [{ bugId: "abc", state: "gap" }] }));
+  fetcher.mockImplementation(async url => {
+    if ((url as URL).pathname === "/api/ce/task") return Response.json(await saved("task"));
+    if ((url as URL).pathname === "/api/issues/search") return Response.json(await saved(`issues-${(url as URL).searchParams.get("p")}`));
+    return Response.json({});
+  });
+});
+afterEach(async () => { vi.useRealTimers(); vi.unstubAllEnvs(); await rm(f.directory, { recursive: true, force: true }); });
+it("runs fresh full-suite coverage, invokes the pinned scanner without a shell, waits and stores issue keys", async () => {
+  const gaps = await scanMain(f.config, f.nightDir, f.log, client());
+  expect(gaps[0]).toMatchObject({ key: "gap-abc", sonarIssue: "issue-a", state: "not-reached" });
+  expect(await readGaps(f.nightDir)).toEqual(gaps);
+  const [scanner] = vi.mocked(execFile).mock.calls.filter(call => call[0] === "npx");
+  expect(scanner[1]).toEqual(expect.arrayContaining(["-y", "@sonar/scan@5.1.0", "-Dsonar.branch.name=main",
+    "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json", "-Dsonar.javascript.lcov.reportPaths=coverage/lcov.info",
+    expect.stringContaining("-Dsonar.externalIssuesReportPaths=")]));
+  expect(scanner[2]).toMatchObject({ cwd: f.target, shell: false, env: { SONAR_TOKEN: "synthetic-private-token" } });
+  const invocation = JSON.parse(await readFile(join(f.target, ".scannerwork/invocation.json"), "utf8"));
+  expect(invocation).toMatchObject({ hasSonarToken: true, hasGitHubToken: false });
+  expect(JSON.stringify(invocation)).not.toContain("synthetic-private-token");
+  expect(JSON.stringify(f.events)).not.toContain("synthetic-private-token");
+  expect((fetcher.mock.calls[0][0] as URL).searchParams.get("id")).toBe("task-fixture");
+});
+it.each(["feature", "detached", "dirty", "untracked"])("refuses a %s target before coverage or scanner execution", async mode => {
+  if (mode === "feature") await f.git("switch", "-c", "feature");
+  if (mode === "detached") await f.git("checkout", "--detach");
+  if (mode === "dirty") await writeFile(join(f.target, "price.js"), "changed");
+  if (mode === "untracked") await writeFile(join(f.target, "surprise"), "new");
+  await expect(scanMain(f.config, f.nightDir, f.log, client())).rejects.toThrow(/must be (on main|clean)/);
+  expect(vi.mocked(execFile).mock.calls.some(call => call[0] === "npx")).toBe(false);
+  expect(f.events).toEqual([]);
+});
+it.each(["fail", "missing", "empty", "dirty"])("refuses a scan when fresh coverage is %s, even with an old report", async mode => {
+  await mkdir(join(f.target, "coverage"));
+  await writeFile(join(f.target, "coverage/lcov.info"), "SF:old.ts\nDA:1,1\nend_of_record\n");
+  vi.stubEnv("FAKE_COVERAGE", mode);
+  await expect(scanMain(f.config, f.nightDir, f.log, client())).rejects.toThrow(/coverage|clean/);
+  expect(vi.mocked(execFile).mock.calls.some(call => call[0] === "npx")).toBe(false);
+});
+it.each(["fail", "no-task"])("does not trust an old task receipt when the scanner has %s", async mode => {
+  await mkdir(join(f.target, ".scannerwork"));
+  await writeFile(join(f.target, ".scannerwork/report-task.txt"), "ceTaskId=stale\n");
+  vi.stubEnv("FAKE_SCANNER", mode);
+  await expect(scanMain(f.config, f.nightDir, f.log, client())).rejects.toThrow(/scanner failed|processing task id/);
+  expect(fetcher).not.toHaveBeenCalled();
+  expect((await readGaps(f.nightDir))[0].sonarIssue).toBeNull();
+});
+it("requires a token before touching the target and fails when an imported issue is missing", async () => {
+  vi.stubEnv("SONAR_TOKEN", "");
+  await expect(scanMain(f.config, f.nightDir, f.log, client())).rejects.toThrow("Set SONAR_TOKEN");
+  vi.stubEnv("SONAR_TOKEN", "synthetic-private-token");
+  const api = client(); api.issues = vi.fn(async () => []);
+  await expect(scanMain(f.config, f.nightDir, f.log, api)).rejects.toThrow("did not return the imported issue");
+});
+it("restores terminal tags without erasing unrelated tags", async () => {
+  const api = client();
+  const issues = (await saved("issues-1")).issues;
+  issues[0].tags = ["existing"];
+  api.issues = vi.fn(async () => issues);
+  const gap = { id: "abc", file: "price.js", line: 3, original: "a", replacement: "b", userSees: "A customer is overcharged", round: 1,
+    key: "gap-abc", state: "gave-up" as const, sonarIssue: "issue-a" };
+  await saveGaps(f.nightDir, [gap]);
+  await scanMain(f.config, f.nightDir, f.log, api);
+  const post = fetcher.mock.calls.find(([url]) => (url as URL).pathname === "/api/issues/set_tags");
+  expect(post?.[1]?.body).toBe("issue=issue-a&tags=existing%2Cgave-up");
+});
+it("polls queued tasks to success and rejects failed, cancelled and overlong processing", async () => {
+  const api = client();
+  api.task = vi.fn().mockResolvedValueOnce({ task: { status: "PENDING" } })
+    .mockResolvedValueOnce({ task: { status: "IN_PROGRESS" } }).mockResolvedValueOnce(await saved("task"));
+  const wait = vi.fn(async (_ms: number) => {});
+  await waitForAnalysis(api, "task-fixture", { wait });
+  expect(wait).toHaveBeenCalledTimes(2);
+  for (const status of ["FAILED", "CANCELED", "UNEXPECTED"]) {
+    api.task = vi.fn(async () => ({ task: { status } }));
+    await expect(waitForAnalysis(api, "task-fixture", { wait })).rejects.toThrow("did not succeed");
+  }
+  vi.useFakeTimers({ toFake: ["Date"] });
+  api.task = vi.fn(async () => ({ task: { status: "PENDING" } }));
+  await expect(waitForAnalysis(api, "task-fixture", { timeoutMs: 1, wait: async ms => { vi.setSystemTime(Date.now() + ms); } })).rejects.toThrow("timed out");
+  await expect(waitForAnalysis(api, "task-fixture", { timeoutMs: 0 })).rejects.toThrow("timed out");
+  api.task = vi.fn(async () => { vi.setSystemTime(Date.now() + 100); return { task: { status: "SUCCESS" } }; });
+  await expect(waitForAnalysis(api, "task-fixture", { timeoutMs: 1 })).rejects.toThrow("timed out");
+});

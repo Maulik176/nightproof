@@ -73,6 +73,11 @@ it("waits on 429 using seconds, dates or a few minutes, and stops after three re
   await expect(client().issues()).rejects.toThrow("retry limit");
   expect(fetcher).toHaveBeenCalledTimes(8);
 });
+it("does not retry earlier than a long Retry-After header allows", async () => {
+  fetcher.mockResolvedValue(new Response(null, { status: 429, headers: { "retry-after": "3600" } }));
+  await expect(client().issues()).rejects.toThrow("retry wait exceeds five minutes");
+  expect(wait).not.toHaveBeenCalled();
+});
 it("does not wait past the processing deadline", async () => {
   fetcher.mockResolvedValue(new Response(null, { status: 429 }));
   await expect(client().task("id", 500)).rejects.toThrow("processing timed out");

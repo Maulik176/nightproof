@@ -9,7 +9,7 @@ import type { NightproofConfig } from "../src/config.ts";
 import { INITIAL_TEST_TIMEOUT_MS, runTests, stopRunningTests, TestCommandError } from "../src/tests/vitest.ts";
 
 let copy: string, base: string;
-const commands = (command: string): NightproofConfig["tests"] => ({ related: command, full: command, file: command });
+const commands = (command: string): NightproofConfig["tests"] => ({ related: command, full: command, file: command, coverage: command });
 
 beforeEach(async () => {
   copy = await realpath(await mkdtemp(join(tmpdir(), "nightproof tests-")));
