@@ -26,6 +26,33 @@ values for the target project. `loadConfig()` in `src/config.ts` reads that file
   target's SonarQube project and HTTP(S) base address. Keep its token in
   `SONAR_TOKEN`, not in the config.
 
+## Hunt one file
+
+The committed `nightproof.config.json` targets `../nightproof-hono`. Install the
+target's dependencies and commit its source first: each attempt uses a detached
+copy of its current commit, not uncommitted changes. Run:
+
+```sh
+node src/cli.ts hunt src/path/to/file.ts --bugs 15
+```
+
+`--bugs` defaults to `bugsPerFile`. This first flow asks Breaker for realistic bugs,
+then Referee checks the unchanged project's full suite before planting anything.
+Each bug gets its own copy: failing related tests catch it first; otherwise the
+whole suite decides whether it is caught or a gap. Invalid replacements are
+unusable. A failing baseline skips the file without inventing results.
+
+Test commands run without a shell. Quote words containing spaces in the config;
+`{file}` must be one standalone argument and is substituted literally.
+
+Logs go to `runs/<UTC-date>/`; `hunts/<file-hash>-r1/` holds agent answers, handoff
+receipts and the latest Omega checkpoint. The workflow API accepts that checkpoint
+to resume without repeating completed steps. Run one hunt at a time per date.
+Breaker recalls up to ten previous records for the file from `runs/memory.sqlite`;
+plain code writes its bugs and Referee's results back afterwards. Memory, project
+copies and Tirion session storage stay local; night logs remain committable.
+This command does not yet write tests, scan SonarQube or open a pull request.
+
 ## Run logs
 
 `openLog(runDirectory, workItem = "night")` in `src/log.ts` opens one writer for a
