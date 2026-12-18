@@ -100,6 +100,7 @@ it.each([
   const error = await setup(prompt).brain.generate(request).catch((err: unknown) => err);
   expect(error).toBeInstanceOf(PlanLimitError);
   expect(error).toHaveProperty("resetAt", resetAt);
+  expect(events.at(-1)?.message).toContain("usage_limit_reached");
 });
 
 it.each([

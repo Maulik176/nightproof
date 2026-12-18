@@ -28,8 +28,8 @@ export interface TirionBrain extends ModelProvider {
 export class PlanLimitError extends Error {
   override name = "PlanLimitError";
   readonly resetAt?: Date;
-  constructor(resetAt?: Date) {
-    super("Tirion plan limit reached");
+  constructor(resetAt?: Date, detail = "") {
+    super(`Tirion plan limit reached${detail}`);
     this.resetAt = resetAt;
   }
 }
@@ -85,16 +85,16 @@ function answer(run: SubagentRunResult): ModelResponse {
   let payload: Record<string, unknown> = {};
   try { payload = record(JSON.parse(run.stdout)); } catch { /* A killed command may write no result. */ }
   const outcome = record(payload.outcome);
-  if (run.cancelled || run.timedOut || (run.exitCode === 143 && outcome.status === "cancelled")) throw cancelled();
+  const detail = payload.error ? `: ${errorDetails(payload.error).message}` : "";
+  if (run.cancelled || run.timedOut || (run.exitCode === 143 && outcome.status === "cancelled")) throw new DOMException(`Tirion run cancelled${detail}`, "AbortError");
   if (run.exitCode === 0 && outcome.status === "completed" && typeof payload.final_text === "string") {
     return { content: payload.final_text, usage: usage(record(record(payload.usage).turn)) };
   }
   // Inspect diagnostics, never the model's answer. Don't echo raw diagnostics (they may contain credentials).
   const diagnostic = `${JSON.stringify([payload.error, outcome.reason])}\n${run.stderr}`;
-  if (/\busage_limit_reached\b/i.test(diagnostic)) throw new PlanLimitError(resetTime(diagnostic));
-  if (run.exitCode === 75) throw new ConnectionLostError("Tirion connection lost");
-  const detail = payload.error && errorDetails(payload.error).message;
-  throw new TirionRunError(`Tirion did not complete (exit ${run.exitCode})${detail ? `: ${detail}` : ""}`);
+  if (/\busage_limit_reached\b/i.test(diagnostic)) throw new PlanLimitError(resetTime(diagnostic), detail);
+  if (run.exitCode === 75) throw new ConnectionLostError(`Tirion connection lost${detail}`);
+  throw new TirionRunError(`Tirion did not complete (exit ${run.exitCode})${detail}`);
 }
 
 const graceMs = 5_000;
