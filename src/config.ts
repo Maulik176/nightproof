@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 
 export interface NightproofConfig {
   target: { folder: string; repository: string };
-  tests: { related: string; full: string; file: string };
+  tests: { related: string; full: string; file: string; coverage: string };
   closingTime: string;
   bugsPerFile: number;
   maxRounds: number;
@@ -110,6 +110,7 @@ export async function loadConfig(path = "nightproof.config.json"): Promise<Night
     tests: {
       related: command("tests.related", true),
       full: command("tests.full", false),
+      coverage: command("tests.coverage", false),
       file: command("tests.file", true),
     },
     closingTime,

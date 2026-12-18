@@ -6,6 +6,7 @@
   "tests": {
     "related": "node_modules/.bin/vitest related {file} --run --config vitest.nightproof.config.ts",
     "full": "node_modules/.bin/vitest run --config vitest.nightproof.config.ts",
+    "coverage": "node_modules/.bin/vitest run --config vitest.nightproof.config.ts --coverage",
     "file": "node_modules/.bin/vitest run --config vitest.nightproof.config.ts {file}"
   },
   "closingTime": "06:30",

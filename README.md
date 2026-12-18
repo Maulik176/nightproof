@@ -16,6 +16,7 @@ values for the target project. `loadConfig()` in `src/config.ts` reads that file
   `target.repository` is the only allowed GitHub destination, in `owner/name` form.
 - `tests.related`, `tests.full` and `tests.file` are commands for the target's
   test runner. The two file-specific commands must contain the `{file}` placeholder.
+  `tests.coverage` runs the full suite and must produce `coverage/lcov.info` (LCOV).
   Loading configuration never runs these commands.
 - `closingTime` is local wall-clock time in 24-hour `HH:mm` form.
   `bugsPerFile`, `maxRounds` and `tirionTimeoutSeconds` are positive whole numbers;
@@ -62,6 +63,38 @@ Breaker recalls up to 50 previous records for the file from `runs/memory.sqlite`
 plain code writes each bug and Referee result with a restart-safe record key. Memory, project
 copies and Tirion session storage stay local; night logs remain committable.
 This command does not yet write tests, scan SonarQube or open a pull request.
+
+## SonarQube work list
+
+Set `SONAR_TOKEN` in the environment, then run:
+
+```sh
+node src/cli.ts rank --top 10
+node src/cli.ts list
+```
+
+`rank` shows source files with at least 20 lines of code, excluding tests. Each
+line explains the score: cognitive complexity + uncovered lines + 25 per security
+hotspot. Files changed since the previous night's saved ranking come first.
+`--top` defaults to 10; the full ranking and commit are saved in `rank.json`.
+
+`hunt` gives Breaker the file's uncovered lines. Without `SONAR_TOKEN`, hunting
+still works and the log explicitly records that those lines are unknown.
+
+`list` imports the saved Referee gaps, including checked results from interrupted
+hunts, and prints the open SonarQube work list in priority order. It refuses unless
+the target checkout is on `main` and clean, including untracked files. It removes
+stale LCOV, runs `tests.coverage`, and requires a fresh, nonempty report before
+launching the pinned scanner. Coverage and `.scannerwork/` must be ignored in the
+target. No shell is used. Processing is polled for up to ten minutes before issue
+keys are saved in `runs/<night>/gaps.json`. A failed scan can be retried without
+resetting gap keys, states or known issue keys.
+
+The generic report uses Nightproof's `gap` rule and keeps terminal issues visible
+on main. `nextGap()` selects the highest-priority open issue for Writer, skipping
+`proven`, `might-be-a-bug`, `could-not-tell` and `gave-up` tags. This is the work-list
+handoff; the Writer workflow and pull-request publishing are not implemented yet.
+Tests use saved answers and a fake scanner, never SonarQube or Tirion.
 
 ## Run logs
 

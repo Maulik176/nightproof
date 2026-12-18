@@ -7,6 +7,13 @@ import { sweepCopies } from "../src/copies.ts";
 import { hunt } from "../src/flows/hunt.ts";
 import { openLog, type LogInput } from "../src/log.ts";
 import { openMemory } from "../src/memory.ts";
+import { SonarError } from "../src/sonar/client.ts";
+import { rankFiles } from "../src/sonar/rank.ts";
+import { scanMain } from "../src/sonar/scan.ts";
+import { openIssues } from "../src/sonar/next-gap.ts";
+vi.mock("../src/sonar/rank.ts", () => ({ rankFiles: vi.fn() }));
+vi.mock("../src/sonar/scan.ts", () => ({ scanMain: vi.fn() }));
+vi.mock("../src/sonar/next-gap.ts", () => ({ openIssues: vi.fn() }));
 
 vi.mock("../src/config.ts", () => ({ loadConfig: vi.fn() }));
 vi.mock("../src/copies.ts", () => ({ sweepCopies: vi.fn() }));
@@ -21,7 +28,8 @@ beforeEach(() => {
   oldCode = process.exitCode;
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
-  vi.mocked(loadConfig).mockResolvedValue({ target: { folder: "/fake-target", repository: "owner/repo" }, bugsPerFile: 15 } as Awaited<ReturnType<typeof loadConfig>>);
+  vi.mocked(loadConfig).mockResolvedValue({ target: { folder: "/fake-target", repository: "owner/repo" }, bugsPerFile: 15,
+    sonarqube: { projectKey: "fixture", organisation: "example", url: "https://sonar.invalid" } } as Awaited<ReturnType<typeof loadConfig>>);
   vi.mocked(sweepCopies).mockResolvedValue(2);
   vi.mocked(openLog).mockResolvedValue(log);
   vi.mocked(openMemory).mockResolvedValue(memory);
@@ -29,6 +37,10 @@ beforeEach(() => {
     { bugId: "a", state: "gap", ms: 1, output: "" }, { bugId: "b", state: "caught", ms: 1, output: "" },
     { bugId: "c", state: "unusable", ms: 1, output: "" },
   ] });
+  vi.mocked(rankFiles).mockResolvedValue([{ file: "src/a.ts", ncloc: 40, complexity: 8, uncovered: 12, hotspots: 2, score: 70, changed: true },
+    { file: "src/b.ts", ncloc: 20, complexity: 2, uncovered: 5, hotspots: 0, score: 7, changed: false }]);
+  vi.mocked(scanMain).mockResolvedValue([]);
+  vi.mocked(openIssues).mockResolvedValue([{ key: "issue-a", component: "fixture:src/a.ts", severity: "CRITICAL", line: 3, message: "Customer overcharged [gap-abc]" }]);
 });
 afterEach(() => { process.exitCode = oldCode; vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.useRealTimers(); });
 it("accepts the requested command and defaults the count to configuration", async () => {
@@ -117,6 +129,7 @@ it("commits the explicit own-target configuration without secrets and keeps nigh
   const config = JSON.parse(await readFile("nightproof.config.json", "utf8"));
   expect(config).toMatchObject({ target: { folder: "../nightproof-hono", repository: "Maulik176/nightproof-hono" },
     closingTime: "06:30", bugsPerFile: 15, maxRounds: 3, tirionTimeoutSeconds: 600,
+    tests: { coverage: "node_modules/.bin/vitest run --config vitest.nightproof.config.ts --coverage" },
     models: { everyday: "gpt-6.1-terra", stronger: "gpt-6.2-astra", providerProfile: "chatgpt" },
     sonarqube: { projectKey: "Maulik176_nightproof-hono", organisation: "maulik176", url: "https://sonarcloud.io" },
   });
@@ -124,4 +137,40 @@ it("commits the explicit own-target configuration without secrets and keeps nigh
   expect(ignored).toContain("runs/memory.sqlite*");
   expect(ignored).toContain("runs/*/tirion-sessions/");
   expect(ignored.split("\n")).not.toContain("runs/");
+});
+it("prints explainable short ranking lines with a default and explicit limit", async () => {
+  await runCli(["rank", "--top", "1"]);
+  expect(console.log).toHaveBeenCalledExactlyOnceWith("1. src/a.ts — 70 = 8 complexity + 12 uncovered + 25 × 2 hotspots (changed first)");
+  expect(log.append).toHaveBeenCalledWith(expect.objectContaining({ event: "sonar.ranked", data: expect.objectContaining({ score: 70 }) }));
+  expect(openMemory).not.toHaveBeenCalled();
+  vi.mocked(console.log).mockClear();
+  await runCli(["rank"]);
+  expect(console.log).toHaveBeenCalledTimes(2);
+  vi.mocked(rankFiles).mockResolvedValueOnce([]);
+  await runCli(["rank"]);
+  expect(console.log).toHaveBeenLastCalledWith("No source files with at least 20 lines of code.");
+});
+it("imports gaps then prints SonarQube's readable Writer work list", async () => {
+  await runCli(["list"]);
+  expect(scanMain).toHaveBeenCalledWith(expect.anything(), expect.stringContaining(resolve("runs")), log, expect.anything());
+  expect(console.log).toHaveBeenLastCalledWith("CRITICAL src/a.ts:3 — Customer overcharged [gap-abc]");
+  expect(vi.mocked(scanMain).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(openIssues).mock.invocationCallOrder[0]);
+  vi.mocked(openIssues).mockResolvedValueOnce([{ key: "b", component: "fixture:src/b.ts", severity: "MAJOR", message: "Another gap" }]);
+  await runCli(["list"]);
+  expect(console.log).toHaveBeenLastCalledWith("MAJOR src/b.ts:1 — Another gap");
+  vi.mocked(openIssues).mockResolvedValueOnce([]);
+  await runCli(["list"]);
+  expect(console.log).toHaveBeenLastCalledWith("No open gaps waiting for Writer.");
+});
+it.each([["rank", "--top", "0"], ["rank", "--top", "1.5"], ["rank", "--top", "9007199254740992"],
+  ["rank", "--top"], ["rank", "--other", "2"], ["list", "extra"]].map(args => [args]))("rejects malformed SonarQube command arguments %j", async args => {
+  await expect(runCli(args)).rejects.toThrow("Usage");
+  expect(loadConfig).not.toHaveBeenCalled();
+});
+it("logs SonarQube failures, closes the log and prints safe 401/403 guidance", async () => {
+  vi.mocked(rankFiles).mockRejectedValueOnce(new SonarError("SonarQube 403: SONAR_TOKEN needs permission for this project."));
+  await main(["rank"]);
+  expect(console.error).toHaveBeenCalledWith("SonarQube 403: SONAR_TOKEN needs permission for this project.");
+  expect(log.close).toHaveBeenCalledOnce();
+  expect(log.append).toHaveBeenCalledWith(expect.objectContaining({ event: "cli.failed" }));
 });

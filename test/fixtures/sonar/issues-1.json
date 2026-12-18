@@ -1,0 +1,1 @@
+{"paging":{"pageIndex":1,"pageSize":500,"total":6},"issues":[{"key":"issue-a","component":"fixture:price.js","line":3,"message":"A customer is overcharged [gap-abc]","severity":"CRITICAL","tags":[]},{"key":"issue-b","component":"fixture:src/b.ts","line":4,"message":"Closed by a test","severity":"BLOCKER","tags":["proven"]}]}

@@ -68,7 +68,7 @@ describe("loadConfig", () => {
     expect(error).toBeInstanceOf(ConfigError);
     const problems = (error as ConfigError).problems;
     const fields = [
-      "target.folder", "target.repository", "tests.related", "tests.full", "tests.file",
+      "target.folder", "target.repository", "tests.related", "tests.full", "tests.file", "tests.coverage",
       "closingTime", "bugsPerFile", "maxRounds", "models.everyday", "models.stronger",
       "models.providerProfile", "tirionTimeoutSeconds", "sonarqube.projectKey",
       "sonarqube.organisation", "sonarqube.url",
@@ -84,7 +84,7 @@ describe("loadConfig", () => {
     ["target.repository", "https://github.com/owner/repo"], ["target.repository", "../repo"],
     ["target.repository", "owner/.."], ["target.repository", "owner/repo/extra"],
     ["closingTime", "24:00"], ["closingTime", "12:60"], ["closingTime", "7:00"],
-    ["tests.related", "npm test"], ["tests.file", "npm test"], ["tests.full", "  "],
+    ["tests.related", "npm test"], ["tests.file", "npm test"], ["tests.full", "  "], ["tests.coverage", "  "],
     ["models.everyday", 4], ["models.stronger", null], ["models.providerProfile", []],
     ["sonarqube.projectKey", {}], ["sonarqube.organisation", false],
     ["sonarqube.url", "not a url"], ["sonarqube.url", "ftp://host"],

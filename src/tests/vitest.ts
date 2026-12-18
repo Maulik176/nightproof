@@ -86,7 +86,7 @@ function compilationFailure(output: string): boolean {
 }
 
 /** Run the target's configured command in its own process group; only a zero exit passes. */
-export async function runTests(copy: string, commands: NightproofConfig["tests"], kind: Kind, file: string,
+export async function runTests(copy: string, commands: Pick<NightproofConfig["tests"], Kind>, kind: Kind, file: string,
   options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Result> {
   if (options.signal?.aborted) throw cancelled();
   const timeoutMs = options.timeoutMs ?? INITIAL_TEST_TIMEOUT_MS;

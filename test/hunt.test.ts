@@ -1,13 +1,16 @@
 import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ModelProvider } from "@future-agi/omega-core";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SqliteMemoryStore } from "@future-agi/omega-core";
 import * as targetTests from "../src/tests/vitest.ts";
 import { hunt, readHuntCheckpoint } from "../src/flows/hunt.ts";
 import type { LogInput } from "../src/log.ts";
 import { openMemory } from "../src/memory.ts";
 import { fixture, suggestions } from "./hunt-fixture.ts";
+import { sonarClient } from "../src/sonar/client.ts";
+vi.mock("../src/sonar/client.ts", () => ({ sonarClient: vi.fn(() => ({ uncoveredLines: vi.fn(async () => [3]) })) }));
+beforeEach(() => { vi.stubEnv("SONAR_TOKEN", ""); });
 
 let directory: string;
 let memory: Awaited<ReturnType<typeof openMemory>> | undefined;
@@ -16,18 +19,20 @@ it("runs Breaker then Referee, checkpoints both, writes receipts and recalls a p
   const f = await fixture(); directory = f.directory;
   const path = join(directory, "memory.sqlite");
   memory = await openMemory(path, f.log);
+  vi.stubEnv("SONAR_TOKEN", "synthetic-token");
   const prompts: string[] = [];
   const fakeBreaker: ModelProvider = { id: "fake", supports: ["text"], async generate(request) {
     prompts.push(request.messages.at(-1)!.content as string);
     return { content: JSON.stringify({ bugs: suggestions }) };
   } };
-  const options = { ...f, memory, fakeBreaker, file: "price.js", count: 4, round: 1, uncoveredLines: [3] };
+  const options = { ...f, memory, fakeBreaker, file: "price.js", count: 4, round: 1 };
   const first = await hunt(options);
   expect(first.skipped).toBe(false);
   expect(first.results.map(result => [result.state, result.caughtBy])).toEqual([
     ["caught", "related"], ["caught", "full"], ["gap", undefined], ["unusable", undefined],
   ]);
   expect(prompts[0]).toContain("uncovered lines: 3");
+  expect(sonarClient).toHaveBeenCalledWith(f.config.sonarqube);
   const [job] = await readdir(join(f.nightDir, "hunts"));
   const jobDir = join(f.nightDir, "hunts", job);
   const checkpoint = await readHuntCheckpoint(join(jobDir, "checkpoint.json"));
@@ -65,6 +70,7 @@ it("skips a project whose full suite already fails and writes no false verdicts 
   expect(result.reason).toContain("already fail");
   expect(await memory.recallBreaker("price.js")).toEqual([]);
   expect(f.events.some(event => event.event === "hunt.skipped")).toBe(true);
+  expect(f.events.find(event => event.event === "sonar.uncovered")?.message).toContain("unknown (SONAR_TOKEN is not set)");
 }, 20_000);
 it("resumes a failed Referee from its checkpoint without asking Breaker again", async () => {
   const f = await fixture(); directory = f.directory;

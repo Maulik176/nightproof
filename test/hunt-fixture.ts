@@ -21,7 +21,7 @@ export async function fixture() {
   const log = { async append(event: LogInput) { events.push(event); } };
   const config: NightproofConfig = {
     target: { folder: target, repository: "example/fixture" },
-    tests: { related: "node_modules/.bin/vitest related {file} --run", full: "node_modules/.bin/vitest run", file: "node_modules/.bin/vitest run {file}" },
+    tests: { related: "node_modules/.bin/vitest related {file} --run", full: "node_modules/.bin/vitest run", coverage: "node_modules/.bin/vitest run --coverage", file: "node_modules/.bin/vitest run {file}" },
     closingTime: "06:30", bugsPerFile: 4, maxRounds: 3,
     models: { everyday: "fake", stronger: "fake", providerProfile: "fake" }, tirionTimeoutSeconds: 10,
     sonarqube: { projectKey: "fixture", organisation: "example", url: "https://sonarcloud.io" },
