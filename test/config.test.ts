@@ -84,7 +84,7 @@ describe("loadConfig", () => {
     ["target.repository", "https://github.com/owner/repo"], ["target.repository", "../repo"],
     ["target.repository", "owner/.."], ["target.repository", "owner/repo/extra"],
     ["closingTime", "24:00"], ["closingTime", "12:60"], ["closingTime", "7:00"],
-    ["tests.related", "npm test"], ["tests.file", "npm test"], ["tests.full", "  "], ["tests.coverage", "  "],
+    ["tests.types", 2], ["tests.types", "  "], ["tests.related", "npm test"], ["tests.file", "npm test"], ["tests.full", "  "], ["tests.coverage", "  "],
     ["models.everyday", 4], ["models.stronger", null], ["models.providerProfile", []],
     ["sonarqube.projectKey", {}], ["sonarqube.organisation", false],
     ["sonarqube.url", "not a url"], ["sonarqube.url", "ftp://host"],

@@ -61,6 +61,7 @@ it("restarts after every Writer and Referee step of a weak-then-good run without
   expect(run).toHaveBeenCalledTimes(8);
   const calls = await f.calls();
   expect(calls).toHaveLength(2);
+  expect(calls[0].prompt).toContain("import.meta.glob");
   expect(calls[1].prompt).toContain("Writer memory (past rejections for this file):\nRejected: The new test did not fail with the bug");
   expect(await f.memory.recallWriter(gap.file)).toHaveLength(1);
 }, 60_000);
@@ -94,7 +95,9 @@ it.each<[string, Step, RegExp]>([
   ["two tests", edit(good + catches), /exactly one/],
   ["fails on real code", edit(good.replace("toBe(9)", "toBe(8)")), /real code/],
   ["failure in a hook, not the new case", edit("import { beforeEach } from 'vitest';\nbeforeEach(() => { if (price.discount(10) !== 9) throw Error('bad setup'); });\n" + weak), /new test did not fail/],
-  ["nonexistent quote", { answer: { kind: "looks-like-a-bug", reason: "conflict", quote: "imagined guarantee" } }, /Quote not found/],
+  ["short quote", { answer: { kind: "looks-like-a-bug", reason: "conflict", quote: "if" } }, /at least 20/],
+  ["padded quote", { answer: { kind: "looks-like-a-bug", reason: "conflict", quote: "     amount               -     1   " } }, /at least 20/],
+  ["nonexistent quote", { answer: { kind: "looks-like-a-bug", reason: "conflict", quote: "an entirely imagined price guarantee" } }, /Quote not found/],
 ])("rejects %s and ignores edits for a non-test answer", async (_label, first, reason) => {
   const f = await setup([first, { ...skip, files: { "price.js": "irrelevant" } }]);
   const g = await close(f);
@@ -113,10 +116,26 @@ it("never substitutes a broken command or uncompilable mutation for a failing te
   const g = await close(f);
   expect(g.evidence?.[0]).toMatchObject({ verdict: "REJECTED", failsOnBug: false, output: "Cannot apply a compiling mutation" });
 });
-it.each(["A documented price guarantee.", "amount - 1"])('checks the quote against pristine docs or source: %s', async quote => {
+it.each(["A documented price guarantee.", "const discount = (amount) => amount - 1"])('checks the quote against pristine docs or source: %s', async quote => {
   const f = await setup([{ answer: { kind: "looks-like-a-bug", reason: "contradiction", quote }, files: { "price.js": "discard" } }]);
   expect((await close(f)).state).toBe("might-be-a-bug");
 });
+it.each(["in the test", "elsewhere", "clean"])('checks types in a fresh final copy: %s', async where => {
+  const bad = 'const wrong: number = "not a number";\n';
+  const f = await setup([edit((where === "in the test" ? bad : "") + good), skip]);
+  await writeFile(join(f.target, "tsconfig.spec.json"), JSON.stringify({ compilerOptions: { target: "esnext", module: "nodenext", skipLibCheck: true, allowJs: true }, include: ["*.ts"] }));
+  await writeFile(join(f.target, "other.ts"), where === "elsewhere" ? bad : "");
+  await f.git("add", "tsconfig.spec.json", "other.ts");
+  await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "Check fixture types");
+  f.config.tests.types = "node_modules/.bin/tsc -p tsconfig.spec.json --noEmit";
+  const runs = vi.spyOn(tests, "runTests");
+  const result = await close(f);
+  expect(result.evidence?.[0].verdict).toBe(where === "in the test" ? "REJECTED" : "CLOSED");
+  if (where === "in the test") expect(result.evidence?.[0].output).toContain(`${file}(1,`);
+  expect(f.events.some(e => e.event === "referee.types-unrelated")).toBe(where === "elsewhere");
+  expect(runs.mock.calls.map(c => c[2])).toEqual(["file", "file", "file", "file", "types"]);
+  expect(new Set(runs.mock.calls.map(c => c[0])).size).toBe(5);
+}, 30_000);
 it("starts from the last saved test and rejects a new test that masks an earlier gap", async () => {
   const previous = imports + testCase("fee", "price.fee(10)).toBe(11)");
   const masked = previous + "import { vi } from 'vitest';\nvi.spyOn(price, 'fee').mockReturnValue(11);\n" + catches;

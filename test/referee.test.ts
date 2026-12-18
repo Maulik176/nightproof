@@ -20,6 +20,16 @@ it("checks declarations, not strings that look like imports or tests", () => {
   expect(inspect("// import { it, expect } from 'vitest'\nit('new', () => expect(1).toBe(1))").problem).toMatch(/explicitly/);
 });
 
+it.each([
+  "import fs from 'fs'", "import 'node:fs/promises'", "export * from 'child_process'", "import fs = require('node:fs')",
+  "require('fs/promises')", "import(`node:child_process`)", "import './index.ts?raw'", "import('./index.ts?url')",
+  "import.meta.glob('./*.ts')", "import.meta['glob']('./*.ts')",
+])("rejects source inspection before executing the test: %s", statement => {
+  const test = "import { it } from 'vitest';\nit('one', () => {});";
+  expect(inspectTest("a.ts", "", `${statement};\n${test}`).problem).toMatch(/exported behaviour/);
+  expect(inspectTest("a.ts", "", `// ${statement}\n${test}`).problem).toBeUndefined();
+});
+
 let directory: string;
 afterEach(async () => { vi.restoreAllMocks(); if (directory) await rm(directory, { recursive: true, force: true }); });
 it("rejects empty, unchanged, absent, overlapping, duplicate and wrong-file originals", async () => {

@@ -56,7 +56,7 @@ export async function close(o: Options): Promise<Gap> {
     const draft = await readDraft(path());
     let e = gap.evidence?.find(item => item.pass === pass);
     if (!e) {
-      e = await prove(config, nightDir, gap, pass, draft, gaps.filter(g => g.file === gap.file && g.state === "proven"), request.signal);
+      e = await prove(config, nightDir, gap, pass, draft, gaps.filter(g => g.file === gap.file && g.state === "proven"), log, request.signal);
       if (e.verdict === "CLOSED") {
         const test = join(nightDir, "tests", e.testFile);
         await mkdir(dirname(test), { recursive: true });

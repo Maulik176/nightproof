@@ -6,6 +6,7 @@
   "tests": {
     "related": "npx vitest related {file} --run",
     "full": "npx vitest run",
+    "types": "node_modules/.bin/tsc -p tsconfig.spec.json --noEmit",
     "coverage": "npx vitest run --coverage",
     "file": "npx vitest run {file}"
   },

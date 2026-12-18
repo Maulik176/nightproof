@@ -101,6 +101,7 @@ export async function writeDraft(o: WriteOptions, request: ModelRequest): Promis
     const original = await readOptional(path);
     const context = [writerAgent.instructions, `Edit only ${file}. Preserve earlier tests. Add one uniquely named it/test with a literal title.`,
       "Follow nearby test style. Test visible behaviour through exports. Explicitly import every Vitest helper you use from 'vitest', even if nearby tests use globals.",
+      "Test exported behaviour, not source text. No fs, fs/promises or child_process (including node:, require or dynamic import), import queries such as ?raw, or import.meta.glob.",
       "Return kind, a short reason, and quote. Use an empty quote unless looks-like-a-bug; then quote the source or project documents exactly (at least 20 characters after collapsing whitespace). Do not put code in the answer.",
       `Gap in ${o.gap.file}: ${o.gap.userSees}\nOriginal: ${o.gap.original}\nBug: ${o.gap.replacement}`,
       "Writer memory (past rejections for this file):", ...o.records].join("\n");

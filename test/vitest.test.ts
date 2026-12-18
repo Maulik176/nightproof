@@ -77,6 +77,18 @@ it.each(["related", "file"] as const)("runs %s in the copy and substitutes a fil
   await expect(access(join(copy, "sentinel"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
+it("keeps our type diagnostic even when it scrolls out of the output tail", async () => {
+  const file = "price.nightproof.test.ts";
+  await writeFile(join(copy, "types.js"), `console.log('${file}(1,4): error TS2322');\nconsole.log('other.ts: error\\n'.repeat(200)); process.exitCode = 2;`);
+  const config = { ...commands(base), types: `${JSON.stringify(process.execPath)} types.js` };
+  const result = await runTests(copy, config, "types", file);
+  expect(result.output).not.toContain(file);
+  expect(result.fileDiagnostic).toContain("TS2322");
+  for (const other of [`not-${file}`, `other/${file}`, `${file}x`]) {
+    await writeFile(join(copy, "types.js"), `process.stdout.write('${other}: error'); process.exitCode = 2;`);
+    expect((await runTests(copy, config, "types", file)).fileDiagnostic).toBeUndefined();
+  }
+});
 it("runs the full command without requiring a file and waits for a zero exit", async () => {
   const result = await runTests(copy, { related: "missing", file: "missing", full: `${base} args` }, "full", "");
   expect(result.state).toBe("passed");

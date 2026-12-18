@@ -49,7 +49,7 @@ All records are JSON lines or JSON files under `runs/<night>/`. A file that matt
 - **Bug:** `id` (short hash of file, original and replacement), `file`, `line`, `original`, `replacement`, `userSees`, `round`
 - **Bug result:** `bugId`, `state` (`caught`, `gap`, `unusable`), `caughtBy` (`related`, `full`), `ms`
 - **Gap:** the bug, plus `key` (`gap-<hash>`), `sonarIssue`, `state`
-- **Writer's answer, one of:**
+- **Writer's answer:** one flat object with `kind`, `reason` and `quote` (empty unless `looks-like-a-bug`):
   - `test`: a reason, in one or two lines. The test itself isn't in the answer: Tirion writes it into the source file's Nightproof test file, in its own copy
   - `no-visible-difference`: a reason
   - `looks-like-a-bug`: a reason and an exact quote
@@ -66,10 +66,11 @@ All records are JSON lines or JSON files under `runs/<night>/`. A file that matt
 6. If the changed file no longer compiles, the bug is `unusable`, not caught. If the test command itself can't start, that's an error of ours, never a verdict.
 
 **Does the test close it?**
-1. Only this source file's Nightproof test file was added or changed. Tirion edits it in Writer's copy, plain code compares that copy with how it looked before Tirion started, and takes this one file, only if nothing else changed. Our code never writes or repairs a test.
+1. Only this source file's Nightproof test file was added or changed. Tirion edits it in Writer's copy, plain code compares that copy with how it looked before Tirion started, and takes this one file, only if no other tracked or non-ignored file changed. Ignore Git-ignored test artifacts. The test must exercise exported behaviour, not read source text. Our code never writes or repairs a test.
 2. It passes on the real code three times in a row.
 3. It fails when the bug is put in.
 4. Every gap already closed in this file is still caught. Adding a test must not weaken an earlier one.
+5. If `tests.types` is configured, run it once in a fresh real-code copy with the new test. Reject a failure that names the test file and keep its diagnostic. Log failures that don't name it and keep the runtime proof.
 
 If any rule fails, the verdict is `REJECTED`, with the reason and the output that shows it.
 

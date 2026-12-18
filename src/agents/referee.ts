@@ -169,6 +169,21 @@ export interface CloseEvidence {
   reason: string; output: string; realRuns: boolean[]; failsOnBug: boolean; earlierCaught: boolean; testFile: string; title?: string;
 }
 
+function readsSource(node: ts.Node): boolean {
+  let specifier: ts.Expression | undefined;
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) specifier = node.moduleSpecifier;
+  else if (ts.isExternalModuleReference(node)) specifier = node.expression;
+  else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === "require"))) {
+    specifier = node.arguments[0];
+    if (!specifier || !ts.isStringLiteralLike(specifier)) return true; // Cannot verify a computed module path.
+  } else if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+    const prop = ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
+    return ts.isMetaProperty(node.expression) && node.expression.keywordToken === ts.SyntaxKind.ImportKeyword
+      && (ts.isIdentifier(prop) || ts.isStringLiteralLike(prop)) && prop.text === "glob";
+  }
+  return !!specifier && ts.isStringLiteralLike(specifier) && (specifier.text.includes("?") || /^(?:node:)?(?:fs(?:\/promises)?|child_process)$/.test(specifier.text));
+}
+
 // Recognize declarations from syntax, never from comments, strings or the model's answer.
 function declarations(file: string, content: string) {
   const tree = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
@@ -182,6 +197,7 @@ function declarations(file: string, content: string) {
   const line = (pos: number) => tree.getLineAndCharacterOfPosition(pos).line + 1;
   let problem: string | undefined;
   function visit(node: ts.Node) {
+    if (readsSource(node)) problem = "Test exported behaviour, not source text or process output";
     if (ts.isCallExpression(node)) {
       let base = node.expression;
       while (ts.isPropertyAccessExpression(base)) base = base.expression;
@@ -223,7 +239,7 @@ function failedInCase(rows: Assertion[], file: string, content: string, title?: 
   if (!test) return false;
   return rows.some(row => row.title === title && row.status === "failed" && row.failureMessages.some(message => message.split("\n").some(frame => {
     const tail = frame.split(`${file}:`);
-    const line = tail.length > 1 ? Number.parseInt(tail.at(-1)!, 10) : NaN;
+    const line = tail.length > 1 ? Number.parseInt(tail.at(-1)!, 10) : Number.NaN;
     return frame.trimStart().startsWith("at ") && line >= test.start && line <= test.end;
   })));
 }
@@ -261,13 +277,14 @@ async function quoteExists(config: NightproofConfig, nightDir: string, gap: Gap,
   } finally { await removeCopy(config.target.folder, nightDir, copy); }
 }
 
-export async function prove(config: NightproofConfig, nightDir: string, gap: Gap, pass: number, draft: Draft, earlier: Gap[], signal?: AbortSignal): Promise<CloseEvidence> {
+export async function prove(config: NightproofConfig, nightDir: string, gap: Gap, pass: number, draft: Draft, earlier: Gap[], log: HuntLog, signal?: AbortSignal): Promise<CloseEvidence> {
   const file = testName(gap.file);
   const evidence: CloseEvidence = { gapKey: gap.key, pass, testFile: file, verdict: "REJECTED", reason: "", output: "", realRuns: [], failsOnBug: false, earlierCaught: false };
   const reject = (reason: string, output = reason): CloseEvidence => ({ ...evidence, reason, output });
   const a = draft.answer;
   if (!a) return reject(draft.problem ?? "Invalid Writer answer");
   if (a.kind === "no-visible-difference") return { ...evidence, verdict: "could-not-tell", reason: a.reason };
+  if (a.kind === "looks-like-a-bug" && a.quote.trim().replace(/\s+/g, " ").length < 20) return reject("Quote needs at least 20 characters after collapsing whitespace", a.quote);
   if (a.kind === "looks-like-a-bug") return await quoteExists(config, nightDir, gap, a.quote)
     ? { ...evidence, verdict: "might-be-a-bug", reason: a.reason, output: a.quote } : reject("Quote not found in the source or project documents", a.quote);
   if (draft.problem || draft.test === undefined) return reject(draft.problem ?? "Missing test file");
@@ -289,7 +306,20 @@ export async function prove(config: NightproofConfig, nightDir: string, gap: Gap
     if (!caught) return reject(bug === gap ? "The new test did not fail with the bug" : `Earlier gap ${bug.key} is no longer caught`, result.output);
     if (bug === gap) { evidence.failsOnBug = true; evidence.output = result.output; }
   }
-  return { ...evidence, earlierCaught: true, verdict: "CLOSED", reason: a.reason };
+  evidence.earlierCaught = true;
+  if (config.tests.types) {
+    const copy = await createCopy(config.target.folder, nightDir, "referee");
+    try {
+      await safeWriteFile(join(copy, file), draft.test);
+      const run = await runTests(copy, config.tests, "types", file, { signal });
+      if (run.state === "failed") {
+        const output = errorDetails(run.output).message;
+        if (run.fileDiagnostic) return reject("Type check failed in the new test file", errorDetails(run.fileDiagnostic).message + "\n" + output);
+        await log.append({ event: "referee.types-unrelated", workItem: gap.key, message: `Type check failed without naming ${file}; keeping the proof`, data: { output } });
+      }
+    } finally { await removeCopy(config.target.folder, nightDir, copy); }
+  }
+  return { ...evidence, verdict: "CLOSED", reason: a.reason };
 }
 
 export function stateAfter(e: CloseEvidence): GapState {
