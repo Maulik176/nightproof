@@ -3,8 +3,22 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import * as targetTests from "../src/tests/vitest.ts";
 import { parseBugs } from "../src/agents/breaker.ts";
-import { checkBugs, createRefereeBrain, refereeAgent, testTimeLimit } from "../src/agents/referee.ts";
+import { checkBugs, createRefereeBrain, inspectTest, refereeAgent, testTimeLimit } from "../src/agents/referee.ts";
 import { fixture, suggestions } from "./hunt-fixture.ts";
+
+it("checks declarations, not strings that look like imports or tests", () => {
+  const file = "price.nightproof.test.ts";
+  const imports = "import { it as check, expect } from 'vitest';\n";
+  const old = "check('first', () => expect(1).toBe(1));\n";
+  const more = "check('second', () => expect(2).toBe(2));\n";
+  const inspect = (next: string) => inspectTest(file, imports + old, next);
+  expect(inspect(imports + old + more)).toEqual({ title: "second", count: 2 });
+  expect(inspect(imports + more).problem).toMatch(/earlier/);
+  expect(inspect(imports + old.replace("toBe(1)", "toBe(2)") + more).problem).toMatch(/earlier/);
+  expect(inspect(imports + old + more + more).problem).toMatch(/exactly one/);
+  expect(inspect(imports + old + "check.each([1])('second', () => {});").problem).toMatch(/directly named/);
+  expect(inspect("// import { it, expect } from 'vitest'\nit('new', () => expect(1).toBe(1))").problem).toMatch(/explicitly/);
+});
 
 let directory: string;
 afterEach(async () => { vi.restoreAllMocks(); if (directory) await rm(directory, { recursive: true, force: true }); });
