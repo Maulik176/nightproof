@@ -1,0 +1,230 @@
+import { execFile, spawn } from "node:child_process";
+import { mkdir } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { promisify } from "node:util";
+import type { JsonObject, ModelProvider, ModelRequest, ModelResponse, ModelUsage, Sandbox, SandboxCommandResult, SandboxRunCommand } from "@future-agi/omega-core";
+import { CommandSubagentRunner, type SubagentRunResult } from "@future-agi/omega-core/subagents";
+import type { RunLog } from "../log.ts";
+
+type Log = Pick<RunLog, "append">;
+export interface PreparedTirionRun {
+  copy: string;
+  prompt: string;
+  providerProfile: string;
+  model: string;
+  timeoutSeconds: number;
+  outputSchema?: JsonObject;
+  log: Log;
+}
+
+type Prepare = (instructions: string, workItem: string) => PreparedTirionRun | Promise<PreparedTirionRun>;
+export interface TirionBrain extends ModelProvider {
+  /** Shut down this provider, including all its concurrent calls. */
+  stop(): Promise<void>;
+}
+
+export class PlanLimitError extends Error {
+  override name = "PlanLimitError";
+  readonly resetAt?: Date;
+  constructor(resetAt?: Date) {
+    super("Tirion plan limit reached");
+    this.resetAt = resetAt;
+  }
+}
+export class ConnectionLostError extends Error { override name = "ConnectionLostError"; }
+export class TirionRunError extends Error { override name = "TirionRunError"; }
+
+const sessionIdPattern = /^sess_[a-zA-Z0-9_-]+$/;
+const sessionsDir = (night: string) => resolve(night, "tirion-sessions");
+const cancelled = () => new DOMException("Tirion run cancelled", "AbortError");
+
+export async function deleteTirionSessions(night: string, ids: readonly string[], command = "tirion"): Promise<void> {
+  if (!ids.length) return;
+  if (!ids.every(id => sessionIdPattern.test(id))) throw new Error("Invalid Tirion session id");
+  await promisify(execFile)(command, ["sessions", "delete", "--yes", ...ids], {
+    env: { ...process.env, TIRION_SESSION_STORAGE_DIR: sessionsDir(night) },
+  });
+}
+
+function resetTime(message: string): Date | undefined {
+  const epoch = /\bresets?_at\W+(\d{10})(?:\D|$)/i.exec(message);
+  if (epoch) return new Date(Number(epoch[1]) * 1000);
+  const stamp = /\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?\b/i.exec(message);
+  if (stamp && Number.isFinite(Date.parse(stamp[0]))) return new Date(stamp[0]);
+  const wait = /\bresets? in\s+((?:\d+\s*(?:days?|hours?|minutes?|seconds?|[dhms])\b\s*)+)/i.exec(message);
+  if (!wait) return undefined;
+  const seconds: Record<string, number> = { d: 86400, h: 3600, m: 60, s: 1 };
+  const delay = Array.from(wait[1].matchAll(/(\d+)\s*([dhms])/gi), ([, count, unit]) => Number(count) * seconds[unit.toLowerCase()]);
+  return new Date(Date.now() + delay.reduce((sum, value) => sum + value, 0) * 1000);
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
+}
+
+function usage(turn: Record<string, unknown>): ModelUsage {
+  const count = (key: string) => typeof turn[key] === "number" ? turn[key] : undefined;
+  const input = count("input_tokens");
+  const output = count("output_tokens");
+  const reasoning = count("reasoning_output_tokens");
+  // Tirion includes reasoning in output; Omega counts visible output separately.
+  return { inputTokens: input, outputTokens: output === undefined ? undefined : output - (reasoning ?? 0),
+    reasoningTokens: reasoning, cacheReadInputTokens: count("cached_input_tokens"),
+    totalTokens: input === undefined || output === undefined ? undefined : input + output };
+}
+
+function answer(run: SubagentRunResult): ModelResponse {
+  let payload: Record<string, unknown> = {};
+  try { payload = record(JSON.parse(run.stdout)); } catch { /* A killed command may write no result. */ }
+  const outcome = record(payload.outcome);
+  if (run.cancelled || run.timedOut || (run.exitCode === 143 && outcome.status === "cancelled")) throw cancelled();
+  if (run.exitCode === 0 && outcome.status === "completed" && typeof payload.final_text === "string") {
+    return { content: payload.final_text, usage: usage(record(record(payload.usage).turn)) };
+  }
+  // Inspect diagnostics, never the model's answer. Don't echo raw diagnostics (they may contain credentials).
+  const diagnostic = `${JSON.stringify([payload.error, outcome.reason])}\n${run.stderr}`;
+  if (/\busage_limit_reached\b/i.test(diagnostic)) throw new PlanLimitError(resetTime(diagnostic));
+  if (run.exitCode === 75) throw new ConnectionLostError("Tirion connection lost");
+  throw new TirionRunError(`Tirion did not complete (exit ${run.exitCode})`);
+}
+
+const graceMs = 5_000;
+// Omega's stock command transport escalates after 1.5s and rewrites cancellation exits.
+// Here Tirion gets its full grace period, and its result-json and real exit code survive.
+async function runDetached(cmd: SandboxRunCommand, onFirstLine: (line: string) => Promise<void>): Promise<SandboxCommandResult> {
+  if (cmd.signal?.aborted) return { exitCode: 143, stdout: "", stderr: "", timedOut: false, cancelled: true };
+  const child = spawn(cmd.command, cmd.args, { cwd: cmd.cwd, detached: true, stdio: "pipe", env: { ...process.env, ...cmd.env } });
+  let timedOut = false;
+  let escalation: NodeJS.Timeout | undefined;
+  function terminate() {
+    if (escalation) return;
+    child.kill("SIGTERM"); // The detached Tirion, not the terminal or another agent's workers.
+    escalation = setTimeout(() => {
+      child.kill("SIGKILL");
+      // An orphan can still hold a duplicate pipe after Tirion itself dies.
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.stdin.destroy();
+    }, graceMs);
+  }
+  const timeout = setTimeout(() => { timedOut = true; terminate(); }, cmd.timeoutMs);
+  cmd.signal?.addEventListener("abort", terminate, { once: true });
+  let stdout = "", stderr = "";
+  let firstLine: string | undefined = "";
+  let logged: Promise<void> = Promise.resolve();
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    stderr = (stderr + chunk).slice(-65536);
+    if (firstLine === undefined) return;
+    firstLine += chunk;
+    const newline = firstLine.indexOf("\n");
+    if (newline >= 0) {
+      logged = onFirstLine(firstLine.slice(0, newline));
+      // Observe immediately, propagate the log failure after the command closes.
+      void logged.catch(terminate);
+      firstLine = undefined;
+    } else if (firstLine.length > 4096) firstLine = undefined;
+  });
+  let overflow = false;
+  child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+    if (overflow) return;
+    stdout += chunk;
+    if (stdout.length > 16 * 1024 * 1024) { overflow = true; terminate(); }
+  });
+  child.stdin.on("error", () => { /* A failed or cancelled child can close stdin first. */ });
+  try {
+    const closed = new Promise<number>((done, fail) => {
+      child.once("error", fail);
+      child.once("close", (code) => done(code ?? 1));
+    });
+    child.stdin.end(cmd.stdin);
+    const exitCode = await closed;
+    await logged;
+    if (overflow) throw new TirionRunError("Tirion result too large");
+    return { exitCode, stdout, stderr, timedOut, cancelled: cmd.signal?.aborted };
+  } finally {
+    clearTimeout(timeout);
+    clearTimeout(escalation);
+    cmd.signal?.removeEventListener("abort", terminate);
+  }
+}
+
+async function waitForGrace(pending: Iterable<Promise<unknown>>): Promise<void> {
+  let deadline: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([Promise.allSettled(pending), new Promise<void>(done => { deadline = setTimeout(done, graceMs); })]);
+  } finally { clearTimeout(deadline); }
+}
+
+function workItem(request: ModelRequest): string {
+  const message = request.messages.findLast(entry => entry.role === "user");
+  if (!message) throw new TirionRunError("Missing work item");
+  if (typeof message.content === "string") return message.content;
+  return message.content.map(part => {
+    if (part.type !== "text") throw new TirionRunError("Expected a text work item");
+    return part.text;
+  }).join("");
+}
+
+const noFileAccess = async (): Promise<never> => { throw new Error("Command-only transport"); };
+
+export function createTirionBrain(id: string, prepare: Prepare, command = "tirion"): TirionBrain {
+  const runner = new CommandSubagentRunner();
+  const shutdown = new AbortController();
+  const running = new Set<Promise<SubagentRunResult>>();
+  return {
+    id, supports: ["text"],
+    async generate(request) {
+      const signal = request.signal ? AbortSignal.any([request.signal, shutdown.signal]) : shutdown.signal;
+      if (signal.aborted) throw cancelled();
+      const item = workItem(request);
+      const plan = await prepare(request.agent.instructions, item);
+      const copy = resolve(plan.copy);
+      const storage = sessionsDir(dirname(dirname(copy)));
+      await mkdir(storage, { recursive: true });
+      if (signal.aborted) throw cancelled();
+      if (!Number.isSafeInteger(plan.timeoutSeconds) || plan.timeoutSeconds <= 0 || plan.timeoutSeconds * 1000 > 2**31 - 1) {
+        throw new TirionRunError("Invalid Tirion time limit");
+      }
+      const args = ["--cd", copy, "--prompt", "-", "--access", "workspace", "--prompt-permission-mode", "fail-on-ask",
+        "--shell-sandbox", "required", "--no-subagents", "--no-memory-auto-save", "--session-storage-dir", storage,
+        "--timeout", String(plan.timeoutSeconds), "--format", "result-json", "--build-provider-profile", plan.providerProfile,
+        "--build-base-model", plan.model, "--reasoning-effort", "low"];
+      if (plan.outputSchema) args.push("--output-schema", JSON.stringify(plan.outputSchema));
+      const sandbox: Sandbox = {
+        mode: "none", readFile: noFileAccess, writeFile: noFileAccess, listFiles: noFileAccess,
+        run: cmd => runDetached(cmd, async line => {
+          const sessionId = /^tirion: session (sess_[\w-]+)(?:\s|$)/.exec(line)?.[1];
+          if (sessionId) await plan.log.append({ event: "tirion.session", agent: request.agent.id, workItem: item,
+            message: `Tirion session ${sessionId}`, data: { sessionId } });
+        }),
+      };
+      const run = runner.run({ profile: { id, name: id, runtime: "custom", command, args }, sandbox, signal,
+        task: item, stdin: plan.prompt, cwd: copy, timeoutMs: plan.timeoutSeconds * 1000 });
+      running.add(run);
+      try { return answer(await run); } finally { running.delete(run); }
+    },
+    async stop() {
+      shutdown.abort();
+      await waitForGrace(running);
+    },
+  };
+}
+
+/** Install once at the program boundary; dispose on normal exit. Not a side effect of importing a provider. */
+export function installTirionShutdown(brains: readonly TirionBrain[], log: Log): () => void {
+  const signals = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
+  let stopping = false;
+  function dispose() { for (const signal of signals) process.off(signal, handle); }
+  function handle(signal: typeof signals[number]) {
+    if (stopping) return;
+    stopping = true;
+    const stopped = brains.map(brain => brain.stop());
+    const exitCode = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 }[signal];
+    void waitForGrace([...stopped, log.append({ event: "shutdown", message: `Stopping Tirion on ${signal}` })]).then(() => {
+      dispose();
+      process.exit(exitCode);
+    });
+  }
+  for (const signal of signals) process.on(signal, handle);
+  return dispose;
+}
