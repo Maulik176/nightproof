@@ -1,0 +1,151 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ConfigError, loadConfig } from "../src/config.ts";
+
+let directory: string;
+let path: string;
+let example: Record<string, any>;
+
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), "nightproof-config-"));
+  path = join(directory, "nightproof.config.json");
+  example = JSON.parse(await readFile(new URL("../nightproof.config.example.json", import.meta.url), "utf8"));
+  example.target.folder = "target";
+  await mkdir(join(directory, "target"));
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await rm(directory, { recursive: true, force: true });
+});
+
+async function save(value: unknown = example): Promise<void> {
+  await writeFile(path, JSON.stringify(value));
+}
+
+function setField(field: string, value: unknown): void {
+  const parts = field.split(".");
+  let parent = example;
+  for (const part of parts.slice(0, -1)) parent = parent[part];
+  parent[parts.at(-1)!] = value;
+}
+
+describe("loadConfig", () => {
+  it("loads the documented example, resolving the folder relative to the config", async () => {
+    await save();
+    expect(await loadConfig(path)).toEqual({
+      ...example,
+      target: { ...example.target, folder: join(directory, "target") },
+    });
+    expect(example.models).toEqual({
+      everyday: "gpt-6.1-terra", stronger: "gpt-6.2-astra", providerProfile: "chatgpt",
+    });
+  });
+
+  it("uses nightproof.config.json by default and accepts absolute paths and boundary values", async () => {
+    example.target.folder = join(directory, "target");
+    example.closingTime = "00:00";
+    example.bugsPerFile = 1;
+    example.maxRounds = Number.MAX_SAFE_INTEGER;
+    example.sonarqube.url = "http://localhost:9000/sonar";
+    example.models.everyday = "  another-model  ";
+    await save();
+    vi.spyOn(process, "cwd").mockReturnValue(directory);
+    expect(await loadConfig()).toMatchObject({
+      closingTime: "00:00", models: { everyday: "another-model" },
+      maxRounds: Number.MAX_SAFE_INTEGER, sonarqube: { url: "http://localhost:9000/sonar" },
+    });
+    example.closingTime = "23:59";
+    await save();
+    expect((await loadConfig()).closingTime).toBe("23:59");
+  });
+
+  it("reports every missing leaf field together, with a fix for each", async () => {
+    await save({});
+    const error = await loadConfig(path).catch((error: unknown) => error);
+    expect(error).toBeInstanceOf(ConfigError);
+    const problems = (error as ConfigError).problems;
+    const fields = [
+      "target.folder", "target.repository", "tests.related", "tests.full", "tests.file",
+      "closingTime", "bugsPerFile", "maxRounds", "models.everyday", "models.stronger",
+      "models.providerProfile", "tirionTimeoutSeconds", "sonarqube.projectKey",
+      "sonarqube.organisation", "sonarqube.url",
+    ];
+    expect(problems).toHaveLength(fields.length);
+    for (const field of fields) {
+      expect(problems).toContainEqual(expect.stringMatching(new RegExp(`^${field.replaceAll(".", "\\.")}: .+`)));
+    }
+    expect((error as Error).message.split("\n")).toHaveLength(fields.length + 1);
+  });
+
+  it.each([
+    ["target.repository", "https://github.com/owner/repo"], ["target.repository", "../repo"],
+    ["target.repository", "owner/.."], ["target.repository", "owner/repo/extra"],
+    ["closingTime", "24:00"], ["closingTime", "12:60"], ["closingTime", "7:00"],
+    ["tests.related", "npm test"], ["tests.file", "npm test"], ["tests.full", "  "],
+    ["models.everyday", 4], ["models.stronger", null], ["models.providerProfile", []],
+    ["sonarqube.projectKey", {}], ["sonarqube.organisation", false],
+    ["sonarqube.url", "not a url"], ["sonarqube.url", "ftp://host"],
+    ["sonarqube.url", "https://user:secret@host"], ["sonarqube.url", "https://host?token=secret"],
+    ["sonarqube.url", "https://host#fragment"], ["target.folder", false],
+  ])("rejects invalid %s (%j) with a field-specific fix", async (field, value) => {
+    setField(field, value);
+    await save();
+    await expect(loadConfig(path)).rejects.toThrow(`${field}:`);
+  });
+
+  it.each(["bugsPerFile", "maxRounds", "tirionTimeoutSeconds"])("checks numeric classes for %s", async (field) => {
+    for (const value of [0, -1, 1.5, "3", null, Number.MAX_SAFE_INTEGER + 1]) {
+      setField(field, value);
+      await save();
+      await expect(loadConfig(path)).rejects.toThrow(`${field}: set a positive whole number`);
+    }
+  });
+
+  it.each([null, [], "text", 42])("rejects non-object roots (%j)", async (value) => {
+    await save(value);
+    await expect(loadConfig(path)).rejects.toThrow("nightproof.config.json: use a JSON object");
+  });
+
+  it.each([null, [], "wrong", 3])("reports all leaf fields in a wrong-shaped group (%j)", async (value) => {
+    example.models = value;
+    await save();
+    const result = loadConfig(path);
+    await expect(result).rejects.toThrow("models.everyday:");
+    await expect(result).rejects.toThrow("models.stronger:");
+    await expect(result).rejects.toThrow("models.providerProfile:");
+  });
+
+  it("aggregates unrelated invalid fields with a missing folder", async () => {
+    example.target.folder = "missing";
+    example.closingTime = "wrong";
+    example.maxRounds = 0;
+    await save();
+    const result = loadConfig(path);
+    await expect(result).rejects.toThrow("target.folder: create the target folder");
+    await expect(result).rejects.toThrow("closingTime:");
+    await expect(result).rejects.toThrow("maxRounds:");
+  });
+
+  it("rejects a target that is a file", async () => {
+    example.target.folder = path;
+    await save();
+    await expect(loadConfig(path)).rejects.toThrow("target.folder: point to a directory");
+  });
+
+  it("explains missing or unreadable config files", async () => {
+    await expect(loadConfig(path)).rejects.toThrow("nightproof.config.json: create a readable JSON file");
+    await expect(loadConfig(directory)).rejects.toThrow("nightproof.config.json: create a readable JSON file");
+  });
+
+  it.each(["", "{", '{"x":1,}', '{"token":"do-not-print-this" trailing}'])(
+    "explains malformed JSON without echoing values (%#)", async (text) => {
+      await writeFile(path, text);
+      const result = loadConfig(path);
+      await expect(result).rejects.toThrow("nightproof.config.json: fix the JSON syntax");
+      await expect(result).rejects.not.toThrow("do-not-print-this");
+    },
+  );
+});
