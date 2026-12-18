@@ -1,0 +1,141 @@
+import { readFile, stat } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+
+export interface NightproofConfig {
+  target: { folder: string; repository: string };
+  tests: { related: string; full: string; file: string };
+  closingTime: string;
+  bugsPerFile: number;
+  maxRounds: number;
+  models: { everyday: string; stronger: string; providerProfile: string };
+  tirionTimeoutSeconds: number;
+  sonarqube: { projectKey: string; organisation: string; url: string };
+}
+
+export class ConfigError extends Error {
+  readonly problems: readonly string[];
+
+  constructor(problems: string[]) {
+    super(`Invalid Nightproof configuration:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
+    this.name = "ConfigError";
+    this.problems = [...problems];
+  }
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Relative target folders are resolved against the configuration file, not cwd. */
+export async function loadConfig(path = "nightproof.config.json"): Promise<NightproofConfig> {
+  const absolutePath = resolve(path);
+  let text: string;
+  try {
+    text = await readFile(absolutePath, "utf8");
+  } catch {
+    throw new ConfigError([
+      "nightproof.config.json: create a readable JSON file at the requested path; copy nightproof.config.example.json to get started.",
+    ]);
+  }
+
+  let input: unknown;
+  try {
+    input = JSON.parse(text);
+  } catch {
+    // Do not echo JSON parse errors: they can include secret values from the file.
+    throw new ConfigError(["nightproof.config.json: fix the JSON syntax (double-quoted keys, no comments or trailing commas)."]);
+  }
+
+  const problems: string[] = [];
+  if (!isObject(input)) {
+    problems.push("nightproof.config.json: use a JSON object containing the fields in nightproof.config.example.json.");
+  }
+  const valueAt = (field: string): unknown => {
+    let value = input;
+    for (const part of field.split(".")) {
+      value = isObject(value) ? value[part] : undefined;
+    }
+    return value;
+  };
+  const string = (field: string, fix: string): string => {
+    const value = valueAt(field);
+    if (typeof value !== "string" || value.trim().length === 0) {
+      problems.push(`${field}: ${fix}`);
+      return "";
+    }
+    return value.trim();
+  };
+  const positiveInteger = (field: string): number => {
+    const value = valueAt(field);
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
+      problems.push(`${field}: set a positive whole number no greater than ${Number.MAX_SAFE_INTEGER}.`);
+      return 0;
+    }
+    return value;
+  };
+  const command = (field: string, needsFile: boolean): string => {
+    const value = string(field, needsFile
+      ? "set a non-empty test command containing {file} for the selected file."
+      : "set a non-empty command that runs the whole test suite.");
+    if (value && needsFile && !value.includes("{file}")) {
+      problems.push(`${field}: include {file} where the selected file's path belongs.`);
+    }
+    return value;
+  };
+
+  const folder = string("target.folder", "set the path to an existing target project folder, relative to this config or absolute.");
+  const repository = string("target.repository", "set the GitHub repository as owner/name (not a URL).");
+  if (repository && (!/^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?\/[a-z\d_.-]+$/i.test(repository)
+    || [".", ".."].includes(repository.split("/")[1]))) {
+    problems.push("target.repository: use owner/name, for example octocat/project, not a URL or a local path.");
+  }
+  const closingTime = string("closingTime", "set a local closing time in 24-hour HH:mm form, for example 07:00.");
+  if (closingTime && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(closingTime)) {
+    problems.push("closingTime: use a local 24-hour time in HH:mm form, from 00:00 to 23:59.");
+  }
+  const url = string("sonarqube.url", "set the SonarQube HTTP(S) base address, for example https://sonarcloud.io.");
+  if (url) {
+    try {
+      const parsed = new URL(url);
+      if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
+        throw new Error("Not a base address");
+      }
+    } catch {
+      problems.push("sonarqube.url: use an absolute HTTP(S) base address without credentials, query or fragment; keep tokens in SONAR_TOKEN.");
+    }
+  }
+
+  const config: NightproofConfig = {
+    target: { folder: resolve(dirname(absolutePath), folder), repository },
+    tests: {
+      related: command("tests.related", true),
+      full: command("tests.full", false),
+      file: command("tests.file", true),
+    },
+    closingTime,
+    bugsPerFile: positiveInteger("bugsPerFile"),
+    maxRounds: positiveInteger("maxRounds"),
+    models: {
+      everyday: string("models.everyday", "set the everyday model id, for example gpt-6.1-terra."),
+      stronger: string("models.stronger", "set the stronger model id, for example gpt-6.2-astra."),
+      providerProfile: string("models.providerProfile", "set a Tirion provider profile, for example chatgpt."),
+    },
+    tirionTimeoutSeconds: positiveInteger("tirionTimeoutSeconds"),
+    sonarqube: {
+      projectKey: string("sonarqube.projectKey", "set the target project's SonarQube project key."),
+      organisation: string("sonarqube.organisation", "set the target project's SonarQube organisation key."),
+      url,
+    },
+  };
+  if (folder) {
+    try {
+      if (!(await stat(config.target.folder)).isDirectory()) {
+        problems.push("target.folder: point to a directory, not a file.");
+      }
+    } catch {
+      problems.push("target.folder: create the target folder or correct its path and filesystem permissions.");
+    }
+  }
+  if (problems.length) throw new ConfigError(problems);
+  return config;
+}

@@ -1,0 +1,25 @@
+{
+  "target": {
+    "folder": "../target-project",
+    "repository": "your-owner/your-repository"
+  },
+  "tests": {
+    "related": "npx vitest related {file} --run",
+    "full": "npx vitest run",
+    "file": "npx vitest run {file}"
+  },
+  "closingTime": "07:00",
+  "bugsPerFile": 3,
+  "maxRounds": 5,
+  "models": {
+    "everyday": "gpt-6.1-terra",
+    "stronger": "gpt-6.2-astra",
+    "providerProfile": "chatgpt"
+  },
+  "tirionTimeoutSeconds": 600,
+  "sonarqube": {
+    "projectKey": "your-project-key",
+    "organisation": "your-organisation",
+    "url": "https://sonarcloud.io"
+  }
+}
