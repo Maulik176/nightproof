@@ -13,22 +13,24 @@ const testCase = (name: string, check: string) => `it('${name}', () => expect(${
 const catches = testCase("discount", "price.discount(10)).toBe(9)");
 const good = imports + catches, weak = imports + testCase("discount", "price.discount(10)).toBeGreaterThan(0)");
 const gap: Gap = { ...suggestions[2], file: "price.js", id: "discount", key, round: 1, line: 3, sonarIssue: null, state: "not-reached" };
-type Step = { files?: Record<string, string>; answer?: { kind: string; reason: string; quote?: string }; stop?: boolean };
+type Step = { raw?: string; files?: Record<string, string>; answer?: { kind: string; reason: string; quote?: string }; stop?: boolean };
 const edit = (content: string): Step => ({ files: { [file]: content } });
-const skip: Step = { answer: { kind: "no-visible-difference", reason: "No visible change" } };
+const skip: Step = { answer: { kind: "no-visible-difference", reason: "No visible change", quote: "" } };
 let cleanup: () => Promise<void>;
 afterEach(async () => { vi.restoreAllMocks(); await cleanup?.(); });
 async function setup(steps: Step[]) {
   const f = await fixture();
   await writeFile(join(f.target, "vitest.config.js"), "export default {test:{include:['*.test.{js,ts}']}};");
   await writeFile(join(f.target, "README.md"), "A documented price guarantee.\n");
-  await f.git("add", "vitest.config.js", "README.md");
+  await writeFile(join(f.target, ".gitignore"), "coverage/\n");
+  await f.git("add", "vitest.config.js", "README.md", ".gitignore");
   await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "Include Nightproof tests");
   await saveGaps(f.nightDir, [gap]);
   const memory = await openMemory(join(f.directory, "memory.sqlite"), f.log);
   cleanup = async () => { memory.close(); await rm(f.directory, { recursive: true, force: true }); };
   f.config.models.stronger = "strong";
   const command = join(f.directory, "writer.mjs"), plan = join(f.directory, "plan.json");
+  await copyFile(new URL("./fixtures/schema.mjs", import.meta.url), join(f.directory, "schema.mjs"));
   await copyFile(new URL("./fixtures/writer.mjs", import.meta.url), command);
   await chmod(command, 0o700);
   await writeFile(plan, JSON.stringify({ steps, calls: [] }));
@@ -37,7 +39,7 @@ async function setup(steps: Step[]) {
 }
 
 it("accepts a good test at once, proves it in fresh copies and saves only the authored bytes", async () => {
-  const f = await setup([edit(good)]), runs = vi.spyOn(tests, "runTests");
+  const f = await setup([{ files: { [file]: good, "coverage/lcov.info": "ignored" } }]), runs = vi.spyOn(tests, "runTests");
   const result = await close(f);
   expect(result).toMatchObject({ state: "proven", evidence: [{ verdict: "CLOSED", realRuns: [true,true,true], failsOnBug: true, earlierCaught: true }] });
   expect(await readFile(join(f.nightDir, "tests", file), "utf8")).toBe(good);
@@ -85,6 +87,8 @@ it("ends after three weak tests, using the stronger model only on pass three", a
 it.each<[string, Step, RegExp]>([
   ["tracked change", { files: { "price.js": "oops", [file]: good } }, /another file: price.js/],
   ["untracked addition", { files: { extra: "extra", [file]: good } }, /another file: extra/],
+  ["non-JSON answer", { raw: "not JSON" }, /not JSON/],
+  ["wrong answer shape", { raw: "null" }, /Invalid Writer answer/],
   ["unchanged test", {}, /did not change/],
   ["missing import", edit(catches), /explicitly/],
   ["two tests", edit(good + catches), /exactly one/],

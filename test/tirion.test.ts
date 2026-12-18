@@ -8,6 +8,8 @@ import type { ModelRequest } from "@future-agi/omega-core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ConnectionLostError, createTirionBrain, deleteTirionSessions, installTirionShutdown, PlanLimitError, TirionRunError,
   type PreparedTirionRun } from "../src/brains/tirion.ts";
+import { bugAnswerSchema } from "../src/agents/breaker.ts";
+import { writerSchema } from "../src/agents/writer.ts";
 import type { LogInput } from "../src/log.ts";
 
 let night: string, copy: string, command: string;
@@ -30,6 +32,7 @@ beforeEach(async () => {
   await mkdir(copy, { recursive: true });
   command = join(night, "fake tirion.mjs");
   await copyFile(new URL("./fixtures/fake-tirion.mjs", import.meta.url), command);
+  await copyFile(new URL("./fixtures/schema.mjs", import.meta.url), join(night, "schema.mjs"));
   await chmod(command, 0o700);
   events = [];
 });
@@ -54,6 +57,14 @@ it("runs the prepared prompt through Omega in the copy, with per-night sessions 
   expect(events).toMatchObject([{ event: "tirion.session", agent: "breaker", workItem: "hunt:file", data: { sessionId: "sess_fake" } }]);
 });
 
+it("checks the real Breaker and Writer schemas and reports nested schema errors without leaking tokens", async () => {
+  for (const outputSchema of [bugAnswerSchema, writerSchema]) expect(await setup("ok", { outputSchema }).brain.generate(request)).toMatchObject({ content: "ok" });
+  vi.stubEnv("GH_TOKEN", "schema-secret");
+  const outputSchema = { type: "object", properties: { rows: { type: "array", items: { anyOf: [{ "schema-secret": true }] } } } };
+  const failure = setup("ok", { outputSchema }).brain.generate(request);
+  await expect(failure).rejects.toThrow("exit 2): Unsupported schema keyword: [REDACTED]");
+  expect(events.at(-1)?.message).toContain("Unsupported schema keyword: [REDACTED]");
+});
 it("isolates tokens for both model commands and session cleanup, while preserving ordinary settings", async () => {
   vi.stubEnv("SONAR_TOKEN", "synthetic-sonar");
   vi.stubEnv("GH_TOKEN", "synthetic-gh");
@@ -111,7 +122,7 @@ it("distinguishes connection loss, malformed output, incomplete work and an abru
   for (const prompt of ["bad-json", "partial", "killed"]) {
     await expect(setup(prompt).brain.generate(request)).rejects.toBeInstanceOf(TirionRunError);
   }
-  expect(events).toHaveLength(4); // Even the killed process has a session in the log.
+  expect(events.filter(e => e.event === "tirion.session")).toHaveLength(4); // Even the killed process has a session in the log.
 });
 
 it("honors Tirion's cancelled result, even when the parent did not request it", async () => {

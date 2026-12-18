@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { AgentWorkflowRunner, createHandoffReceipt, makeVerifiedHandoff, OmegaRuntime, ProviderRegistry, workflowEdge,
   type AgentWorkflow, type AgentWorkflowCheckpoint, type ModelProvider } from "@future-agi/omega-core";
-import { writeDraft, writerAgent, type Draft } from "../agents/writer.ts";
+import { readDraft, writeDraft, writerAgent } from "../agents/writer.ts";
 import { prove, refereeAgent, stateAfter, type CloseEvidence } from "../agents/referee.ts";
 import type { HuntLog, HuntMemory } from "../agents/breaker.ts";
 import { installTirionShutdown } from "../brains/tirion.ts";
@@ -44,7 +44,7 @@ export async function close(o: Options): Promise<Gap> {
   const trail = JSON.parse(await readOptional(tracePath) ?? "{}") as Record<string, unknown>;
   const shutdown = new AbortController();
   const writer: ModelProvider = { id: writerAgent.model, supports: ["text"], async generate(request) {
-    if (!await readOptional(path())) {
+    if (await readOptional(path()) === undefined) {
       const last = gap.evidence?.find(e => e.pass === pass - 1);
       const rejection = last && makeVerifiedHandoff({ verified: false, refutation: { role: "Referee", reason: last.reason, evidence: last.output } });
       await writeDraft({ ...o, gap, pass, path: path(), records: await memory.recallWriter(gap.file), rejection },
@@ -53,7 +53,7 @@ export async function close(o: Options): Promise<Gap> {
     return { content: `Writer pass ${pass}` };
   } };
   const referee: ModelProvider = { id: refereeAgent.model, supports: ["text"], async generate(request) {
-    const draft: Draft = JSON.parse((await readOptional(path()))!);
+    const draft = await readDraft(path());
     let e = gap.evidence?.find(item => item.pass === pass);
     if (!e) {
       e = await prove(config, nightDir, gap, pass, draft, gaps.filter(g => g.file === gap.file && g.state === "proven"), request.signal);
@@ -79,10 +79,10 @@ export async function close(o: Options): Promise<Gap> {
     }
     if (ev.kind === "workflow.step.finished" && ev.nodeId !== "done") {
       const from = ev.nodeId!, isWriter = from === "writer";
-      const draft: Draft = JSON.parse((await readOptional(path()))!);
+      const draft = await readDraft(path());
       const e = gap.evidence?.find(item => item.pass === pass);
       const to = isWriter ? "referee" : gap.state === "not-reached" ? "writer" : "reporter";
-      const summary = isWriter ? `${draft.answer.kind}: ${draft.answer.reason}` : `${e!.verdict}: ${e!.reason}`;
+      const summary = isWriter ? draft.problem ?? `${draft.answer!.kind}: ${draft.answer!.reason}` : `${e!.verdict}: ${e!.reason}`;
       const receipt = createHandoffReceipt({ from: { id: from }, to: { id: to }, workItem, stateSummary: summary });
       trail[`${pass}:${from}`] = { receipt, pass, model: draft.model, ...(isWriter ? { answer: draft.answer } : { evidence: e }) };
       await mkdir(dirname(tracePath), { recursive: true });

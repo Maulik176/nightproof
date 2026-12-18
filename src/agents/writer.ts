@@ -1,5 +1,7 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
-import { lstat, readFile, readdir, readlink, rm } from "node:fs/promises";
+import { lstat, readFile, readlink, rename, rm } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { buildReconciliationPrompt, type AgentSpec, type JsonObject, type ModelRequest, type VerifiedHandoff } from "@future-agi/omega-core";
 import { createTirionBrain, type PreparedTirionRun } from "../brains/tirion.ts";
@@ -11,37 +13,47 @@ import type { Gap } from "../sonar/gap-report.ts";
 
 export const writerAgent: AgentSpec = { id: "writer", name: "Writer", model: "writer-brain", tools: [],
   instructions: "Write one missing behaviour test in your checkout. Do not decide the verdict." };
-type Answer = { kind: "test" | "no-visible-difference"; reason: string } | { kind: "looks-like-a-bug"; reason: string; quote: string };
-const text = { type: "string", minLength: 1 };
-const schema: JsonObject = { type: "object", oneOf: [["test", "no-visible-difference"], ["looks-like-a-bug"]].map((kinds, i) => ({
-  type: "object", additionalProperties: false, properties: { kind: { enum: kinds }, reason: text, ...(i ? { quote: text } : {}) },
-  required: i ? ["kind", "reason", "quote"] : ["kind", "reason"],
-})) };
-export interface Draft { answer: Answer; before?: string; test?: string; problem?: string; model: string }
+const kinds = ["test", "no-visible-difference", "looks-like-a-bug"] as const;
+type Answer = { kind: typeof kinds[number]; reason: string; quote: string };
+export const writerSchema: JsonObject = { type: "object", additionalProperties: false, required: ["kind", "reason", "quote"],
+  properties: { kind: { type: "string", enum: [...kinds] }, reason: { type: "string" }, quote: { type: "string" } } };
+export interface Draft { answer?: Answer; before?: string; test?: string; problem?: string; model: string }
 export function testName(file: string): string {
   const ext = extname(file);
   return file.slice(0, file.length - ext.length) + ".nightproof.test." + (ext.endsWith("x") ? "tsx" : "ts");
 }
 
 // Snapshot actual checkout contents, not git status codes: an already-untracked file can change too.
-async function inventory(root: string, dir = "", entries = new Map<string, string>()) {
-  for (const name of await readdir(join(root, dir))) {
-    const file = join(dir, name), path = join(root, file);
-    const stat = await lstat(path);
+async function inventory(root: string) {
+  const { stdout } = await promisify(execFile)("git", ["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { maxBuffer: 32 * 1024 * 1024 });
+  const entries = new Map<string, string>();
+  for (const file of stdout.split("\0").filter(Boolean)) {
+    const path = join(root, file);
+    const stat = await lstat(path).catch(error => { if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error; });
+    if (!stat) continue;
     const value = stat.isFile() ? createHash("sha256").update(await readFile(path)).digest("hex")
       : stat.isSymbolicLink() ? await readlink(path) : "";
     entries.set(file, `${stat.mode}:${value}`);
-    if (stat.isDirectory()) await inventory(root, file, entries);
   }
   return entries;
 }
 
 export function parseAnswer(raw: string): Answer {
-  const a = JSON.parse(raw);
-  if (!a || !["test", "no-visible-difference", "looks-like-a-bug"].includes(a.kind) || typeof a.reason !== "string" || !a.reason.trim()
-    || (a.kind === "looks-like-a-bug" && (typeof a.quote !== "string" || !a.quote.trim()))
-    || Object.keys(a).some(k => !["kind", "reason", ...(a.kind === "looks-like-a-bug" ? ["quote"] : [])].includes(k))) throw new Error("Invalid Writer answer");
+  let a;
+  try { a = JSON.parse(raw); } catch { throw new Error("Writer answer is not JSON"); }
+  if (!a || !kinds.includes(a.kind) || typeof a.reason !== "string" || !a.reason.trim() || Object.keys(a).length !== 3
+    || typeof a.quote !== "string" || (a.kind === "looks-like-a-bug" ? !a.quote.trim() : a.quote !== "")) throw new Error("Invalid Writer answer: expected kind, reason and quote");
   return a;
+}
+
+export async function readDraft(path: string): Promise<Draft> {
+  const saved = await readOptional(path);
+  if (saved === undefined) throw new Error("Missing Writer handoff");
+  try {
+    const draft = JSON.parse(saved);
+    if (typeof draft?.problem === "string") return draft;
+    return { ...draft, answer: parseAnswer(JSON.stringify(draft?.answer)) };
+  } catch { return { model: "unknown", problem: "Invalid saved Writer handoff" }; }
 }
 
 interface WriteOptions {
@@ -54,10 +66,15 @@ const receiptPath = (night: string, copy: string) => join(night, `${basename(cop
 /** Finish collecting an answered run even if the crew died before its post-run comparison. */
 export async function captureReceived(night: string, copy: string) {
   const receipt = receiptPath(night, copy), saved = await readOptional(receipt);
-  if (!saved) return;
-  const r: Received = JSON.parse(saved);
-  const draft: Draft = { answer: parseAnswer(r.raw), model: r.model };
-  if (draft.answer.kind === "test") {
+  if (saved === undefined) return;
+  let r: Received;
+  try {
+    r = JSON.parse(saved);
+    if (!r || typeof r.path !== "string" || typeof r.file !== "string" || !Array.isArray(r.baseline) || !r.baseline.every(entry => Array.isArray(entry) && entry.length === 2)) throw new Error("Invalid receipt");
+  } catch { await rename(receipt, `${receipt}.invalid`); return; }
+  const draft: Draft = { model: r.model };
+  try { draft.answer = parseAnswer(r.raw); } catch (error) { draft.problem = (error as Error).message; }
+  if (draft.answer?.kind === "test") {
     const baseline = new Map(r.baseline), after = await inventory(copy);
     const other = [...new Set([...baseline.keys(), ...after.keys()])].find(k => k !== r.file && baseline.get(k) !== after.get(k));
     const path = join(copy, r.file);
@@ -84,11 +101,11 @@ export async function writeDraft(o: WriteOptions, request: ModelRequest): Promis
     const original = await readOptional(path);
     const context = [writerAgent.instructions, `Edit only ${file}. Preserve earlier tests. Add one uniquely named it/test with a literal title.`,
       "Follow nearby test style. Test visible behaviour through exports. Explicitly import every Vitest helper you use from 'vitest', even if nearby tests use globals.",
-      "Return kind and a short reason only. If no-visible-difference, explain why. If looks-like-a-bug, include an exact quote from the source or project documents. Do not put code in the answer.",
+      "Return kind, a short reason, and quote. Use an empty quote unless looks-like-a-bug; then quote the source or project documents exactly (at least 20 characters after collapsing whitespace). Do not put code in the answer.",
       `Gap in ${o.gap.file}: ${o.gap.userSees}\nOriginal: ${o.gap.original}\nBug: ${o.gap.replacement}`,
       "Writer memory (past rejections for this file):", ...o.records].join("\n");
     const plan: PreparedTirionRun = { copy, model, prompt: o.rejection ? buildReconciliationPrompt(o.rejection, context) : context,
-      outputSchema: schema, providerProfile: o.config.models.providerProfile, timeoutSeconds: o.config.tirionTimeoutSeconds, log: o.log };
+      outputSchema: writerSchema, providerProfile: o.config.models.providerProfile, timeoutSeconds: o.config.tirionTimeoutSeconds, log: o.log };
     const brain = createTirionBrain(writerAgent.model, () => plan, o.command);
     try {
       const raw = String((await brain.generate(request)).content);

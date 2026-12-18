@@ -266,6 +266,7 @@ export async function prove(config: NightproofConfig, nightDir: string, gap: Gap
   const evidence: CloseEvidence = { gapKey: gap.key, pass, testFile: file, verdict: "REJECTED", reason: "", output: "", realRuns: [], failsOnBug: false, earlierCaught: false };
   const reject = (reason: string, output = reason): CloseEvidence => ({ ...evidence, reason, output });
   const a = draft.answer;
+  if (!a) return reject(draft.problem ?? "Invalid Writer answer");
   if (a.kind === "no-visible-difference") return { ...evidence, verdict: "could-not-tell", reason: a.reason };
   if (a.kind === "looks-like-a-bug") return await quoteExists(config, nightDir, gap, a.quote)
     ? { ...evidence, verdict: "might-be-a-bug", reason: a.reason, output: a.quote } : reject("Quote not found in the source or project documents", a.quote);
