@@ -31,6 +31,15 @@ async function start(log: Pick<RunLog, "append"> = { append: vi.fn(async () => {
 }
 
 describe("openMemory", () => {
+  it("remembers a Writer rejection only once across restart and only for its source file", async () => {
+    const first = await start();
+    await first.rememberWriter("a.ts", "night:gap:1", "Missing assertion", "suite passed");
+    first.close(); memories = [];
+    const next = await start();
+    await next.rememberWriter("a.ts", "night:gap:1", "Missing assertion", "suite passed");
+    expect(await next.recallWriter("a.ts")).toEqual(["Rejected: Missing assertion\nEvidence: suite passed"]);
+    expect(await next.recallWriter("b.ts")).toEqual([]);
+  });
   it("creates parents, persists exact bug text and recalls it after reopening", async () => {
     const first = await start();
     await first.rememberBreaker("src/moon.ts", bug, { state: "gap" });

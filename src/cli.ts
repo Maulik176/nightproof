@@ -2,6 +2,8 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "./config.ts";
 import { sweepCopies } from "./copies.ts";
+import { captureReceived } from "./agents/writer.ts";
+import { close } from "./flows/close.ts";
 import { hunt } from "./flows/hunt.ts";
 import { errorDetails } from "./errors.ts";
 import { openLog } from "./log.ts";
@@ -11,7 +13,7 @@ import { rankFiles } from "./sonar/rank.ts";
 import { scanMain } from "./sonar/scan.ts";
 import { openIssues } from "./sonar/next-gap.ts";
 
-const usage = "Usage: node src/cli.ts hunt <file> [--bugs <positive integer>] | rank [--top 10] | list";
+const usage = "Usage: node src/cli.ts hunt <file> [--bugs <positive integer>] | close <gap key> | rank [--top 10] | list";
 export function parseHuntArgs(args: string[]): { file: string; count?: number } {
   const [command, file, flag, value] = args;
   if (command !== "hunt" || !file || file.startsWith("-") || ![2, 4].includes(args.length)
@@ -62,15 +64,18 @@ async function runSonarCommand(args: string[]): Promise<void> {
 
 export async function runCli(args: string[]): Promise<void> {
   if (["rank", "list"].includes(args[0])) return runSonarCommand(args);
-  const { file, count } = parseHuntArgs(args);
+  const closing = args[0] === "close";
+  if (closing && (args.length !== 2 || !/^gap-[\w-]+$/.test(args[1]))) throw new Error(usage);
+  const { file, count } = closing ? { file: args[1], count: undefined } : parseHuntArgs(args);
   const config = await loadConfig();
   const nightDir = resolve("runs", localDateName());
-  const log = await openLog(nightDir, `hunt:${file}:r1`);
+  const log = await openLog(nightDir, closing ? `close:${file}` : `hunt:${file}:r1`);
   let memory: Awaited<ReturnType<typeof openMemory>> | undefined;
   try {
-    const stopped = await sweepCopies(config.target.folder, nightDir);
-    await log.append({ event: "copies.swept", message: `Stopped ${stopped} leftover workers before the hunt`, data: { count: stopped } });
+    const stopped = await sweepCopies(config.target.folder, nightDir, captureReceived);
+    await log.append({ event: "copies.swept", message: `Stopped ${stopped} leftover workers before ${args[0]}`, data: { count: stopped } });
     memory = await openMemory(undefined, log);
+    if (closing) { await close({ config, nightDir, key: file, memory, log, print: console.log }); return; }
     const result = await hunt({ config, nightDir, file, count: count ?? config.bugsPerFile, round: 1, memory, log });
     const counts = { caught: 0, gap: 0, unusable: 0 };
     for (const bug of result.results) counts[bug.state]++;
@@ -81,7 +86,7 @@ export async function runCli(args: string[]): Promise<void> {
   } catch (error) {
     const details = errorDetails(error);
     await log.append({ event: "cli.failed", workItem: file,
-      message: `Hunt command failed: ${details.name}: ${details.message}`, data: details });
+      message: `${args[0]} command failed: ${details.name}: ${details.message}`, data: details });
     throw error;
   } finally {
     try { memory?.close(); }
