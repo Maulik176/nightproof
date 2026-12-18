@@ -6,8 +6,12 @@ import { hunt } from "./flows/hunt.ts";
 import { errorDetails } from "./errors.ts";
 import { openLog } from "./log.ts";
 import { openMemory } from "./memory.ts";
+import { sonarClient, SonarError } from "./sonar/client.ts";
+import { rankFiles } from "./sonar/rank.ts";
+import { scanMain } from "./sonar/scan.ts";
+import { openIssues } from "./sonar/next-gap.ts";
 
-const usage = "Usage: node src/cli.ts hunt <file> [--bugs <positive integer>]";
+const usage = "Usage: node src/cli.ts hunt <file> [--bugs <positive integer>] | rank [--top 10] | list";
 export function parseHuntArgs(args: string[]): { file: string; count?: number } {
   const [command, file, flag, value] = args;
   if (command !== "hunt" || !file || file.startsWith("-") || ![2, 4].includes(args.length)
@@ -21,7 +25,43 @@ export function localDateName(date = new Date()): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
+async function runSonarCommand(args: string[]): Promise<void> {
+  const [command, flag, value] = args;
+  if (command === "list" ? args.length !== 1 : !(args.length === 1 || (args.length === 3 && flag === "--top" && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value))))) {
+    throw new Error(usage);
+  }
+  const config = await loadConfig();
+  const nightDir = resolve("runs", localDateName());
+  const log = await openLog(nightDir, command);
+  const client = sonarClient(config.sonarqube);
+  try {
+    if (command === "rank") {
+      const ranked = await rankFiles(config, nightDir, client);
+      for (const [index, row] of ranked.slice(0, Number(value ?? 10)).entries()) {
+        const message = `${index + 1}. ${row.file} — ${row.score} = ${row.complexity} complexity + ${row.uncovered} uncovered + 25 × ${row.hotspots} hotspots${row.changed ? " (changed first)" : ""}`;
+        console.log(message);
+        await log.append({ event: "sonar.ranked", workItem: row.file, message, data: row });
+      }
+      if (!ranked.length) console.log("No source files with at least 20 lines of code.");
+    } else {
+      console.log("Listing gaps: checking main, coverage, then SonarQube.");
+      await scanMain(config, nightDir, log, client);
+      const issues = await openIssues(client);
+      for (const issue of issues) {
+        const file = issue.component.replace(`${config.sonarqube.projectKey}:`, "");
+        console.log(`${issue.severity} ${file}:${issue.line ?? 1} — ${issue.message}`);
+      }
+      if (!issues.length) console.log("No open gaps waiting for Writer.");
+    }
+  } catch (error) {
+    const details = errorDetails(error);
+    await log.append({ event: "cli.failed", message: `${command} failed: ${details.message}`, data: details });
+    throw error;
+  } finally { await log.close(); }
+}
+
 export async function runCli(args: string[]): Promise<void> {
+  if (["rank", "list"].includes(args[0])) return runSonarCommand(args);
   const { file, count } = parseHuntArgs(args);
   const config = await loadConfig();
   const nightDir = resolve("runs", localDateName());
@@ -51,9 +91,10 @@ export async function runCli(args: string[]): Promise<void> {
 
 export async function main(args = process.argv.slice(2)): Promise<void> {
   try { await runCli(args); }
-  catch {
-    // A dependency's error may contain a credential: details stay out of terminal output.
-    console.error("Hunt could not finish. Check the configuration and the night log. " + usage);
+  catch (error) {
+    // Only our fixed SonarQube diagnostics are safe to show; dependency output stays private.
+    console.error(error instanceof SonarError ? errorDetails(error).message
+      : "Command could not finish. Check the configuration and the night log. " + usage);
     process.exitCode = 1;
   }
 }

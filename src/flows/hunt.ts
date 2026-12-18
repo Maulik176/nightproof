@@ -9,6 +9,7 @@ import { createRefereeBrain, refereeAgent, type HuntResult } from "../agents/ref
 import { installTirionShutdown } from "../brains/tirion.ts";
 import { errorDetails } from "../errors.ts";
 import { stopRunningTests } from "../tests/vitest.ts";
+import { sonarClient } from "../sonar/client.ts";
 
 export const huntWorkflow: AgentWorkflow = {
   id: "hunt", name: "Hunt", entryNodeIds: ["breaker"], outputNodeId: "referee",
@@ -29,7 +30,13 @@ export async function hunt(options: HuntOptions): Promise<HuntResult> {
   const directory = join(nightDir, "hunts", `${key}-r${round}`);
   await mkdir(directory, { recursive: true });
   const workItem = `hunt:${file}:r${round}`;
-  const breaker = createBreakerBrain(options);
+  const uncoveredLines = options.uncoveredLines ?? (process.env.SONAR_TOKEN
+    ? await sonarClient(config.sonarqube).uncoveredLines(file) : undefined);
+  await log.append({ event: "sonar.uncovered", workItem: file,
+    message: uncoveredLines === undefined ? `${file}: uncovered lines unknown (SONAR_TOKEN is not set)`
+      : `${file}: ${uncoveredLines.length} uncovered lines from SonarQube`,
+    data: { uncoveredLines: uncoveredLines ?? null } });
+  const breaker = createBreakerBrain({ ...options, uncoveredLines });
   let failure: unknown;
   const track = (brain: ModelProvider): ModelProvider => ({ ...brain, async generate(request) {
     try { return await brain.generate(request); }
