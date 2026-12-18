@@ -7,6 +7,17 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createCopy, removeCopy, sweepCopies } from "../src/copies.ts";
 
+// Inject a refusal for one /proc link only; all other cwd and process lookups are real.
+const refusedCwds = new Map<string, string>();
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof import("node:fs/promises")>();
+  return { ...fs, async readlink(path: string) {
+    const code = refusedCwds.get(path);
+    if (code) throw Object.assign(new Error("Cannot inspect cwd"), { code });
+    return fs.readlink(path);
+  } };
+});
+
 const exec = promisify(execFile);
 let directory: string;
 let target: string;
@@ -30,6 +41,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  refusedCwds.clear();
   vi.restoreAllMocks();
   for (const child of children) {
     if (child.exitCode === null && child.signalCode === null) {
@@ -132,14 +144,22 @@ async function worker(cwd: string, handler = ""): Promise<ChildProcess> {
   return child;
 }
 
-it("rechecks after a vanished PID and propagates denied signals without deleting the checkout", async () => {
+it("rechecks a vanished signal target before retrying the verified worker", async () => {
   const copy = await createCopy(target, night, "writer");
-  await worker(copy);
+  const child = await worker(copy);
   const kill = vi.spyOn(process, "kill")
-    .mockImplementationOnce(() => { throw Object.assign(new Error("gone"), { code: "ESRCH" }); })
-    .mockImplementationOnce(() => { throw Object.assign(new Error("denied"), { code: "EPERM" }); });
-  await expect(sweepCopies(target, night)).rejects.toMatchObject({ code: "EPERM" });
-  expect(kill).toHaveBeenCalledTimes(2);
+    .mockImplementationOnce(() => { throw Object.assign(new Error("gone"), { code: "ESRCH" }); });
+  expect(await sweepCopies(target, night)).toBe(1);
+  expect(kill.mock.calls).toEqual([[child.pid, "SIGTERM"], [child.pid, "SIGTERM"]]);
+});
+
+it("retains the copy if signalling a verified worker is refused", async () => {
+  const copy = await createCopy(target, night, "writer");
+  const child = await worker(copy);
+  const denied = Object.assign(new Error("Cannot signal worker"), { code: "EPERM" });
+  const kill = vi.spyOn(process, "kill").mockImplementationOnce(() => { throw denied; });
+  await expect(sweepCopies(target, night)).rejects.toBe(denied);
+  expect(kill.mock.calls).toEqual([[child.pid, "SIGTERM"]]);
   expect(await readFile(join(copy, "source"), "utf8")).toBe("committed\n");
 });
 
@@ -179,15 +199,31 @@ it("stops an orphan by its cwd, escalates after grace, and spares outside member
   expect(await readdir(join(night, "copies"))).toEqual([]);
 }, 45_000);
 
-it("signals a wholly in-scope group once and counts both workers", async () => {
-  const copy = await createCopy(target, night, "referee");
+async function workerGroup(copy: string) {
   const script = `require('node:child_process').spawn(process.execPath,
-    ['-e', "console.log('ready'); setTimeout(() => {}, 30_000)"], {stdio: ['ignore', 1, 'ignore']})`;
+    ['-e', "console.log(process.pid); setTimeout(() => {}, 30_000)"], {stdio: ['ignore', 1, 'ignore']});
+    setTimeout(() => {}, 30_000)`;
   const leader = spawn(process.execPath, ["-e", script], {
     cwd: copy, detached: true, stdio: ["ignore", "pipe", "inherit"],
   });
   children.add(leader);
-  await once(leader.stdout!, "data");
+  const [pid] = await once(leader.stdout!, "data");
+  return { leader, memberPid: Number(pid) };
+}
+
+it.runIf(process.platform === "linux").each(["EACCES", "EPERM"])("does not signal a group member with unreadable cwd (%s)", async code => {
+  const copy = await createCopy(target, night, "referee");
+  const { leader, memberPid } = await workerGroup(copy);
+  refusedCwds.set(`/proc/${leader.pid}/cwd`, code);
+  const kill = vi.spyOn(process, "kill");
+  expect(await sweepCopies(target, night)).toBe(1);
+  expect(kill.mock.calls).toEqual([[memberPid, "SIGTERM"]]);
+  expect(process.kill(leader.pid!, 0)).toBe(true);
+}, 15_000);
+
+it("signals a wholly in-scope group once and counts both workers", async () => {
+  const copy = await createCopy(target, night, "referee");
+  const { leader } = await workerGroup(copy);
   const kill = vi.spyOn(process, "kill");
   expect(await sweepCopies(target, night)).toBe(2);
   expect(kill.mock.calls).toEqual([[-leader.pid!, "SIGTERM"]]);

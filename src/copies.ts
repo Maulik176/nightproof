@@ -103,8 +103,9 @@ async function linuxCwds(uid: number): Promise<Map<number, string>> {
     try {
       paths.set(member.pid, await readlink(`/proc/${member.pid}/cwd`));
     } catch (error) {
-      // An exited process no longer has a cwd. Other failures aren't an empty scan.
-      if (!hasCode(error, "ENOENT", "ESRCH")) throw error;
+      // No verified cwd: never target this PID. If still live, it remains in
+      // the group inventory, so its group cannot be signalled as a whole.
+      if (!hasCode(error, "ENOENT", "ESRCH", "EACCES", "EPERM")) throw error;
     }
   }
   return paths;
