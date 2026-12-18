@@ -3,3 +3,5 @@ coverage/
 .scannerwork/
 .env
 runs/*/copies/
+runs/*/tirion-sessions/
+runs/memory.sqlite*
