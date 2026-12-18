@@ -1,0 +1,93 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import type { NightproofConfig } from "../config.ts";
+
+export const gapRule = "external_nightproof:gap";
+export interface Component {
+  key: string; path: string; qualifier?: string;
+  measures?: { metric: string; value: string }[];
+}
+export interface SonarIssue {
+  key: string; message: string; component: string; line?: number;
+  severity: string; tags?: string[]; creationDate?: string;
+}
+export interface SourceLine { line: number; lineHits?: number }
+export class SonarError extends Error { override name = "SonarError"; }
+
+/** Credentials stay in the request header, never in diagnostics or child arguments. */
+export function sonarClient(config: NightproofConfig["sonarqube"], options: {
+  fetch?: typeof fetch; wait?: (ms: number) => Promise<unknown>;
+} = {}) {
+  const token = process.env.SONAR_TOKEN;
+  const fetcher = options.fetch ?? fetch;
+  const wait = options.wait ?? sleep;
+  async function request<T>(path: string, params: Record<string, string> = {}, method = "GET", timeoutMs?: number): Promise<T> {
+    if (!token) throw new SonarError("Set SONAR_TOKEN to connect to SonarQube.");
+    const url = new URL(`${config.url.replace(/\/$/, "")}/${path}`);
+    const form = new URLSearchParams(params);
+    if (method === "GET") url.search = form.toString();
+    const deadline = timeoutMs === undefined ? Infinity : Date.now() + timeoutMs;
+    for (let attempt = 0; ; attempt++) {
+      let response: Response;
+      try {
+        response = await fetcher(url, { method, redirect: "error", signal: AbortSignal.timeout(Math.max(1, Math.min(30_000, deadline - Date.now()))),
+          headers: { Authorization: `Bearer ${token}`, ...(method === "POST" ? { "Content-Type": "application/x-www-form-urlencoded" } : {}) },
+          ...(method === "POST" ? { body: form.toString() } : {}) });
+      } catch { throw new SonarError("SonarQube request failed or timed out."); }
+      if (response.status === 401) throw new SonarError("SonarQube 401: SONAR_TOKEN is invalid or expired.");
+      if (response.status === 403) throw new SonarError("SonarQube 403: SONAR_TOKEN needs permission for this project.");
+      if (response.status === 429) {
+        if (attempt >= 3) throw new SonarError("SonarQube 429: retry limit reached; try again later.");
+        const retry = response.headers.get("retry-after");
+        const seconds = retry === null ? NaN : Number(retry);
+        const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retry ?? "") - Date.now();
+        const ms = Number.isFinite(delay) ? Math.max(1000, delay) : 180_000;
+        // Normal requests may wait a few minutes; task polling also has an overall deadline.
+        if (Date.now() + ms >= deadline) throw new SonarError("SonarQube processing timed out while rate limited.");
+        await wait(Math.min(ms, 300_000));
+        continue;
+      }
+      if (!response.ok) throw new SonarError(`SonarQube request failed (HTTP ${response.status}).`);
+      try { return await response.json() as T; }
+      catch { throw new SonarError("SonarQube returned invalid JSON."); }
+    }
+  }
+  async function pages<T>(path: string, field: string, params: Record<string, string>): Promise<T[]> {
+    const rows: T[] = [];
+    for (let p = 1; ; p++) {
+      const answer = await request<Record<string, unknown> & { paging?: { total: number }; total?: number }>(path, { ...params, p: String(p), ps: "500" });
+      const page = answer[field];
+      if (!Array.isArray(page)) throw new SonarError("SonarQube returned an invalid page.");
+      rows.push(...page as T[]);
+      const total = answer.paging?.total ?? answer.total;
+      if (total === undefined ? page.length < 500 : rows.length >= total) return rows;
+      if (!page.length) throw new SonarError("SonarQube returned an incomplete answer.");
+    }
+  }
+  return {
+    components: () => pages<Component>("api/measures/component_tree", "components", {
+      component: config.projectKey, qualifiers: "FIL", strategy: "leaves",
+      metricKeys: "ncloc,cognitive_complexity,uncovered_lines,security_hotspots",
+    }),
+    async uncoveredLines(file: string): Promise<number[]> {
+      const lines: number[] = [];
+      for (let from = 1; ; from += 500) {
+        const answer = await request<{ sources: SourceLine[] }>("api/sources/lines", {
+          key: `${config.projectKey}:${file}`, from: String(from), to: String(from + 499),
+        });
+        if (!Array.isArray(answer.sources)) throw new SonarError("SonarQube returned invalid source lines.");
+        lines.push(...answer.sources.filter(line => line.lineHits === 0).map(line => line.line));
+        if (answer.sources.length < 500) return lines;
+      }
+    },
+    issues: () => pages<SonarIssue>("api/issues/search", "issues", {
+      componentKeys: config.projectKey, rules: gapRule, issueStatuses: "OPEN,CONFIRMED",
+    }),
+    setTags: (issue: string, tags: string[]) => request("api/issues/set_tags", { issue, tags: tags.join(",") }, "POST"),
+    addComment: (issue: string, text: string) => request("api/issues/add_comment", { issue, text }, "POST"),
+    gate: (pullRequest: string) => request<{ projectStatus: { status: string } }>("api/qualitygates/project_status", {
+      projectKey: config.projectKey, pullRequest,
+    }),
+    task: (id: string, timeoutMs: number) => request<{ task: { status: string } }>("api/ce/task", { id }, "GET", timeoutMs),
+  };
+}
+export type SonarClient = ReturnType<typeof sonarClient>;

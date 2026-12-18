@@ -1,0 +1,1 @@
+{"sources":[{"line":1,"code":"export function total(amount) {","lineHits":3},{"line":2,"code":"  // Discount","lineHits":1},{"line":3,"code":"  return amount - 1;","lineHits":0},{"line":4,"code":"}"}]}
