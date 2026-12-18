@@ -17,7 +17,7 @@ values for the target project. `loadConfig()` in `src/config.ts` reads that file
 - `tests.related`, `tests.full` and `tests.file` are commands for the target's
   test runner. The two file-specific commands must contain the `{file}` placeholder.
   `tests.coverage` runs the full suite and must produce `coverage/lcov.info` (LCOV).
-  Loading configuration never runs these commands.
+  Optional `tests.types` checks the target including its tests, for example `node_modules/.bin/tsc -p tsconfig.spec.json --noEmit`. After the runtime proofs pass, a type error naming the new test rejects it; unrelated failures are logged. Loading configuration never runs these commands.
 - `closingTime` is local wall-clock time in 24-hour `HH:mm` form.
   `bugsPerFile`, `maxRounds` and `tirionTimeoutSeconds` are positive whole numbers;
   the timeout is in seconds.
@@ -93,7 +93,7 @@ resetting gap keys, states or known issue keys.
 The generic report uses Nightproof's `gap` rule and keeps terminal issues visible
 on main. `nextGap()` selects the highest-priority open issue for Writer, skipping
 `proven`, `might-be-a-bug`, `could-not-tell` and `gave-up` tags. This is the work-list
-handoff; the Writer workflow and pull-request publishing are not implemented yet.
+handoff. Run `node src/cli.ts close <gap key> [--night <name>]` to write and prove one test. The night defaults to today's local date. Pull-request publishing for the target is not implemented yet.
 Tests use saved answers and a fake scanner, never SonarQube or Tirion.
 
 ## Run logs

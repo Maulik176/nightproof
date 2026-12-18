@@ -60,6 +60,9 @@ it("sweeps and closes one named gap with readable progress", async () => {
   expect(close).toHaveBeenCalledWith(expect.objectContaining({ key: "gap-abc", print: console.log, memory, log }));
   expect(sweepCopies).toHaveBeenCalledOnce();
   await expect(runCli(["close", "../bad"])).rejects.toThrow("Usage");
+  await runCli(["close", "gap-abc", "--night", "previous-night"]);
+  expect(close).toHaveBeenLastCalledWith(expect.objectContaining({ nightDir: resolve("runs", "previous-night") }));
+  for (const args of [["--night"], ["--night", "../escape"], ["--wrong", "night"]]) await expect(runCli(["close", "gap-abc", ...args])).rejects.toThrow("Usage");
 });
 it("names the run folder using the local calendar date across a UTC year boundary", async () => {
   vi.stubEnv("TZ", "America/Los_Angeles");

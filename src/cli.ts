@@ -13,7 +13,7 @@ import { rankFiles } from "./sonar/rank.ts";
 import { scanMain } from "./sonar/scan.ts";
 import { openIssues } from "./sonar/next-gap.ts";
 
-const usage = "Usage: node src/cli.ts hunt <file> [--bugs <positive integer>] | close <gap key> | rank [--top 10] | list";
+const usage = "Usage: node src/cli.ts hunt <file> [--bugs <positive integer>] | close <gap key> [--night <name>] | rank [--top 10] | list";
 export function parseHuntArgs(args: string[]): { file: string; count?: number } {
   const [command, file, flag, value] = args;
   if (command !== "hunt" || !file || file.startsWith("-") || ![2, 4].includes(args.length)
@@ -65,10 +65,11 @@ async function runSonarCommand(args: string[]): Promise<void> {
 export async function runCli(args: string[]): Promise<void> {
   if (["rank", "list"].includes(args[0])) return runSonarCommand(args);
   const closing = args[0] === "close";
-  if (closing && (args.length !== 2 || !/^gap-[\w-]+$/.test(args[1]))) throw new Error(usage);
+  const namedNight = args.length === 4 && args[2] === "--night" && /^[a-z\d][\w.-]*$/i.test(args[3]);
+  if (closing && (!/^gap-[\w-]+$/.test(args[1]) || (args.length !== 2 && !namedNight))) throw new Error(usage);
   const { file, count } = closing ? { file: args[1], count: undefined } : parseHuntArgs(args);
   const config = await loadConfig();
-  const nightDir = resolve("runs", localDateName());
+  const nightDir = resolve("runs", closing && namedNight ? args[3] : localDateName());
   const log = await openLog(nightDir, closing ? `close:${file}` : `hunt:${file}:r1`);
   let memory: Awaited<ReturnType<typeof openMemory>> | undefined;
   try {
