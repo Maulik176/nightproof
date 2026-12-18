@@ -17,6 +17,8 @@ Four Omega agents. Each has one job and hands its work on in writing.
 
 No model ever sets a verdict, a count or a status. Referee and Reporter are Omega agents whose model provider is our own plain code.
 
+Breaker and Writer also learn through Omega's memory: Breaker remembers what it already tried in each file, and Writer remembers why its tests were rejected (section 13).
+
 ## 2. One night
 
 1. **Choose.** SonarQube's measures rank the files. Riskiest first. Files changed since the last night go to the front.
@@ -99,6 +101,12 @@ Jobs live in Omega's work queue (`createWorkQueue` with a `filePath`). Each job 
 
 Every attempt by Breaker, Writer or Referee works in its own git worktree, made from the target's current commit, with `node_modules` linked in. It is removed afterwards. So a Tirion that outlives its crew can't touch current work.
 
+**Leftover workers** (measured Dec 18 with Tirion 0.4.0.980, headless):
+- Killed with SIGKILL, Tirion dies but the shell command it was running keeps going: the command runs in its own process group, its parent becomes process 1, and its command line doesn't contain the copy's path. In the test it wrote a file into the copy 25 seconds after Tirion died.
+- So leftovers are found by **working directory**, not by command line: any process of ours whose working directory is inside this night's copies folder (`lsof -a -d cwd` on macOS, `/proc/<pid>/cwd` on Linux). That catches Tirion itself and the commands it started.
+- Stop each one by process group: SIGTERM, then SIGKILL after 5 seconds if it's still there. Only then remove the copy. Never signal a process whose working directory is outside the copies folder.
+- Stopped with SIGTERM, Tirion cancels cleanly: it stops its own commands, exits with 143, and still writes its result with `outcome.status` `cancelled`. So the crew stops its own Tirion with SIGTERM, never SIGKILL first.
+
 ## 9. Tirion
 
 Called through Omega's `CommandSubagentRunner`, with the prompt on standard input:
@@ -112,12 +120,14 @@ tirion --cd <copy> --prompt - --access workspace --prompt-permission-mode fail-o
 ```
 
 - The answer is in `final_text`, the outcome in `outcome.status`, tokens in `usage.turn`.
+- A headless run is its own process (checked Dec 18): it doesn't start or use Tirion's background service, its command line holds the copy's path, and `--build-provider-profile chatgpt --build-base-model gpt-6.1-terra` works headless (a one-word answer took 5 seconds, 8,260 input tokens).
+- Exit code 143 means the run was cancelled, by SIGTERM or by `--timeout`; `outcome.status` is then `cancelled`.
 - Exit code 75 means the connection dropped. Try again.
 - `usage_limit_reached` means the plan's limit. Put the job back with the queue's `defer`, which doesn't use up a try, until the reset time in the message, or for 15 minutes if there is none. Log the wait and the reason.
 
 ## 10. SonarQube
 
-The target has its own SonarQube Cloud project. Gate: *Sonar way for agentic AI*. TypeScript rules: *Sonar way comprehensive*, which checks test code most strictly. Scans run with `@sonar/scan`. The token comes from `SONAR_TOKEN`.
+The target has its own SonarQube Cloud project. Gate: a custom gate, *Nightproof: no new issues*: Sonar way's conditions plus "issues on new code greater than 0". Sonar way alone judges ratings, never issue counts, so on Dec 17 it passed a pull request whose weak test SonarQube had flagged as a blocker; the custom gate failed the same pull request. TypeScript rules: *Sonar way comprehensive*, which checks test code most strictly. Scans run with `@sonar/scan` and pass `sonar.typescript.tsconfigPaths=tsconfig.spec.json`, so the rules that need types also read the test files. The token comes from `SONAR_TOKEN`. Measured on the hono copy: a scan of main takes about 1 min 37 s, a pull request scan about 35 s.
 
 | Need | Call |
 |---|---|
@@ -143,6 +153,16 @@ A heartbeat is written every minute. If two are far apart, the computer slept or
 
 The report opens with what needs a person, then what was proven, then what went wrong. Every number is counted from the log.
 
+**The report is the morning pull request's description**, so the whole morning happens in one place. It follows Orchid (Ralphthon San Francisco, 1st place, Mar 2026), which links every AI coding conversation to its pull request so a reviewer can ask "why did we choose this?" (Maulik's reference, Dec 14). Each proven test gets a card:
+
+- **The gap:** the SonarQube issue and the file and line.
+- **The bug it catches,** in plain words: what a user would see.
+- **Why this test:** Writer's own reason, in one or two lines, from its answer.
+- **The proof:** passes 3 times on the real code, fails with the bug, the file's earlier gaps still caught, SonarQube's gate passed.
+- **The trail:** every attempt, each rejection with the Referee's reason, the model used, and the handoff receipts, kept in `runs/<night>/traces/<gap key>.json` and linked from the card.
+
+After the cards: what went wrong (gave up, rejected, restarts, waits, holes in the log), and the "might be a bug" list for a person. The same text is saved as `runs/<night>/report.md`.
+
 ## 12. Omega notes
 
 Package: `@future-agi/omega-core` 1.4.0. Omega's own docs import from `@omega/core`; use our package name instead.
@@ -155,7 +175,22 @@ Package: `@future-agi/omega-core` 1.4.0. Omega's own docs import from `@omega/co
 - Queue: `lease`, `renewLease` while a job runs, `complete`, `fail`, `defer`. `close` is optional in the types, so call it as `queue.close?.()`.
 - A job that failed on a plan limit resumes from its last checkpoint. Only the agent that failed runs again.
 
-## 13. Layout
+## 13. Memory
+
+Omega's agent memory, kept on disk in `runs/memory.sqlite` (`SqliteMemoryStore.open`), so it survives a restart and carries from one night to the next. It isn't committed.
+
+| Agent | Plain code writes, after each job | Recalled before its next job in the same file |
+|---|---|---|
+| Breaker | Each bug it suggested, and the Referee's result: caught, missed (a gap) or unusable | What was already tried in this file and which kinds were caught, so it suggests new ones |
+| Writer | Each rejection: the Referee's reason and evidence, in one or two lines | The rejections in this file, so its next test avoids the same mistake |
+
+- A record: `scope: "agent"`, `agentId` (`breaker` or `writer`), `content` in plain words, `tags` with `file:<path>` and the result, `importance` from 0 to 1. Recall searches `scopes: ["agent"]`, the agent's id and the file's tag, at most 10 records.
+- Plain code writes every record, from the Referee's results. A model never writes to memory.
+- Memory only adds lines to a prompt. It never sets a verdict, a count or a status, and the Referee never reads it.
+- The log records each recall and each write: which agent, which file, how many records.
+- Checked Dec 17 on Node 22.18 with omega-core 1.4.0: a record written, the store reopened from disk, the record found. Node warns that its built-in SQLite is experimental; that's expected.
+
+## 14. Layout
 
 ```text
 src/
@@ -163,6 +198,7 @@ src/
   config.ts       nightproof.config.json, checked on load
   log.ts          log.jsonl, night.log, heartbeat
   files.ts        safe writes
+  memory.ts       Omega memory: what Breaker tried, why Writer was rejected
   copies.ts       git worktrees, leftover workers
   brains/         tirion.ts, plain-code.ts
   agents/         breaker.ts, writer.ts, referee.ts, reporter.ts
@@ -171,6 +207,6 @@ src/
   sonar/          client.ts, scan.ts, gap-report.ts, rank.ts
   tests/          vitest runner for the target
 test/             one file per source file
-runs/             logs and reports of real nights
+runs/             logs and reports of real nights (memory.sqlite stays local)
 demo/             a small sample project
 ```
