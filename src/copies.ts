@@ -30,6 +30,7 @@ async function discard(target: string, path: string, worktrees: string[]): Promi
   if (within(repo, path) || within(worktrees[0], path)) {
     throw new Error("Cannot remove the target checkout.");
   }
+  await stopWorkers(path);
   await rm(path, { recursive: true, force: true });
   if (worktrees.includes(path)) {
     await run("git", ["-C", target, "worktree", "remove", "--force", "--", path], options);
@@ -45,9 +46,7 @@ export async function createCopy(target: string, nightDir: string, agent: string
     await symlink(resolve(target, "node_modules"), join(copy, "node_modules"), "dir");
     return copy;
   } catch (error) {
-    await rm(copy, { recursive: true, force: true });
-    const worktrees = await registered(target);
-    if (worktrees.includes(copy)) await discard(target, copy, worktrees);
+    await discard(target, copy, await registered(target));
     throw error;
   }
 }
@@ -166,6 +165,7 @@ function checkOutstanding(snapshot: Snapshot, sent: Map<string, Sent>, now: numb
 }
 
 async function stopWorkers(root: string): Promise<number> {
+  if (process.platform !== "darwin" && process.platform !== "linux") throw new Error("Unsupported cwd inventory platform.");
   const sent = new Map<string, Sent>();
   for (;;) {
     const before = await snapshot(root);
@@ -197,7 +197,6 @@ async function stopWorkers(root: string): Promise<number> {
 
 /** Startup only, before this night starts creating new copies. */
 export async function sweepCopies(target: string, nightDir: string): Promise<number> {
-  if (process.platform !== "darwin" && process.platform !== "linux") throw new Error("Unsupported cwd inventory platform.");
   const root = await copiesRoot(nightDir);
   const project = await realpath(target);
   const worktrees = await registered(target);
