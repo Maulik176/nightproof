@@ -228,7 +228,8 @@ export function createTirionBrain(id: string, prepare: Prepare, command = "tirio
 }
 
 const handlers = new Set<(signal: "SIGHUP" | "SIGINT" | "SIGTERM") => void>();
-export let shuttingDown = false;
+let shuttingDown = false;
+export const isShuttingDown = () => shuttingDown;
 /** Install once at the program boundary; dispose on normal exit. Not a side effect of importing a provider. */
 export function installTirionShutdown(brains: readonly TirionBrain[], log: Log, stopTests?: () => Promise<void>): () => void {
   const signals = ["SIGHUP", "SIGINT", "SIGTERM"] as const;

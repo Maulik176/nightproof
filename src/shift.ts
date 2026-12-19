@@ -6,7 +6,7 @@ import { createWorkQueue, type WorkQueue, type WorkQueueItem } from "@future-agi
 import { bugCounter, report } from "./agents/reporter.ts";
 import { captureReceived } from "./agents/writer.ts";
 import type { HuntLog } from "./agents/breaker.ts";
-import { ConnectionLostError, PlanLimitError, installTirionShutdown, shuttingDown } from "./brains/tirion.ts";
+import { ConnectionLostError, PlanLimitError, installTirionShutdown, isShuttingDown } from "./brains/tirion.ts";
 import type { NightproofConfig } from "./config.ts";
 import { sweepCopies } from "./copies.ts";
 import { errorDetails } from "./errors.ts";
@@ -115,7 +115,7 @@ function nextJob(items: readonly WorkQueueItem[], plan: Plan, gaps: Gap[], now: 
     }
     if (publishes.some(j => j.state !== "done")) { blocked.add(file); continue; }
     const owned = new Set(publishes.flatMap(j => j.payload.gaps as string[]));
-    const fresh = batch.filter(g => g.state === "proven" && jobs.get(`close:${g.key}`)?.state === "done" && !owned.has(g.key)).map(g => g.key).sort();
+    const fresh = batch.filter(g => g.state === "proven" && jobs.get(`close:${g.key}`)?.state === "done" && !owned.has(g.key)).map(g => g.key).sort((a, b) => a.localeCompare(b, "en"));
     if (fresh.length) return job("publish", publishes.length ? `${base}-${createHash("sha256").update(fresh.join("\n")).digest("hex").slice(0, 16)}` : base, { gaps: fresh });
   }
 }
@@ -128,7 +128,7 @@ export async function workNight(queue: WorkQueue, plan: Plan, night: string, gap
   queue.expireLeases();
   for (const j of queue.list({ state: "leased" })) queue.defer(j.leaseId!, "Previous worker stopped");
   for (;;) {
-    if (shuttingDown) return;
+    if (isShuttingDown()) return;
     const items = queue.list(), reporter = items.find(j => j.idempotencyKey === reportKey);
     if (reporter?.state === "done") return;
     if (terminal(reporter)) throw new ShiftError("Reporter failed; see the night log.");
@@ -154,7 +154,7 @@ export async function workNight(queue: WorkQueue, plan: Plan, night: string, gap
     try {
       await run(item);
     } catch (error) {
-      if (shuttingDown) return;
+      if (isShuttingDown()) return;
       if (queue.get(item.id)?.leaseExpiresAt! <= now()) { queue.expireLeases(); continue; }
       if (error instanceof PlanLimitError) {
         const delay = Math.max(1000, (error.resetAt?.getTime() ?? now() + 900_000) - now());
@@ -169,7 +169,7 @@ export async function workNight(queue: WorkQueue, plan: Plan, night: string, gap
       }
       continue;
     } finally { clearInterval(timer); }
-    if (shuttingDown) return;
+    if (isShuttingDown()) return;
     if (queue.get(item.id)?.leaseExpiresAt! <= now()) { queue.expireLeases(); continue; }
     if (renewalError) throw renewalError;
     queue.complete(leaseId);

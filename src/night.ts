@@ -90,7 +90,7 @@ export async function prepareNight(config: NightproofConfig, dir: string, until:
   try { files = (await rankFiles(config, dir)).map(r => r.file); }
   catch {
     const cached = history.find(h => h.rank)?.rank.files.map((r: {file: string}) => r.file);
-    files = cached ?? selected ?? (await git("ls-files", "-z")).split("\0").filter(f => /\.[cm]?[jt]sx?$/.test(f) && !/(^|\/)(tests?|fixtures|__tests__)\/|\.(test|spec|d)\.[^.]+$/.test(f));
+    files = cached ?? selected ?? (await git("ls-files", "-z")).split("\0").filter(f => /\.[cm]?[jt]sx?$/.test(f) && !/(^|\/)(tests?|fixtures|__tests__)\//.test(f) && !/\.(test|spec|d)\.[^.]+$/.test(f));
     await log.append({ event: "rank.offline", message: "Ranking unavailable; using the saved or local file order." });
   }
   if (selected) files = [...new Set([...files.filter(f => selected.includes(f)), ...selected])];
