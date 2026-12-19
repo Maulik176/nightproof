@@ -10,6 +10,7 @@ import { openMemory } from "../src/memory.ts";
 import { sonarClient } from "../src/sonar/client.ts";
 import { readGaps, saveGaps, type Gap } from "../src/sonar/gap-report.ts";
 import { fixture, suggestions } from "./hunt-fixture.ts";
+import * as tests from "../src/tests/vitest.ts";
 
 const run = promisify(execFile), testFile = "price.nightproof.test.ts";
 const authored = "import { it, expect } from 'vitest';\nimport { discount, total } from './price.js';\nit('discount', () => expect(discount(10)).toBe(9));\nit('total', () => expect(total(10)).toBe(20));\n";
@@ -27,7 +28,8 @@ async function setup(verdicts = ["OK"], secondGap = false) {
   for (const [key, value] of Object.entries({ GIT_AUTHOR_NAME: "Test", GIT_COMMITTER_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.invalid", GIT_COMMITTER_EMAIL: "test@example.invalid" })) vi.stubEnv(key, value);
   await writeFile(join(f.target, ".gitignore"), "node_modules\ncoverage/\n.scannerwork/\n");
   await writeFile(join(f.target, "vitest.config.js"), "export default {test:{include:['*.test.{js,ts}']}};");
-  await f.git("add", ".gitignore", "vitest.config.js");
+  await copyFile(join(f.target, "price.js"), join(f.target, "other.js"));
+  await f.git("add", ".gitignore", "vitest.config.js", "other.js");
   await f.git("commit", "--quiet", "-m", "Include Nightproof tests");
   await f.git("switch", "-C", "main");
   const bare = join(f.directory, "remote.git");
@@ -88,7 +90,8 @@ it.each(["OK", "ERROR"])("repairs one rejection, re-proves all gaps, then finish
   const f = await setup(["ERROR", status], true);
   expect(await publish(f)).toBe(status === "OK" ? "proven" : "gave-up");
   const plan = await f.plan();
-  expect(plan.scans).toHaveLength(2);
+  expect(plan.scans).toHaveLength(status === "OK" ? 2 : 3);
+  expect(plan.scans.at(-1).head).toBe(await f.git("rev-parse", "HEAD"));
   const calls = JSON.parse(await readFile(join(f.directory, "plan.json"), "utf8")).calls;
   expect(calls).toHaveLength(1);
   expect(calls[0].prompt).toContain("SonarQube gate ERROR");
@@ -171,10 +174,10 @@ it("does not accept a repair that stops catching a different proven gap", async 
   const plan = JSON.parse(await readFile(path, "utf8"));
   plan.steps[0].files[testFile] = repaired.replace("total(10)).toBe(20)", "total(10)).toBeGreaterThan(0)");
   await writeFile(path, JSON.stringify(plan));
-  await expect(publish(f)).rejects.toThrow(/every gap/);
-  expect((await f.plan()).scans).toHaveLength(1);
-  expect(await f.git("rev-list", "--count", "main..HEAD")).toBe("1");
-  expect((await readGaps(f.nightDir)).every(g => g.state === "proven")).toBe(true);
+  expect(await publish(f)).toBe("gave-up");
+  expect((await f.plan()).scans).toHaveLength(2);
+  expect(await f.git("diff", "--name-only", "main")).toBe("");
+  expect((await readGaps(f.nightDir)).every(g => g.state === "gave-up")).toBe(true);
 }, 30_000);
 
 it("refuses absent credentials, repository, proven gaps and issue keys before Git effects", async () => {
@@ -192,11 +195,105 @@ it("refuses absent credentials, repository, proven gaps and issue keys before Gi
   expect((await f.plan()).gh).toEqual([]);
 });
 
+async function publishOther(f: Awaited<ReturnType<typeof setup>>) {
+  const other = { ...gap(2, "other"), file: "other.js" };
+  await saveGaps(f.nightDir, [...await readGaps(f.nightDir), other]);
+  await writeFile(join(f.nightDir, "tests", "other.nightproof.test.ts"), authored.replace("./price.js", "./other.js"));
+  expect(await publish({ ...f, file: "other.js" })).toBe("proven");
+}
+
+it.each(["invalid repair", "unproven repair", "repair suite", "red gate", "new suite"])("keeps the next file publishable after %s gives up", async reason => {
+  const f = await setup(reason === "new suite" ? ["OK"] : ["ERROR", "ERROR", "OK"]);
+  if (reason === "invalid repair") await writeFile(join(f.directory, "plan.json"), JSON.stringify({ steps: [{ raw: "not JSON" }], calls: [] }));
+  if (reason === "unproven repair") await writeFile(join(f.directory, "plan.json"), JSON.stringify({ steps: [{ files: { [testFile]: repaired.replace("toBe(19)", "toBeGreaterThan(0)") } }], calls: [] }));
+  if (reason === "new suite" || reason === "repair suite") {
+    const real = tests.runTests;
+    vi.spyOn(tests, "runTests").mockImplementation(async (...args) => {
+      if (args[0] === f.folder && (await readFile(join(f.folder, testFile), "utf8").catch(() => "")) === (reason === "new suite" ? authored : repaired)) {
+        return { state: "failed", ms: 1, output: "interaction with another suite", reason: "suite conflict" };
+      }
+      return real(...args);
+    });
+    await expect(publish(f)).rejects.toThrow(/whole suite failed/);
+    expect(await f.git("status", "--porcelain")).toBe("");
+  }
+  expect(await publish(f)).toBe("gave-up");
+  expect((await readGaps(f.nightDir))[0].state).toBe("gave-up");
+  expect(f.events.some(e => e.message.includes(reason.includes("suite") ? "interaction with another suite" : "rejected"))).toBe(true);
+  expect(await f.git("diff", "--name-only", "main")).toBe("");
+  await publishOther(f);
+  expect(await f.git("diff", "--name-only", "main")).toBe("other.nightproof.test.ts");
+  expect(await f.git("status", "--porcelain")).toBe("");
+  expect((await f.plan()).scans.at(-1).head).toBe(await f.git("rev-parse", "HEAD"));
+}, 60_000);
+
+it.each(["OK", "ERROR"])("retries an older file against the current Nightproof head with gate %s", async status => {
+  const f = await setup(["OK", "OK", status, status, "OK"]);
+  await f.update({ fail: "scanner" });
+  await expect(publish(f)).rejects.toThrow(/scanner/);
+  await f.update({ fail: undefined });
+  await publishOther(f);
+  const newer = await f.git("rev-parse", "HEAD");
+  expect(await publish(f)).toBe(status === "OK" ? "proven" : "gave-up");
+  const plan = await f.plan();
+  expect(plan.scans[2].head).toBe(newer);
+  expect(await f.git("show", "HEAD:other.nightproof.test.ts")).toBe(authored.replace("./price.js", "./other.js").trim());
+  expect((await readGaps(f.nightDir)).map(g => g.state)).toEqual([status === "OK" ? "proven" : "gave-up", "proven"]);
+}, 60_000);
+
+it("retries the scan after reverting without letting its red gate reject again", async () => {
+  const f = await setup(["ERROR", "ERROR", "ERROR", "ERROR"]);
+  const log = { async append(event: Parameters<typeof f.log.append>[0]) {
+    await f.log.append(event);
+    if (event.event === "publish.push" && (await f.git("show", "-s", "--format=%B", "HEAD")).includes(":revert")) await f.update({ fail: "scanner" });
+  } };
+  await expect(publish({ ...f, log })).rejects.toThrow(/scanner/);
+  const head = await f.git("rev-parse", "HEAD");
+  expect(await f.git("diff", "--name-only", "main")).toBe("");
+  await f.update({ fail: undefined });
+  expect(await publish(f)).toBe("gave-up");
+  expect(await f.git("rev-parse", "HEAD")).toBe(head);
+  expect((await f.plan()).scans.at(-1).head).toBe(head);
+  expect(JSON.parse(await readFile(join(f.directory, "plan.json"), "utf8")).calls).toHaveLength(1);
+}, 60_000);
+
+it.each([1, 2])("publishes only new gaps in round %s and preserves earlier gaps on rejection", async round => {
+  const f = await setup(["OK", "ERROR", "ERROR", "ERROR"]);
+  const discountOnly = authored.split("it('total'")[0];
+  await writeFile(join(f.nightDir, "tests", testFile), discountOnly);
+  expect(await publish(f)).toBe("proven");
+  await saveGaps(f.nightDir, [...await readGaps(f.nightDir), { ...gap(1, "total"), round }]);
+  await writeFile(join(f.nightDir, "tests", testFile), authored);
+  expect(await publish(f)).toBe("gave-up");
+  expect((await readGaps(f.nightDir)).map(g => g.state)).toEqual(["proven", "gave-up"]);
+  expect(await f.git("show", `HEAD:${testFile}`)).toBe(discountOnly.trim());
+  const messages = await f.git("log", "--format=%B", "main..HEAD");
+  const keys = messages.split("\n").filter(line => line.startsWith("Nightproof-Job:"));
+  expect(new Set(keys).size).toBe(keys.length);
+  f.print.mockClear();
+  await publish(f);
+  expect(f.print.mock.calls.flat()).toEqual([expect.stringMatching(/nothing new to publish/i)]);
+}, 60_000);
+
+it("cleans only leftover files belonging to this night's gaps before another file publishes", async () => {
+  const f = await setup();
+  // Leave both an untracked test and a dirty tracked test, as an interrupted suite can.
+  expect(await publish(f)).toBe("proven");
+  await writeFile(join(f.folder, testFile), "broken leftover");
+  const leftover = { ...gap(2, "leftover"), file: "leftover.js", state: "gave-up" as const };
+  await saveGaps(f.nightDir, [...await readGaps(f.nightDir), leftover]);
+  await writeFile(join(f.folder, "leftover.nightproof.test.ts"), "broken leftover");
+  await publishOther(f);
+  expect(await f.git("status", "--porcelain")).toBe("");
+  expect(await readFile(join(f.folder, testFile), "utf8")).toBe(authored);
+}, 30_000);
+
 it("checks the whole suite before committing, and requires fresh coverage", async () => {
   const f = await setup();
   await writeFile(join(f.nightDir, "tests", testFile), authored.replace("toBe(9)", "toBe(0)"));
   await expect(publish(f)).rejects.toThrow(/whole suite failed/);
   expect(await f.git("rev-list", "--count", "main..HEAD")).toBe("0");
+  expect(await f.git("status", "--porcelain")).toBe("");
   await writeFile(join(f.nightDir, "tests", testFile), authored);
   f.config.tests.coverage = `${JSON.stringify(process.execPath)} -e ''`;
   await expect(publish(f)).rejects.toThrow(/fresh coverage/);
