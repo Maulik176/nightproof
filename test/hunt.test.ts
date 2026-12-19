@@ -72,6 +72,16 @@ it("skips a project whose full suite already fails and writes no false verdicts 
   expect(f.events.some(event => event.event === "hunt.skipped")).toBe(true);
   expect(f.events.find(event => event.event === "sonar.uncovered")?.message).toContain("unknown (SONAR_TOKEN is not set)");
 }, 20_000);
+it("hunts without uncovered lines when SonarQube is down", async () => {
+  const f = await fixture(); directory = f.directory;
+  memory = await openMemory(join(directory, "memory.sqlite"), f.log);
+  vi.stubEnv("SONAR_TOKEN", "synthetic-token");
+  vi.mocked(sonarClient).mockReturnValueOnce({ uncoveredLines: async () => { throw Error("service offline"); } } as unknown as ReturnType<typeof sonarClient>);
+  const result = await hunt({ ...f, file: "price.js", round: 1, count: 1, memory,
+    fakeBreaker: { id: "fake", supports: ["text"], async generate() { return { content: JSON.stringify({ bugs: [suggestions[0]] }) }; } } });
+  expect(result.results[0].state).toBe("caught"); expect(f.events.find(e => e.event === "sonar.uncovered")?.message).toContain("service offline");
+  expect(f.events.find(e => e.event === "handoff" && e.agent === "breaker")?.message).toContain("1 bug in price.js");
+}, 30_000);
 it("resumes a failed Referee from its checkpoint without asking Breaker again", async () => {
   const f = await fixture(); directory = f.directory;
   memory = await openMemory(join(directory, "memory.sqlite"), f.log);

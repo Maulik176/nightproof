@@ -1,0 +1,176 @@
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { createWorkQueue, type WorkQueueItem } from "@future-agi/omega-core";
+import { expect, it, vi } from "vitest";
+import { ConnectionLostError, PlanLimitError } from "../src/brains/tirion.ts";
+import type { LogInput } from "../src/log.ts";
+import type { Gap } from "../src/sonar/gap-report.ts";
+import { startShift, status, workNight } from "../src/shift.ts";
+import { hunt } from "../src/flows/hunt.ts";
+import { close } from "../src/flows/close.ts";
+import { publish } from "../src/flows/publish.ts";
+import { scanMain } from "../src/sonar/scan.ts";
+import { rankFiles } from "../src/sonar/rank.ts";
+import { preflight } from "../src/night.ts";
+vi.mock("../src/night.ts", async original => ({ ...await original<typeof import("../src/night.ts")>(), preflight: vi.fn(async () => {}) }));
+import { readGaps, saveGaps } from "../src/sonar/gap-report.ts";
+vi.mock("../src/flows/hunt.ts", () => ({ hunt: vi.fn() }));
+vi.mock("../src/flows/close.ts", () => ({ close: vi.fn() }));
+vi.mock("../src/flows/publish.ts", () => ({ publish: vi.fn() }));
+vi.mock("../src/sonar/scan.ts", () => ({ scanMain: vi.fn() }));
+vi.mock("../src/sonar/rank.ts", () => ({ rankFiles: vi.fn() }));
+import { fixture, suggestions } from "./hunt-fixture.ts";
+
+it("reopens a real disk queue and reports the same verified gap once across restarts", async () => {
+  const f = await fixture(), root = join(f.directory, "runs"), dir = join(root, "night"), file = "price.js";
+  const bug = { ...suggestions[2], file, line: 3, id: "discount", round: 1 };
+  const result = { bugId: bug.id, state: "gap" as const, ms: 10, output: "" };
+  try {
+    expect(await status(root)).toBe("No shift recorded.");
+    await mkdir(dir, { recursive: true }); await writeFile(join(dir, "shift.pid"), "2147483647");
+    f.config.maxRounds = 1;
+    vi.mocked(rankFiles).mockResolvedValue([{ file, score: 1, changed: false, complexity: 1, uncovered: 0, hotspots: 0, ncloc: 20 }]);
+    vi.mocked(hunt).mockImplementation(async o => {
+      const output = { file, bugs: [bug], results: [result], skipped: false, baseline: { state: "passed" as const, ms: 5, output: "" } };
+      await mkdir(join(dir, "hunts", "sample"), { recursive: true });
+      await writeFile(join(dir, "hunts/sample/referee.json"), JSON.stringify(output));
+      await o.log.append({ event: "bug.checked", agent: "referee", message: "The discount was missed", workItem: bug.id, data: { bug, file, result } });
+      return output;
+    });
+    vi.mocked(scanMain).mockImplementation(async () => { const rows = await readGaps(dir); rows[0].sonarIssue = "issue-1"; await saveGaps(dir, rows); return rows; });
+    vi.mocked(close).mockImplementation(async () => { const rows = await readGaps(dir); rows[0].state = "proven"; await saveGaps(dir, rows); return rows[0]; });
+    vi.mocked(publish).mockResolvedValue("proven");
+    const print = vi.fn(); await startShift(f.config, dir, "08:30", [file], print);
+    expect(await status(root)).toContain("1 planted, 0 caught, 1 missed");
+    expect(await readFile(join(dir, "report.md"), "utf8")).toContain("1 proven");
+    expect(print.mock.calls.some(([line]) => line.includes("referee") && line.includes(file) && line.includes("1 planted"))).toBe(true);
+    vi.mocked(preflight).mockRejectedValueOnce(Error("SonarQube is down"));
+    await startShift(f.config, dir, "08:30", [file], print);
+    vi.mocked(preflight).mockReset();
+    expect(publish).toHaveBeenCalledOnce(); expect(hunt).toHaveBeenCalledOnce();
+    expect(await readFile(join(dir, "night.log"), "utf8")).toContain("Resumed with 5 jobs already finished");
+  } finally { await rm(f.directory, { recursive: true, force: true }); }
+});
+
+it("refuses failed preflight before creating a new night folder", async () => {
+  const f = await fixture(), dir = join(f.directory, "new-night");
+  vi.mocked(preflight).mockRejectedValueOnce(Error("gh is not signed in"));
+  try {
+    await expect(startShift(f.config, dir, "08:30")).rejects.toThrow("gh is not signed in");
+    await expect(readFile(join(dir, "shift.pid"))).rejects.toMatchObject({ code: "ENOENT" });
+    const { stat } = await import("node:fs/promises");
+    await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally { vi.mocked(preflight).mockReset(); await rm(f.directory, { recursive: true, force: true }); }
+});
+
+function night(rounds = 1) {
+  let time = 0;
+  const now = () => time, advance = (ms: number) => { time += ms; };
+  const queue = createWorkQueue({ now }), gaps: Gap[] = [], events: LogInput[] = [], calls: string[] = [];
+  const plan = { files: ["a", "b", "c"], rounds, end: 8 * 3_600_000, carried: [] as string[], folder: "fixture", projectKey: "fixture" };
+  const run = async (intercept: (j: WorkQueueItem) => void = () => {}, online = async () => true) => workNight(queue, plan, "night", async () => gaps, async j => {
+    const file = String(j.payload.file), round = Number(j.payload.round), id = `${file}-${round}`;
+    calls.push(j.idempotencyKey); intercept(j);
+    if (j.kind === "hunt") gaps.push({ ...suggestions[2], id, key: `gap-${id}`, file, line: 3, round, sonarIssue: null, state: "not-reached" });
+    if (j.kind === "list") for (const g of gaps) g.sonarIssue = g.key;
+    if (j.kind === "close") gaps.find(g => g.key === j.payload.gap)!.state = "proven";
+    if (j.kind === "publish") for (const key of j.payload.gaps as string[]) expect(gaps.find(g => g.key === key)).toMatchObject({ state: "proven", sonarIssue: key });
+  }, { async append(e) { events.push(e); } }, now, async ms => { advance(ms); }, online);
+  return { calls, queue, events, plan, gaps, now, advance, run };
+}
+it("finishes each ranked file before the next, then repeats in round two", async () => {
+  const n = night(2); await n.run();
+  expect(n.calls).toEqual([1, 2].flatMap(r => n.plan.files.flatMap(f => [`hunt:${f}:r${r}`, `list:${f}:r${r}`, `close:gap-${f}-${r}`, `publish:${f}:r${r}`])).concat("report:night"));
+  await n.run(); expect(n.calls.filter(k => k === "report:night")).toHaveLength(1);
+});
+it("isolates failures at every stage across three files and catches up without duplicate jobs", async () => {
+  const n = night(), failures = new Set(["hunt:a:r1", "list:b:r1", "close:gap-c-1", "publish:a:r1"]);
+  await n.run(j => { if (failures.delete(j.idempotencyKey)) throw Error("once"); });
+  expect(failures.size).toBe(0); expect(n.queue.list()).toHaveLength(13);
+  expect(n.queue.list().every(j => j.state === "done")).toBe(true);
+  expect(n.calls.indexOf("hunt:c:r1")).toBeLessThan(n.calls.lastIndexOf("hunt:a:r1"));
+  expect(n.calls.indexOf("publish:b:r1")).toBeGreaterThan(n.calls.lastIndexOf("list:b:r1"));
+});
+it.each(["hunt", "list", "close", "publish"])("bounds permanent %s failure and finishes the other files", async kind => {
+  const n = night(), times: number[] = [];
+  await n.run(j => { if (j.kind === kind && j.payload.file === "a") { times.push(n.now()); throw Error("permanent"); } });
+  const failed = n.queue.list({ state: "failed" }); expect(failed).toHaveLength(1);
+  expect(failed[0]).toMatchObject({ lastError: "permanent", attempts: 4 }); expect(times).toHaveLength(4);
+  expect(times[3] - times[2]).toBeGreaterThan(times[2] - times[1]);
+  for (const f of ["b", "c"]) expect(n.calls.filter(k => k === `publish:${f}:r1`)).toHaveLength(1);
+  expect(n.events.some(e => e.event === "job.failed" && e.message.includes("permanent"))).toBe(true);
+  if (kind === "list") { expect(n.calls).not.toContain("publish:a:r1"); expect(n.gaps).toHaveLength(3); }
+});
+it.each(["list", "publish"])("catches up a one-hour %s outage", async kind => {
+  const n = night(); await n.run(j => { if (j.kind === kind && n.now() < 3_600_000) throw Error("offline"); });
+  expect(n.queue.list({ kind: "publish", state: "done" })).toHaveLength(3);
+});
+it("keeps local gaps and finishes hunting when SonarQube is down all night", async () => {
+  const n = night(); await n.run(j => { if (j.kind === "list") throw Error("SonarQube unavailable"); });
+  expect(n.queue.list({ kind: "hunt", state: "done" })).toHaveLength(3);
+  expect(n.queue.list({ kind: "publish" })).toHaveLength(0); expect(n.gaps.map(g => g.state)).toEqual(["proven", "proven", "proven"]);
+  expect(n.calls.at(-1)).toBe("report:night");
+});
+it("never closes or publishes a carried proof, even if hunt finds it again", async () => {
+  const n = night(); n.plan.carried.push("gap-a-1");
+  await n.run(j => { if (j.payload.file === "a" && j.kind === "list") Object.assign(n.gaps[0], { state: "proven", carriedProof: "yesterday" }); });
+  expect(n.calls).not.toContain("publish:a:r1"); expect(n.calls).not.toContain("close:gap-a-1");
+});
+it("defers a plan wait without spending a try, and retries a disconnect soon", async () => {
+  const n = night(); let i = 0;
+  await n.run(j => { if (j.idempotencyKey !== "hunt:a:r1") return;
+    if (i++ === 0) throw new PlanLimitError(new Date(3600_000));
+    if (i === 2) throw new ConnectionLostError("lost connection");
+  });
+  expect(n.now()).toBe(3660_000); expect(n.queue.list()[0].attempts).toBe(0);
+  expect(n.events.filter(e => e.event === "job.wait")).toHaveLength(2);
+});
+it("finishes an in-flight job, or reports immediately on a weekly limit", async () => {
+  for (const weekly of [true, false]) {
+    const n = night(); await n.run(j => { if (j.kind === "hunt") { if (weekly) throw new PlanLimitError(new Date(n.plan.end + 1)); n.advance(n.plan.end); } });
+    expect(n.calls).toEqual(["hunt:a:r1", "report:night"]);
+    if (weekly) expect(n.now()).toBe(0); else expect(n.gaps[0].state).toBe("not-reached");
+  }
+});
+it.each([15 * 60_000, 3 * 3_600_000])("loses no turns across 60 files during a %i ms outage", async drop => {
+  for (const connectionLost of [false, true]) {
+    const n = night(); n.plan.end = 9 * 3_600_000; n.plan.files = Array.from({ length: 60 }, (_, i) => `file-${i}`);
+    await n.run(j => {
+      if (j.kind !== "report" && n.now() < drop) throw connectionLost ? new ConnectionLostError("lost") : Error("Wi-Fi down");
+    }, async () => connectionLost || n.now() >= drop);
+    expect(n.queue.list({ kind: "publish", state: "done" })).toHaveLength(60);
+    expect(n.queue.list().every(j => j.state === "done" && j.attempts === 0)).toBe(true);
+    expect(n.now()).toBeGreaterThanOrEqual(drop);
+    expect(n.now()).toBeLessThan(drop + (connectionLost ? 600_000 : 300_000));
+    expect(n.calls.filter(k => k.startsWith("hunt:file-1:"))).toHaveLength(1);
+    if (!connectionLost) expect(n.events.filter(e => e.event === "job.wait")).toHaveLength(1);
+  }
+});
+it("retains the connection pause across a worker restart without spending a try", async () => {
+  const n = night();
+  n.queue.enqueue({ kind: "hunt", idempotencyKey: "hunt:a:r1", payload: { file: "a", round: 1 } });
+  const lease = n.queue.lease("old", { idempotencyKey: "hunt:a:r1" })!;
+  n.queue.defer(lease.leaseId, "The computer is offline; waiting for a connection.", { retryInMs: 120_000 });
+  await n.run();
+  expect(n.now()).toBe(120_000); expect(n.calls[0]).toBe("hunt:a:r1");
+  expect(n.queue.list().every(j => j.state === "done" && j.attempts === 0)).toBe(true);
+});
+it.each([false, true])("caps connection waits at closing, online=%s", async online => {
+  const n = night(); n.plan.end = 90_000;
+  await n.run(j => { if (j.kind !== "report") throw new ConnectionLostError("lost"); }, async () => online);
+  expect(n.now()).toBe(90_000); expect(n.calls.at(-1)).toBe("report:night");
+  expect(n.queue.list()[0]).toMatchObject({ state: "queued", attempts: 0 });
+});
+it("waits at least a minute when a plan reset is in the past", async () => {
+  const n = night(); let first = true;
+  await n.run(() => { if (first) { first = false; throw new PlanLimitError(new Date(-1)); } });
+  expect(n.now()).toBe(60_000); expect(n.queue.list()[0].attempts).toBe(0);
+});
+it("renews the lease during a long job", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    const n = night(); const renew = vi.spyOn(n.queue, "renewLease");
+    await n.run(j => { if (j.kind === "hunt") vi.advanceTimersByTime(40_000); });
+    expect(renew).toHaveBeenCalledTimes(6);
+  } finally { vi.useRealTimers(); }
+});

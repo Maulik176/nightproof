@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { NightproofConfig } from "../src/config.ts";
-import { INITIAL_TEST_TIMEOUT_MS, runTests, stopRunningTests, TestCommandError } from "../src/tests/vitest.ts";
+import { INITIAL_TEST_TIMEOUT_MS, runTests, stopRunningTests, testClock, TestCommandError } from "../src/tests/vitest.ts";
 
 let copy: string, base: string;
 const commands = (command: string): NightproofConfig["tests"] => ({ related: command, full: command, file: command, coverage: command });
@@ -208,6 +208,17 @@ it("uses a bounded initial deadline and does not start an already cancelled run"
   await stopRunningTests();
 });
 
+it.each(["heartbeat", "overrun"])("discards a sleeping test before returning its verdict: %s", async cause => {
+  const clock = { beat: Date.now(), holes: 0, discard: vi.fn(async () => {}) };
+  const elapsed = vi.spyOn(Date, "now");
+  try {
+    const start = Date.now();
+    if (cause === "overrun") elapsed.mockReturnValueOnce(start).mockReturnValue(start + 100_000);
+    const run = testClock.run(clock, () => runTests(copy, commands(`${base} args`), "full", "", { timeoutMs: 5000 }));
+    if (cause === "heartbeat") clock.holes++;
+    expect((await run).state).toBe("passed"); expect(clock.discard).toHaveBeenCalledOnce();
+  } finally { elapsed.mockRestore(); }
+});
 it("a deadline is failed even when a TERM handler exits zero", async () => {
   const script = join(copy, "cooperative.mjs");
   await writeFile(script, `process.on('SIGTERM', () => process.exit(0)); setInterval(() => {}, 60000);`);

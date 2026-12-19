@@ -39,7 +39,7 @@ Every gap ends in one state: `proven`, `might-be-a-bug`, `could-not-tell`, `gave
 2. It never floods the reviewer. There is one Nightproof test file per source file, next to it, and each gap adds at most one test.
 3. It never merges into the project's main branch. A person does.
 4. It never writes a test for behaviour that looks wrong. That goes on the `might-be-a-bug` list with a quote from the comment or document it contradicts.
-5. It never waits to fill time. It waits only for a plan limit, and the log says so.
+5. It never waits to fill time. It waits only for a plan limit, a lost connection, or a retryable failure, and the log says so.
 6. It never opens a pull request anywhere except the one repository named in the config.
 
 ## 4. Data
@@ -100,7 +100,10 @@ Jobs live in Omega's work queue (`createWorkQueue` with a `filePath`). Each job 
 - A job that was running when the crew died is picked up again when its hold runs out. It resumes from its checkpoint.
 - Every outside effect checks first whether it already happened. A commit carries the trailer `Nightproof-Job: <key>`. The pull request is looked up by its branch before one is created.
 - A publish batch owns only its new gaps; earlier published gaps keep their state. A retry scans the current branch head when only newer Nightproof commits are on top. A rejected repair is reverted in its own test file, pushed and scanned again; that final scan is informational. Tool failures retry, but an invalid or unproven repair ends as `gave-up`. A whole-suite failure is repeated once before rejection, with the reason saved. Interrupted test edits are removed from the night's checkout before publishing another file.
-- At start, stop any Tirion process left over from a dead crew and remove its project copy.
+- Before creating a new night's folder, check SONAR_TOKEN with SonarQube, gh authentication, Tirion, and a clean target checkout on main. Started nights resume without these admission checks. Ranking tries three times before using saved/local order.
+- Git and gh calls in planning and publishing have a two-minute limit. On failure, probe SonarQube and GitHub for any HTTP answer within ten seconds. If neither answers, defer without spending a try and pause the crew, waiting one minute, doubling up to five. Online Tirion disconnects also defer without a try and pause the crew, doubling from one minute up to ten. Connection waits stop at closing time for the report.
+- At start, stop leftover workers by cwd in both the copies folder and the publish worktree. Remove project copies but retain the publish checkout.
+- Carry a proof as `carriedProof` only with a completed `proven` publish receipt (including its original night's receipt for inherited proofs). Unpublished proofs, including rejected publishes, return as `not-reached` with fresh proof attempts, so they can be closed and published again.
 
 ## 8. Project copies
 
@@ -132,7 +135,7 @@ tirion --cd <copy> --prompt - --access workspace --prompt-permission-mode fail-o
 - Exit code 143 means the run was cancelled, by SIGTERM or by `--timeout`; `outcome.status` is then `cancelled`.
 - No `--ephemeral` at night: every headless run lands in Tirion's global session list anyway, and an ephemeral one can't be removed afterwards. Runs keep their sessions in `runs/<night>/tirion-sessions` (`--session-storage-dir`), the log records each session id (stderr's first line names it, even for a killed run), and the crew deletes its own sessions with `TIRION_SESSION_STORAGE_DIR` set, so a person's own Tirion list stays clean. The kept conversations can be linked from the report's trail.
 - Exit code 75 means the connection dropped. Try again.
-- `usage_limit_reached` means the plan's limit. Put the job back with the queue's `defer`, which doesn't use up a try, until the reset time in the message, or for 15 minutes if there is none. Log the wait and the reason.
+- `usage_limit_reached` means the plan's limit. Put the job back with the queue's `defer`, which doesn't use up a try, until the reset time in the message, or for 15 minutes if there is none. Always wait at least one minute, even if the reset time has passed. Log the wait and the reason.
 
 ## 10. SonarQube
 
@@ -156,9 +159,9 @@ The target has its own SonarQube Cloud project. Gate: a custom gate, *Nightproof
 
 ## 11. Log and report
 
-`runs/<night>/log.jsonl` is append-only and never edited. `runs/<night>/night.log` holds the same events as readable lines.
+`runs/<night>/log.jsonl` is append-only and never edited. `runs/<night>/night.log` holds only human-facing events as plain sentences: no heartbeats, checkpoints, memory records or Tirion session records. Referee and Writer lines name their source file; commit and push lines use short commit ids. All events remain in `log.jsonl`.
 
-A heartbeat is written every minute. If two are far apart, the computer slept or the crew was down, and both the log and the report say for how long.
+A heartbeat is written to `log.jsonl` every minute. If two are far apart, the computer slept or the crew was down, and the report says for how long. The report counts proven-and-published gaps separately from proven gaps not published yet.
 
 The report opens with what needs a person, then what was proven, then what went wrong. Every number is counted from the log.
 

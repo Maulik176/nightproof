@@ -8,7 +8,8 @@
   "scripts": {
     "types": "tsc --noEmit",
     "test": "vitest run --coverage",
-    "check": "npm run types && npm test"
+    "check": "npm run types && npm test",
+    "plug-test": "node scripts/plug-test.ts"
   },
   "dependencies": {
     "@future-agi/omega-core": "1.4.0",

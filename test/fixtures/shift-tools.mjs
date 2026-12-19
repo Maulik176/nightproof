@@ -1,0 +1,32 @@
+#!/usr/bin/env node
+import { basename, dirname, join } from 'node:path';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { text } from 'node:stream/consumers';
+import { checkOutputSchema } from './schema.mjs';
+
+const args = process.argv.slice(2);
+if (basename(process.argv[1]) === 'pmset') {
+  // A regression that applies the production power guard to the fixture must fail on AC hosts too.
+  console.log("Now drawing from 'Battery Power'");
+} else if (basename(process.argv[1]) === 'gh' && args[0] === 'auth') {
+  console.log('Signed in to the fixture');
+} else if (basename(process.argv[1]) === 'tirion') {
+  if (args[0] === '--version') { console.log('fixture'); process.exit(0); }
+  checkOutputSchema(args);
+  const prompt = await text(process.stdin);
+  console.error('tirion: session sess_plug (headless)');
+  // Same fields as the Dec 18 breaker.json and writer-1.json answer, for the price fixture.
+  let answer;
+  if (prompt.includes('distinct bugs')) {
+    answer = { bugs: [{ original: 'amount - 1', replacement: 'amount - 2', userSees: 'The discount is too big' }] };
+  } else {
+    await writeFile('price.nightproof.test.ts', "import { it, expect } from 'vitest';\nimport { discount } from './price.js';\nit('discount', () => expect(discount(10)).toBe(9));\n");
+    answer = { kind: 'test', reason: 'Check the price after the discount.', quote: '' };
+  }
+  console.log(JSON.stringify({ outcome: { status: 'completed' }, final_text: JSON.stringify(answer), usage: { turn: { input_tokens: 23, output_tokens: 7 } } }));
+} else if (args.includes('-Dsonar.branch.name=main')) {
+  const path = args.find(a => a.startsWith('-Dsonar.externalIssuesReportPaths=')).split('=')[1];
+  await writeFile(join(dirname(process.env.PUBLISH_PLAN), 'imported.json'), await readFile(path));
+  await mkdir('.scannerwork', { recursive: true });
+  await writeFile('.scannerwork/report-task.txt', 'ceTaskId=task-fixture\n');
+} else await import('./publish-tools.mjs');

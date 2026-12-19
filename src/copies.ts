@@ -203,7 +203,11 @@ export async function sweepCopies(target: string, nightDir: string, beforeDiscar
   if (within(project, root) || within(worktrees[0], root)) {
     throw new Error("The target checkout must be outside the copies folder.");
   }
-  const count = await stopWorkers(root);
+  const publish = resolve(nightDir, "worktree");
+  const checkout = await lstat(publish).catch(error => { if (error.code !== "ENOENT") throw error; });
+  if (checkout && !checkout.isDirectory()) throw new Error("The publish worktree must not be a symlink.");
+  if (within(project, publish) || within(worktrees[0], publish)) throw new Error("The target checkout must be outside the publish worktree.");
+  const count = await stopWorkers(root) + (checkout ? await stopWorkers(await realpath(publish)) : 0);
   const paths = new Set([
     ...(await readdir(root)).map((name) => join(root, name)),
     ...worktrees.filter((path) => dirname(path) === root),

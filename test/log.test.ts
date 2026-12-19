@@ -57,11 +57,18 @@ describe("openLog", () => {
       },
     ]);
     const text = await readFile(join(path, "night.log"), "utf8");
-    expect(text.split("\n")).toHaveLength(3);
-    expect(text).toContain(`${new Date(BASE).toISOString()} pid=${process.pid} "heartbeat" workItem="night" "Heartbeat"`);
-    expect(text).toContain('"handoff" agent="breaker" workItem="hunt:file:r1"');
-    expect(text).toContain('data={"count":2,"message":"extra\\nline"} "First\\nsecond 🌙"');
+    expect(text.split("\n")).toHaveLength(2);
+    expect(text).toMatch(/^\d\d:\d\d  breaker  First second 🌙\n$/);
     expect(log.error).toBeUndefined();
+  });
+
+  it("keeps machine events only in JSON while preserving human lines", async () => {
+    const log = await start();
+    const names = ["heartbeat.hole", "hunt.checkpoint", "close.checkpoint", "memory.recalled", "memory.written", "tirion.session", "tirion.session.deleted"];
+    for (const event of names) await log.append({ event, message: `Internal ${event}` });
+    await log.append({ event: "ready", message: "The crew is ready." });
+    expect((await readLog(directory)).events.map(e => e.event)).toEqual(["heartbeat", ...names, "ready"]);
+    expect(await readFile(join(directory, "night.log"), "utf8")).toMatch(/^\d\d:\d\d  system  The crew is ready\.\n$/);
   });
 
   it("uses the run work item for heartbeats and events without an override", async () => {
@@ -88,7 +95,7 @@ describe("openLog", () => {
     expect(events.slice(2).map((value) => value.event)).toEqual(
       Array.from({ length: 30 }, (_, index) => `item:${index}`),
     );
-    expect((await readFile(join(directory, "night.log"), "utf8")).split("\n")).toHaveLength(33);
+    expect((await readFile(join(directory, "night.log"), "utf8")).split("\n")).toHaveLength(32);
   });
 
   it("writes every minute and stops immediately while draining queued writes on close", async () => {
@@ -119,7 +126,8 @@ describe("openLog", () => {
     expect(events.map((value) => value.event)).toEqual(["heartbeat", "heartbeat.hole", "heartbeat"]);
     expect(events[1]?.data).toEqual(hole);
     expect(findHeartbeatHoles(events)).toEqual([hole]);
-    expect(await readFile(join(directory, "night.log"), "utf8")).toContain("Heartbeat overdue for 240000 ms");
+    await log.append({ event: "ready", message: "Ready" });
+    expect(await readFile(join(directory, "night.log"), "utf8")).not.toContain("Heartbeat");
   });
 
   it("detects restart holes and preserves earlier records in both logs", async () => {
@@ -153,6 +161,14 @@ describe("openLog", () => {
     expect((await readLog(directory)).events.filter((value) => value.event === "log.recovery")).toHaveLength(1);
   });
 
+  it("recovers repeatedly torn recovery markers without changing old bytes", async () => {
+    const path = join(directory, "log.jsonl"), original = 'broken\n{"time":"2026\n{"event":"log.rec';
+    await writeFile(path, original);
+    await (await start()).close();
+    expect((await readFile(path, "utf8")).startsWith(original)).toBe(true);
+    expect((await readLog(directory)).warnings).toMatchObject([{ line: 1, recovered: true }]);
+  });
+
   it("adds only a separator for a valid unterminated final record", async () => {
     const original = JSON.stringify(event());
     await writeFile(join(directory, "log.jsonl"), original);
@@ -174,12 +190,14 @@ describe("openLog", () => {
 
   it("latches timer filesystem errors, stops the timer and exposes failure to callers", async () => {
     const log = await start();
-    await rm(join(directory, "night.log"));
-    await mkdir(join(directory, "night.log"));
+    await rm(join(directory, "log.jsonl"));
+    await mkdir(join(directory, "log.jsonl"));
     await vi.advanceTimersByTimeAsync(HEARTBEAT_MS);
     await expect(log.flush()).rejects.toThrow();
     expect(log.error).toBeInstanceOf(Error);
     const originalError = log.error;
+    await rm(join(directory, "log.jsonl"), { recursive: true });
+    await writeFile(join(directory, "log.jsonl"), "unchanged");
     const content = await readFile(join(directory, "log.jsonl"), "utf8");
     await vi.advanceTimersByTimeAsync(2 * HEARTBEAT_MS);
     await expect(log.append({ event: "no-retry", message: "No" })).rejects.toBe(originalError);

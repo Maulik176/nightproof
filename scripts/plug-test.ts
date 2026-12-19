@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import { execFile, fork } from "node:child_process";
+import { chmod, copyFile, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { createWorkQueue } from "@future-agi/omega-core";
+import { fixture } from "../test/hunt-fixture.ts";
+import { sweepCopies } from "../src/copies.ts";
+import { readLog } from "../src/log.ts";
+import { readGaps } from "../src/sonar/gap-report.ts";
+
+const args = process.argv.slice(2), kills = args.length ? Number(args[1]) : 5;
+if (args.length && (args.length !== 2 || args[0] !== "--kills" || !/^\d+$/.test(args[1]) || !Number.isSafeInteger(kills))) throw Error("Use --kills <nonnegative integer>");
+const f = await fixture(), fixtures = fileURLToPath(new URL("../test/fixtures/", import.meta.url));
+const dir = join(f.directory, "runs", "plug"), bins = join(f.directory, "bin"), plan = join(f.directory, "plan.json");
+const identity = { GIT_AUTHOR_NAME: "Test", GIT_COMMITTER_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.invalid", GIT_COMMITTER_EMAIL: "test@example.invalid" };
+try {
+  await mkdir(dir, { recursive: true }); await mkdir(bins);
+  for (const name of ["shift-tools.mjs", "schema.mjs", "publish-tools.mjs"]) await copyFile(join(fixtures, name), join(bins, name));
+  await chmod(join(bins, "shift-tools.mjs"), 0o700);
+  for (const name of ["tirion", "gh", "npx", "pmset"]) await symlink("shift-tools.mjs", join(bins, name));
+  await writeFile(join(f.target, ".gitignore"), "node_modules\ncoverage/\n.scannerwork/\n");
+  await writeFile(join(f.target, "vitest.config.js"), "export default {test:{include:['*.test.{js,ts}']}};");
+  await f.git("add", ".gitignore", "vitest.config.js");
+  await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Prepare sample");
+  await f.git("branch", "-M", "main");
+  const remote = join(f.directory, "origin.git");
+  await promisify(execFile)("git", ["init", "--bare", "--quiet", remote]);
+  await f.git("remote", "add", "origin", remote);
+  f.config.maxRounds = 1; f.config.bugsPerFile = 1; f.config.tests.coverage += " --coverage.reporter=lcov";
+  await writeFile(join(f.directory, "nightproof.config.json"), JSON.stringify(f.config));
+  await writeFile(plan, JSON.stringify({ verdicts: ["OK"], gh: [], scans: [], api: [], tags: {}, comments: {} }));
+  if (kills) await writeFile(join(dir, "log.jsonl"), '{"partial":');
+  const phases = ["hunt", "list", "close", "publish"];
+  let interruptedCommit = false;
+  for (let i = 0; i <= kills; i++) {
+    const injecting = i < kills, phase = phases[Math.min(3, Math.floor(4 * (i - 1) / Math.max(1, kills - 1)))];
+    const signal = (["SIGKILL", "SIGHUP", "SIGINT"] as const)[i % 3];
+    const child = fork(join(fixtures, "shift-worker.ts"), [], {
+      cwd: f.directory, execArgv: ["--import", join(fixtures, "shift-preload.mjs")], stdio: ["ignore", "ignore", "inherit", "ipc"],
+      env: { ...process.env, ...identity, GH_TOKEN: "", GITHUB_TOKEN: "", SONAR_TOKEN: "offline-fixture", PATH: `${bins}:${process.env.PATH}`,
+        PUBLISH_PLAN: plan, PLUG_RECOVERY: i === 0 && injecting ? "yes" : "" },
+    });
+    let sent = false, timer: NodeJS.Timeout | undefined;
+    child.on("message", (msg: { event?: string; workItem?: string } | string) => {
+      if (!injecting || timer) return;
+      if (phase === "publish" && !interruptedCommit) {
+        if (typeof msg !== "string" && msg.event === "publish.commit") {
+          interruptedCommit = true; sent = child.kill(signal);
+        }
+        return;
+      }
+      if (sent) return;
+      const reached = typeof msg !== "string" && msg.event === "job.started" &&
+        (msg.workItem?.startsWith("report:") || phases.indexOf(msg.workItem!.split(":")[0]) >= phases.indexOf(phase));
+      if (msg === "recovering" || reached) timer = setTimeout(() => { sent = child.kill(signal); }, Math.floor(Math.random() * (typeof msg !== "string" && msg.workItem?.startsWith("report:") ? 1 : 250)));
+    });
+    const watchdog = setTimeout(() => child.kill("SIGKILL"), 120_000);
+    const [code, stop] = await new Promise<[number | null, NodeJS.Signals | null]>((done, reject) => {
+      child.once("error", reject); child.once("exit", (c, s) => done([c, s]));
+    });
+    clearTimeout(timer); clearTimeout(watchdog);
+    assert.equal(sent, injecting, `missed interruption ${i + 1} during ${phase}`);
+    if (injecting) assert.ok(stop === signal || code === ({ SIGINT: 130, SIGHUP: 129, SIGKILL: 137 })[signal]);
+    else assert.equal(code, 0, "shift did not finish");
+  }
+  const queue = createWorkQueue({ filePath: join(dir, "queue.jsonl") });
+  try {
+    const items = queue.list(); assert.deepEqual(items.map(j => j.kind), [...phases.slice(0, 2), "close", "publish", "report"]);
+    for (const j of items) {
+      assert.equal(j.state, "done", `${j.idempotencyKey}: ${j.lastError}`);
+      assert.equal(queue.listEvents().filter(e => e.type === "completed" && e.item.id === j.id).length, 1);
+    }
+  } finally { queue.close?.(); }
+  const gaps = await readGaps(dir); assert.equal(gaps.length, 1); assert.equal(gaps[0].state, "proven"); assert.ok(gaps[0].sonarIssue);
+  const commits = (await f.git("log", "--format=%B", "main..nightproof/plug")).stdout.match(/^Nightproof-Job: .+$/gm);
+  assert.deepEqual(commits, ["Nightproof-Job: publish:price.js:r1"]);
+  assert.match(await readFile(join(dir, "report.md"), "utf8"), /1 planted, 0 caught, 1 missed/);
+  const { events, warnings } = await readLog(dir); assert.ok(warnings.every(w => w.recovered));
+  for (const signal of ["SIGHUP", "SIGINT"].slice(0, Math.max(0, Math.min(2, kills - 1)))) assert.ok(events.some(e => e.message === `stopped by ${signal}`));
+  assert.deepEqual(await readdir(join(dir, "copies")), []); assert.equal(await sweepCopies(f.target, dir), 0);
+  console.log(`Passed: ${kills} interruptions, five jobs finished once, one commit, one proven gap, no leftover workers.`);
+} finally { await rm(f.directory, { recursive: true, force: true }); }

@@ -32,6 +32,7 @@ export async function close(o: Options): Promise<Gap> {
   o.print?.(`${key} — ${gap.userSees}`);
   const dir = join(nightDir, "close", key), workItem = `close:${key}`;
   await mkdir(dir, { recursive: true });
+  let writerFailure: unknown;
   let pass = 1;
   const path = () => join(dir, `writer-${pass}.json`);
   const checkpointPath = join(dir, "checkpoint.json");
@@ -47,8 +48,8 @@ export async function close(o: Options): Promise<Gap> {
     if (await readOptional(path()) === undefined) {
       const last = gap.evidence?.find(e => e.pass === pass - 1);
       const rejection = last && makeVerifiedHandoff({ verified: false, refutation: { role: "Referee", reason: last.reason, evidence: last.output } });
-      await writeDraft({ ...o, gap, pass, path: path(), records: await memory.recallWriter(gap.file), rejection },
-        { ...request, signal: request.signal ? AbortSignal.any([request.signal, shutdown.signal]) : shutdown.signal });
+      try { await writeDraft({ ...o, gap, pass, path: path(), records: await memory.recallWriter(gap.file), rejection },
+        { ...request, signal: request.signal ? AbortSignal.any([request.signal, shutdown.signal]) : shutdown.signal }); } catch (error) { writerFailure = error; throw error; }
     }
     return { content: `Writer pass ${pass}` };
   } };
@@ -56,7 +57,7 @@ export async function close(o: Options): Promise<Gap> {
     const draft = await readDraft(path());
     let e = gap.evidence?.find(item => item.pass === pass);
     if (!e) {
-      e = await prove(config, nightDir, gap, pass, draft, gaps.filter(g => g.file === gap.file && g.state === "proven"), log, request.signal);
+      e = await prove(config, nightDir, gap, pass, draft, gaps.filter(g => g.file === gap.file && g.state === "proven" && !g.carriedProof), log, request.signal);
       if (e.verdict === "CLOSED") {
         const test = join(nightDir, "tests", e.testFile);
         await mkdir(dirname(test), { recursive: true });
@@ -87,7 +88,7 @@ export async function close(o: Options): Promise<Gap> {
       trail[`${pass}:${from}`] = { receipt, pass, model: draft.model, ...(isWriter ? { answer: draft.answer } : { evidence: e }) };
       await mkdir(dirname(tracePath), { recursive: true });
       await safeWriteFile(tracePath, JSON.stringify(trail, null, 2));
-      await log.append({ event: "handoff", agent: from, workItem, message: `${from} to ${to}: ${summary}`, data: receipt });
+      await log.append({ event: "handoff", agent: from, workItem, message: `${from} to ${to} for ${gap.file}: ${summary}`, data: receipt });
     }
     if (ev.kind === "workflow.checkpointed" && ev.checkpoint) {
       await safeWriteFile(checkpointPath, JSON.stringify(ev.checkpoint));
@@ -98,6 +99,7 @@ export async function close(o: Options): Promise<Gap> {
   try {
     const input = { input: workItem };
     const run = checkpoint ? await runner.resume(closeWorkflow, input, { checkpoint }) : await runner.run(closeWorkflow, input);
+    if (writerFailure) throw writerFailure;
     if (run.status !== "succeeded") throw new Error(`Close ${run.status}: ${JSON.stringify(run.output)}`);
     return gap;
   } finally { dispose(); }

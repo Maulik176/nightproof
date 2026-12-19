@@ -97,7 +97,7 @@ export async function waitForAnalysis(client: SonarClient, id: string, options: 
 
 /** Scan only main, and only with fresh full-suite coverage; scanner output stays private. */
 export async function scanMain(config: NightproofConfig, nightDir: string, log: HuntLog,
-  client: SonarClient = sonarClient(config.sonarqube)) {
+  client: SonarClient = sonarClient(config.sonarqube), file?: string) {
   if (!process.env.SONAR_TOKEN) throw new SonarError("Set SONAR_TOKEN before scanning SonarQube.");
   const folder = config.target.folder;
   const head = await assertCleanMain(folder);
@@ -134,6 +134,8 @@ export async function scanMain(config: NightproofConfig, nightDir: string, log: 
   await waitForAnalysis(client, taskId);
   const issues = await client.issues();
   for (const gap of gaps) {
+    // The import always includes every gap; this job owns only this file's issue keys.
+    if (file && gap.file !== file) continue;
     const issue = issues.find(row => row.message.endsWith(`[${gap.key}]`));
     if (!issue) throw new SonarError(`SonarQube did not return the imported issue for ${gap.key}.`);
     gap.sonarIssue = issue.key;

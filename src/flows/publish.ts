@@ -22,6 +22,7 @@ interface Version { head?: string; scanHead?: string; suite?: boolean; failures?
 interface Progress { key: string; gaps: string[]; versions: Version[]; pr?: { number: number; url: string }; outcome?: "proven" | "gave-up"; steps?: string[] }
 interface Options {
   config: NightproofConfig; nightDir: string; file: string; log: HuntLog; memory: HuntMemory;
+  batch?: { key: string; round: number; gaps: string[] };
   print?: (line: string) => void; client?: SonarClient; command?: string;
 }
 export function requirePublish(config: NightproofConfig) {
@@ -38,8 +39,8 @@ export async function publish(o: Options) {
   const night = basename(resolve(nightDir));
   if (!/^[a-z\d][\w.-]*$/i.test(night)) throw new Error("Invalid night name");
   const branch = `nightproof/${night}`, test = testName(file), client = o.client ?? sonarClient(config.sonarqube);
-  const gaps = await readGaps(nightDir), proven = gaps.filter(g => g.file === file && g.state === "proven");
-  const round = Math.max(...gaps.filter(g => g.file === file).map(g => g.round));
+  const gaps = await readGaps(nightDir), proven = gaps.filter(g => g.file === file && g.state === "proven" && !g.carriedProof);
+  const round = o.batch?.round ?? Math.max(...gaps.filter(g => g.file === file).map(g => g.round));
   const root = join(nightDir, "publish", createHash("sha256").update(file).digest("hex").slice(0, 16));
   await mkdir(root, { recursive: true });
   const jobs: { name: string; state: Progress }[] = [];
@@ -48,10 +49,10 @@ export async function publish(o: Options) {
     if (saved) jobs.push({ name, state: JSON.parse(saved) });
   }
   const owned = new Set(jobs.flatMap(job => job.state.gaps));
-  const fresh = proven.filter(g => !owned.has(g.key));
-  const pending = jobs.find(job => !job.state.outcome) ?? (!fresh.length ? jobs.at(-1) : undefined);
+  const fresh = proven.filter(g => !owned.has(g.key) && (!o.batch || o.batch.gaps.includes(g.key)));
+  const pending = o.batch ? jobs.find(j => j.state.key === o.batch!.key) : jobs.find(job => !job.state.outcome) ?? (!fresh.length ? jobs.at(-1) : undefined);
   if (!pending && !fresh.length) throw new Error("No proven gaps in this file");
-  const batch = jobs.some(job => job.name === `r${round}`)
+  const batch = o.batch ? o.batch.key.slice(`publish:${file}:`.length) : jobs.some(job => job.name === `r${round}`)
     ? `r${round}-${createHash("sha256").update(fresh.map(g => g.key).sort((a, b) => a.localeCompare(b, "en")).join("\n")).digest("hex").slice(0, 16)}` : `r${round}`;
   const dir = join(root, pending?.name ?? batch), statePath = join(dir, "progress.json");
   const state: Progress = pending?.state ?? { key: `publish:${file}:${batch}`, gaps: fresh.map(g => g.key), versions: [{}] };
@@ -63,7 +64,7 @@ export async function publish(o: Options) {
   const folder = resolve(nightDir, "worktree");
   const gitAt = async (cwd: string, ...args: string[]) => {
     try {
-      const { stdout } = await execute("git", ["-C", cwd, ...args], { maxBuffer: 16 * 1024 * 1024 });
+      const { stdout } = await execute("git", ["-C", cwd, ...args], { maxBuffer: 16 * 1024 * 1024, timeout: 120_000, killSignal: "SIGKILL" });
       return args.includes("-z") ? stdout : stdout.trim();
     }
     catch { throw new Error("Publish Git operation failed; retry publishing"); }
@@ -96,8 +97,10 @@ export async function publish(o: Options) {
     return state.outcome;
   }
   const step = async (name: string, detail: string) => {
-    const message = errorDetails(`${name}: ${detail}`).message;
-    const id = `${state.versions.length}:${message}`;
+    const id = `${state.versions.length}:${errorDetails(`${name}: ${detail}`).message}`;
+    const plain: Record<string, string> = { guard: "Only test files changed, as allowed", suite: "The whole test suite passed", gate: "SonarQube passed the pull request" };
+    const message = errorDetails(name === "commit" ? `Committed ${detail.slice(0, 8)}` : name === "push" ? `Pushed ${detail.slice(0, 8)}`
+      : detail === "passed" && plain[name] ? plain[name] : `${name}: ${detail}`).message;
     if (state.steps?.includes(id)) return;
     (state.steps ??= []).push(id);
     await save();
@@ -129,7 +132,7 @@ export async function publish(o: Options) {
     await step("push", head);
   };
   const gh = async (...args: string[]) => {
-    try { return (await execute("gh", [...args, "--repo", config.target.repository], { cwd: folder, maxBuffer: 8 * 1024 * 1024 })).stdout.trim(); }
+    try { return (await execute("gh", [...args, "--repo", config.target.repository], { cwd: folder, maxBuffer: 8 * 1024 * 1024, timeout: 120_000, killSignal: "SIGKILL" })).stdout.trim(); }
     catch { throw new Error("GitHub command failed; retry publishing"); }
   };
   const shutdown = new AbortController();
@@ -248,7 +251,7 @@ export async function publish(o: Options) {
         state.versions.push({});
         await save();
         await o.memory.rememberWriter(file, `${state.key}:gate`, "SonarQube rejected the test file", errorDetails((await readOptional(join(dir, `${version.scanHead ?? version.head}.scan.result.json`)))!).message);
-        await log.append({ event: "handoff", agent: "referee", workItem: state.key, message: receipt.stateSummary, data: receipt });
+        await log.append({ event: "handoff", agent: "referee", workItem: state.key, message: `${receipt.stateSummary} for ${file}`, data: receipt });
         continue;
       }
       const outcome = version.rejected ? "gave-up" : "proven";

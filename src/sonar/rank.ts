@@ -27,7 +27,7 @@ export async function rankFiles(config: NightproofConfig, nightDir: string, clie
   const git = (...args: string[]) => promisify(execFile)("git", ["-C", config.target.folder, ...args]);
   const head = (await git("rev-parse", "HEAD")).stdout.trim();
   const changed = new Set<string>();
-  const nights = (await readdir(dirname(nightDir))).filter(name => name < basename(nightDir)).sort((a, b) => b.localeCompare(a));
+  const nights = (await readdir(dirname(nightDir), { withFileTypes: true })).filter(e => e.isDirectory()).map(e => e.name).filter(name => name < basename(nightDir)).sort((a, b) => b.localeCompare(a));
   for (const night of nights) {
     let previous: { projectKey: string; folder: string; head: string };
     try { previous = JSON.parse(await readFile(join(dirname(nightDir), night, "rank.json"), "utf8")); }
