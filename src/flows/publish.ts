@@ -52,7 +52,7 @@ export async function publish(o: Options) {
   const pending = jobs.find(job => !job.state.outcome) ?? (!fresh.length ? jobs.at(-1) : undefined);
   if (!pending && !fresh.length) throw new Error("No proven gaps in this file");
   const batch = jobs.some(job => job.name === `r${round}`)
-    ? `r${round}-${createHash("sha256").update(fresh.map(g => g.key).sort().join("\n")).digest("hex").slice(0, 16)}` : `r${round}`;
+    ? `r${round}-${createHash("sha256").update(fresh.map(g => g.key).sort((a, b) => a.localeCompare(b, "en")).join("\n")).digest("hex").slice(0, 16)}` : `r${round}`;
   const dir = join(root, pending?.name ?? batch), statePath = join(dir, "progress.json");
   const state: Progress = pending?.state ?? { key: `publish:${file}:${batch}`, gaps: fresh.map(g => g.key), versions: [{}] };
   const selected = state.gaps.map(key => gaps.find(g => g.key === key)!);

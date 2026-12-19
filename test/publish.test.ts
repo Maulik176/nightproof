@@ -262,11 +262,12 @@ it("publishes a second proven batch in the same round with its own durable key",
   await writeFile(join(f.nightDir, "tests", testFile), authored.split("it('total'")[0]);
   expect(await publish(f)).toBe("proven");
   const first = await f.git("rev-parse", "HEAD");
-  await saveGaps(f.nightDir, [...await readGaps(f.nightDir), gap(1, "total")]);
-  await writeFile(join(f.nightDir, "tests", testFile), authored);
+  await saveGaps(f.nightDir, [...await readGaps(f.nightDir), gap(1, "total"), gap(0, "fee")]);
+  await writeFile(join(f.nightDir, "tests", testFile), authored.replace("discount, total", "discount, total, fee") + "it('fee', () => expect(fee(10)).toBe(11));\n");
   expect(await publish(f)).toBe("proven");
   expect(await f.git("rev-list", "--count", "main..HEAD")).toBe("2");
-  expect(await f.git("show", "-s", "--format=%B", "HEAD")).toMatch(/Nightproof-Job: publish:price.js:r1-[a-f\d]+/);
+  const batch = createHash("sha256").update("gap-fee\ngap-total").digest("hex").slice(0, 16);
+  expect(await f.git("show", "-s", "--format=%B", "HEAD")).toContain(`Nightproof-Job: publish:price.js:r1-${batch}`);
   expect(await f.git("show", "-s", "--format=%B", "HEAD")).not.toContain("gap-discount");
   const plan = await f.plan();
   expect(plan.scans).toHaveLength(2);
