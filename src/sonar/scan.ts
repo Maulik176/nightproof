@@ -15,7 +15,7 @@ const execute = promisify(execFile);
 class ProcessingFailed extends SonarError {}
 
 /** Each version owns a receipt outside the checkout, bound to its explicit SCM revision.
- * A restart polls that task, never a previous PR scan. Gate lookup is by analysis id. */
+ * A restart polls that task, then binds the PR gate and issues to the scanned commit. */
 export async function scanPullRequest(config: NightproofConfig, folder: string, pullRequest: string, branch: string,
   head: string, receipt: string, client: SonarClient) {
   const resultPath = `${receipt}.result.json`;
@@ -47,25 +47,26 @@ export async function scanPullRequest(config: NightproofConfig, folder: string, 
     await rm(receipt, { force: true });
     throw new SonarError("Scanner did not write a processing task id.");
   }
-  const task = await waitForAnalysis(client, taskId).catch(async error => {
+  await waitForAnalysis(client, taskId).catch(async error => {
     if (error instanceof ProcessingFailed) await rm(receipt, { force: true });
     throw error;
   });
-  if (!task.analysisId || !task.componentId) throw new SonarError("SonarQube did not identify the processed analysis; retry publishing.");
-  const assertCurrent = async () => {
-    const current = await client.currentAnalysis(task.componentId!);
-    if (current.current?.id !== taskId || current.current.analysisId !== task.analysisId || current.queue?.length) {
-      await rm(receipt, { force: true });
-      throw new SonarError("SonarQube PR analysis changed or is pending; retry publishing.");
-    }
-  };
-  await assertCurrent();
-  const { projectStatus } = await client.analysisGate(task.analysisId);
+  const deadline = Date.now() + 120_000;
+  for (;;) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new SonarError("SonarQube PR commit did not become current within two minutes; retry publishing.");
+    const current = (await client.pullRequests(remaining)).find(row => row.key === pullRequest);
+    if (Date.now() >= deadline) throw new SonarError("SonarQube PR commit did not become current within two minutes; retry publishing.");
+    if (current?.commit?.sha === head) break;
+    await sleep(Math.min(2000, deadline - Date.now()));
+  }
+  const { projectStatus } = await client.gate(pullRequest);
   if (!["OK", "ERROR"].includes(projectStatus?.status)) throw new SonarError("SonarQube gate is not computed; retry publishing.");
   const rows = await client.testIssues(pullRequest);
   if (rows.some(issue => typeof issue?.component !== "string" || typeof issue.message !== "string" || typeof issue.key !== "string")) throw new SonarError("SonarQube returned invalid test issues; retry publishing.");
   const issues = rows.filter(issue => /\.nightproof\.test\.tsx?$/.test(issue.component));
-  await assertCurrent();
+  const current = (await client.pullRequests()).find(row => row.key === pullRequest);
+  if (current?.commit?.sha !== head) throw new SonarError("SonarQube PR commit changed during the read; retry publishing.");
   const result = { status: projectStatus.status, issues };
   await safeWriteFile(resultPath, JSON.stringify(result));
   return result;

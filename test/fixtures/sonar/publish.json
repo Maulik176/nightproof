@@ -1,5 +1,9 @@
 {
-  "task": { "id": "task-1", "status": "SUCCESS", "analysisId": "analysis-1", "componentId": "component-pr-7" },
+  "task": { "id": "task-1", "status": "SUCCESS" },
+  "pullRequests": [
+    { "key": "7", "status": { "qualityGateStatus": "OK" }, "analysisDate": "2026-12-19T00:00:00+0000", "commit": { "sha": "scanned-head" } }
+  ],
+  "projectStatus": { "status": "OK" },
   "issues": {
     "total": 1,
     "issues": [

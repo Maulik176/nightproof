@@ -45,28 +45,32 @@ it("posts tags and comments and reads PR gates and processing tasks", async () =
   expect((fetcher.mock.calls[2][0] as URL).searchParams.get("pullRequest")).toBe("3");
   expect((fetcher.mock.calls[3][0] as URL).pathname).toBe("/api/ce/task");
 });
-it("reads all PR test issues, analysis-bound gates, component tasks and existing gap comments", async () => {
+it("reads all PR test issues, project PR gates, commit rows and existing gap comments", async () => {
+  const answers = await saved("publish");
   fetcher.mockResolvedValueOnce(Response.json({ issues: [], total: 0 }))
-    .mockResolvedValueOnce(Response.json({ projectStatus: { status: "OK" } }))
-    .mockResolvedValueOnce(Response.json({ current: { id: "task-pr" } }))
+    .mockResolvedValueOnce(Response.json({ projectStatus: answers.projectStatus }))
+    .mockResolvedValueOnce(Response.json({ pullRequests: answers.pullRequests }))
     .mockResolvedValueOnce(Response.json({ issues: [{ key: "gap-issue" }] }))
     .mockResolvedValueOnce(Response.json({ issues: [] }));
   await client().testIssues("7");
-  await client().analysisGate("exact-analysis");
-  await client().currentAnalysis("pr-component");
+  expect(await client().gate("7")).toEqual({ projectStatus: answers.projectStatus });
+  expect(await client().pullRequests()).toEqual(answers.pullRequests);
   expect(await client().comments("gap-issue")).toEqual({ issue: { key: "gap-issue", tags: [], comments: [] } });
   await expect(client().comments("missing")).rejects.toThrow(/did not return/);
   const urls = fetcher.mock.calls.map(([url]) => url as URL);
   expect(Object.fromEntries(urls[0].searchParams)).toMatchObject({ pullRequest: "7", resolved: "false" });
   expect(urls[0].searchParams.has("rules")).toBe(false);
-  expect(Object.fromEntries(urls[1].searchParams)).toEqual({ analysisId: "exact-analysis" });
-  expect(Object.fromEntries(urls[2].searchParams)).toEqual({ componentId: "pr-component" });
+  expect(urls[1].pathname).toBe("/api/qualitygates/project_status");
+  expect(Object.fromEntries(urls[1].searchParams)).toEqual({ projectKey: "fixture", pullRequest: "7" });
+  expect(urls[2].pathname).toBe("/api/project_pull_requests/list");
+  expect(Object.fromEntries(urls[2].searchParams)).toEqual({ project: "fixture" });
   expect(Object.fromEntries(urls[3].searchParams)).toMatchObject({ issues: "gap-issue", additionalFields: "comments", branch: "main" });
 });
-it.each([[401, "invalid or expired"], [403, "needs permission"], [500, "HTTP 500"]])("gives safe actionable HTTP %s errors", async (status, text) => {
+it.each([[401, "invalid or expired"], [403, "needs permission"], [404, "HTTP 404"], [500, "HTTP 500"]])("gives safe actionable HTTP %s errors", async (status, text) => {
   fetcher.mockResolvedValue(new Response("private synthetic-sonar-secret", { status }));
   await expect(client().issues()).rejects.toThrow(String(text));
-  await expect(client().issues()).rejects.not.toThrow("synthetic-sonar-secret");
+  await expect(client().issues()).rejects.toThrow(/ at api\/issues\/search$/);
+  await expect(client().issues()).rejects.not.toThrow(/synthetic-sonar-secret|fixture|\?/);
 });
 it("requires a token and hides network and JSON diagnostics", async () => {
   vi.stubEnv("SONAR_TOKEN", "");
@@ -74,9 +78,9 @@ it("requires a token and hides network and JSON diagnostics", async () => {
   expect(fetcher).not.toHaveBeenCalled();
   vi.stubEnv("SONAR_TOKEN", "synthetic-sonar-secret");
   fetcher.mockRejectedValueOnce(new Error("synthetic-sonar-secret"));
-  await expect(client().issues()).rejects.toThrow("request failed or timed out");
+  await expect(client().issues()).rejects.toThrow("request failed or timed out at api/issues/search");
   fetcher.mockResolvedValueOnce(new Response("synthetic-sonar-secret"));
-  await expect(client().issues()).rejects.toThrow("invalid JSON");
+  await expect(client().issues()).rejects.toThrow("invalid JSON at api/issues/search");
 });
 it("waits on 429 using seconds, dates or a few minutes, and stops after three retries", async () => {
   fetcher.mockResolvedValueOnce(new Response(null, { status: 429, headers: { "retry-after": "2" } }))
@@ -88,17 +92,17 @@ it("waits on 429 using seconds, dates or a few minutes, and stops after three re
   expect(wait.mock.calls[1][0]).toBeGreaterThan(58_000);
   expect(wait.mock.calls[2][0]).toBe(180_000);
   fetcher.mockResolvedValue(new Response(null, { status: 429 }));
-  await expect(client().issues()).rejects.toThrow("retry limit");
+  await expect(client().issues()).rejects.toThrow("retry limit reached; try again later at api/issues/search");
   expect(fetcher).toHaveBeenCalledTimes(8);
 });
 it("does not retry earlier than a long Retry-After header allows", async () => {
   fetcher.mockResolvedValue(new Response(null, { status: 429, headers: { "retry-after": "3600" } }));
-  await expect(client().issues()).rejects.toThrow("retry wait exceeds five minutes");
+  await expect(client().issues()).rejects.toThrow("retry wait exceeds five minutes; try again later at api/issues/search");
   expect(wait).not.toHaveBeenCalled();
 });
 it("does not wait past the processing deadline", async () => {
   fetcher.mockResolvedValue(new Response(null, { status: 429 }));
-  await expect(client().task("id", 500)).rejects.toThrow("processing timed out");
+  await expect(client().task("id", 500)).rejects.toThrow("processing timed out while rate limited at api/ce/task");
   expect(wait).not.toHaveBeenCalled();
 });
 it("rejects malformed and incomplete pages instead of silently dropping results", async () => {
@@ -110,4 +114,6 @@ it("rejects malformed and incomplete pages instead of silently dropping results"
   await expect(client().uncoveredLines("a")).rejects.toThrow("invalid source");
   fetcher.mockResolvedValueOnce(Response.json({ issues: [] }));
   expect(await client().issues()).toEqual([]);
+  fetcher.mockResolvedValueOnce(Response.json({ pullRequests: null }));
+  await expect(client().pullRequests()).rejects.toThrow("invalid pull requests at api/project_pull_requests/list");
 });

@@ -4,10 +4,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { sonarClient } from "../src/sonar/client.ts";
-import { assertCleanMain, scanMain, waitForAnalysis } from "../src/sonar/scan.ts";
+import { assertCleanMain, scanMain, scanPullRequest, waitForAnalysis } from "../src/sonar/scan.ts";
 import { readGaps, saveGaps } from "../src/sonar/gap-report.ts";
 import { fixture } from "./hunt-fixture.ts";
 
+const { wait } = vi.hoisted(() => ({ wait: vi.fn(async (_ms: number) => {}) }));
+vi.mock("node:timers/promises", () => ({ setTimeout: wait }));
 vi.mock("node:child_process", async importOriginal => {
   const actual = await importOriginal<typeof import("node:child_process")>();
   const mocked = vi.fn((file: string, args: string[], options: object, callback: any) => {
@@ -27,6 +29,7 @@ const client = () => sonarClient(f.config.sonarqube, { fetch: fetcher });
 const saved = async (name: string) => JSON.parse(await readFile(new URL(`./fixtures/sonar/${name}.json`, import.meta.url), "utf8"));
 beforeEach(async () => {
   vi.clearAllMocks();
+  wait.mockImplementation(async () => {});
   vi.stubEnv("SONAR_TOKEN", "synthetic-private-token");
   vi.stubEnv("GH_TOKEN", "synthetic-github-token");
   f = await fixture();
@@ -103,6 +106,61 @@ it("restores terminal tags without erasing unrelated tags", async () => {
   await scanMain(f.config, f.nightDir, f.log, api);
   const post = fetcher.mock.calls.find(([url]) => (url as URL).pathname === "/api/issues/set_tags");
   expect(post?.[1]?.body).toBe("issue=issue-a&tags=existing%2Cgave-up");
+});
+async function savedPullRequest() {
+  const answers = await saved("publish"), receipt = join(f.nightDir, "head.scan");
+  await writeFile(receipt, "ceTaskId=task-1\n");
+  const api = client();
+  api.task = vi.fn(async () => ({ task: answers.task }));
+  api.pullRequests = vi.fn(async () => answers.pullRequests);
+  api.gate = vi.fn(async () => ({ projectStatus: answers.projectStatus }));
+  api.testIssues = vi.fn(async () => answers.issues.issues);
+  const scan = () => scanPullRequest(f.config, f.target, "7", "nightproof/night", "scanned-head", receipt, api);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  wait.mockImplementation(async ms => { vi.setSystemTime(Date.now() + ms); });
+  return { api, scan, receipt, answers };
+}
+it.each(["missing", "older commit"])("waits at most two minutes for a PR row with %s and preserves its scan receipt", async mode => {
+  const { api, scan, receipt, answers } = await savedPullRequest();
+  api.pullRequests = vi.fn(async () => mode === "missing" ? [] : [{ ...answers.pullRequests[0], commit: { sha: "older" } }]);
+  await expect(scan()).rejects.toThrow(/within two minutes; retry publishing/);
+  expect(wait).toHaveBeenCalledTimes(60);
+  expect(wait.mock.calls.every(([ms]) => ms === 2000)).toBe(true);
+  expect(api.gate).not.toHaveBeenCalled();
+  expect(api.testIssues).not.toHaveBeenCalled();
+  expect(await readFile(receipt, "utf8")).toBe("ceTaskId=task-1\n");
+  expect(vi.mocked(execFile).mock.calls.some(call => call[0] === "npx")).toBe(false);
+  expect(await readFile(`${receipt}.result.json`, "utf8").catch(() => undefined)).toBeUndefined();
+});
+it("waits through a missing row and an older commit, then reads the scanned commit without scanning again", async () => {
+  const { api, scan, answers } = await savedPullRequest();
+  vi.mocked(api.pullRequests).mockResolvedValueOnce([{ ...answers.pullRequests[0], key: "8" }])
+    .mockResolvedValueOnce([{ ...answers.pullRequests[0], commit: { sha: "older" } }]);
+  expect(await scan()).toEqual({ status: "OK", issues: answers.issues.issues });
+  expect(wait).toHaveBeenCalledTimes(2);
+  expect(api.pullRequests).toHaveBeenCalledTimes(4);
+  expect(api.gate).toHaveBeenCalledWith("7");
+  expect(api.testIssues).toHaveBeenCalledWith("7");
+  expect(api.task).toHaveBeenCalledWith("task-1", expect.any(Number));
+  expect(await scan()).toEqual({ status: "OK", issues: answers.issues.issues });
+  expect(api.task).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(execFile).mock.calls.some(call => call[0] === "npx")).toBe(false);
+});
+it.each(["changed", "missing"])("rejects a commit that is %s after reading issues, then resumes the saved scan", async mode => {
+  const { api, scan, receipt, answers } = await savedPullRequest();
+  vi.mocked(api.pullRequests).mockResolvedValueOnce(answers.pullRequests)
+    .mockResolvedValueOnce(mode === "missing" ? [] : [{ ...answers.pullRequests[0], commit: { sha: "another-head" } }]);
+  await expect(scan()).rejects.toThrow(/changed during the read; retry publishing/);
+  expect(api.testIssues).toHaveBeenCalledTimes(1);
+  expect(await readFile(`${receipt}.result.json`, "utf8").catch(() => undefined)).toBeUndefined();
+  expect(await scan()).toMatchObject({ status: "OK" });
+  expect(vi.mocked(execFile).mock.calls.some(call => call[0] === "npx")).toBe(false);
+});
+it("rejects a PR lookup that completes after the polling deadline", async () => {
+  const { api, scan, answers } = await savedPullRequest();
+  api.pullRequests = vi.fn(async () => { vi.setSystemTime(Date.now() + 120_000); return answers.pullRequests; });
+  await expect(scan()).rejects.toThrow(/within two minutes; retry publishing/);
+  expect(api.gate).not.toHaveBeenCalled();
 });
 it("polls queued tasks to success and rejects failed, cancelled and overlong processing", async () => {
   const api = client();

@@ -143,20 +143,20 @@ it.each(["commit", "push", "scan", "gate"])("survives SIGKILL after %s without r
   expect(await publish(f)).toBe("proven");
 }, 30_000);
 
-it.each(["gh", "scanner", "no-task", "task", "api", "json", "pending", "stale"])("keeps the commit and gaps retryable on %s failure", async fail => {
+it.each(["gh", "scanner", "no-task", "task", "api", "json", "pending", "changed", "gate-http"])("keeps the commit and gaps retryable on %s failure", async fail => {
   const f = await setup();
   await f.update({ fail });
-  await expect(publish(f)).rejects.toThrow();
+  await expect(publish(f)).rejects.toThrow(fail === "gate-http" ? "SonarQube request failed (HTTP 404) at api/qualitygates/project_status" : undefined);
   expect(await f.git("rev-list", "--count", "main..HEAD")).toBe("1");
   expect((await readGaps(f.nightDir))[0].state).toBe("proven");
   expect(await f.memory.recallWriter(f.file)).toEqual([]);
   expect(JSON.parse(await readFile(join(f.directory, "plan.json"), "utf8")).calls).toEqual([]);
   const before = await f.plan();
-  if (["task", "api", "json", "pending", "stale"].includes(fail)) expect(before.api.some((call: { endpoint: string }) => call.endpoint === "/api/issues/search")).toBe(false);
+  if (["task", "api", "json", "pending", "gate-http"].includes(fail)) expect(before.api.some((call: { endpoint: string }) => call.endpoint === "/api/issues/search")).toBe(false);
   await f.update({ fail: undefined });
   expect(await publish(f)).toBe("proven");
   const plan = await f.plan();
-  expect(plan.scans).toHaveLength(["scanner", "no-task", "task", "stale"].includes(fail) ? 2 : 1);
+  expect(plan.scans).toHaveLength(["scanner", "no-task", "task"].includes(fail) ? 2 : 1);
   expect(plan.gh.filter((args: string[]) => args[1] === "create")).toHaveLength(1);
   expect(JSON.stringify(f.events)).not.toMatch(/synthetic-(sonar|gh)-secret/);
 }, 30_000);

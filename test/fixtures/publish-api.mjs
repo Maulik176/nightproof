@@ -12,14 +12,18 @@ export function savedApi(path) {
     if (plan.fail === 'api') throw new Error('synthetic-sonar-secret');
     if (plan.fail === 'json') return new Response('synthetic-sonar-secret');
     if (endpoint === '/api/ce/task') {
-      return Response.json({ task: { ...answers.task, status: plan.fail === 'task' ? 'FAILED' : 'SUCCESS', analysisId: `analysis-${plan.scans.length}` } });
+      return Response.json({ task: { ...answers.task, status: plan.fail === 'task' ? 'FAILED' : 'SUCCESS' } });
     }
-    if (endpoint === '/api/ce/component') {
-      return Response.json({ current: { id: plan.fail === 'stale' ? 'old-task' : `task-${plan.scans.length}`, analysisId: `analysis-${plan.scans.length}` }, queue: [] });
+    if (endpoint === '/api/project_pull_requests/list') {
+      if (params.get('project') !== 'fixture' || [...params].length !== 1) throw Error('invalid project lookup');
+      const changed = plan.fail === 'changed' && plan.api.at(-2)?.endpoint === '/api/issues/search';
+      return Response.json({ pullRequests: answers.pullRequests.map(row => ({ ...row,
+        commit: { sha: changed ? 'another-head' : plan.scans.at(-1).head } })) });
     }
     if (endpoint === '/api/qualitygates/project_status') {
-      if (params.get('analysisId') !== `analysis-${plan.scans.length}`) throw Error('gate is not pinned to the submitted analysis');
-      return Response.json({ projectStatus: { status: plan.fail === 'pending' ? 'NONE' : (plan.verdicts[plan.scans.length - 1] ?? plan.verdicts.at(-1)) } });
+      if (params.get('projectKey') !== 'fixture' || params.get('pullRequest') !== '7' || [...params].length !== 2) throw Error('gate must use project and PR');
+      if (plan.fail === 'gate-http') return new Response(null, { status: 404 });
+      return Response.json({ projectStatus: { ...answers.projectStatus, status: plan.fail === 'pending' ? 'NONE' : (plan.verdicts[plan.scans.length - 1] ?? plan.verdicts.at(-1)) } });
     }
     if (endpoint === '/api/issues/search') {
       if (params.get('issues')) {
