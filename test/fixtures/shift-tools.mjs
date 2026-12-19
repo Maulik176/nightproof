@@ -8,7 +8,10 @@ const args = process.argv.slice(2);
 if (basename(process.argv[1]) === 'pmset') {
   // A regression that applies the production power guard to the fixture must fail on AC hosts too.
   console.log("Now drawing from 'Battery Power'");
+} else if (basename(process.argv[1]) === 'gh' && args[0] === 'auth') {
+  console.log('Signed in to the fixture');
 } else if (basename(process.argv[1]) === 'tirion') {
+  if (args[0] === '--version') { console.log('fixture'); process.exit(0); }
   checkOutputSchema(args);
   const prompt = await text(process.stdin);
   console.error('tirion: session sess_plug (headless)');

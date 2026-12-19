@@ -13,14 +13,16 @@ import { errorDetails } from "./errors.ts";
 import { hunt } from "./flows/hunt.ts";
 import { close } from "./flows/close.ts";
 import { publish } from "./flows/publish.ts";
-import { openLog, readLog, readable } from "./log.ts";
+import { humanEvent, openLog, readLog, readable } from "./log.ts";
 import { openMemory } from "./memory.ts";
-import { lockNight, prepareNight, ShiftError, sweepTemps, type Plan } from "./night.ts";
+import { hasConnection, lockNight, preflight, prepareNight, publishedGaps, ShiftError, sweepTemps, type Plan } from "./night.ts";
 import { collectGaps, readGaps, saveGaps, type Gap } from "./sonar/gap-report.ts";
 import { scanMain } from "./sonar/scan.ts";
 import { stopRunningTests, testClock } from "./tests/vitest.ts";
 
 export async function startShift(config: NightproofConfig, nightDir: string, until: string, files?: string[], print = console.log) {
+  const prior = await readLog(nightDir);
+  if (!prior.events.some(e => ["started", "resumed"].includes(e.event))) await preflight(config);
   const lock = await lockNight(nightDir);
   let log: Awaited<ReturnType<typeof openLog>> | undefined, memory: Awaited<ReturnType<typeof openMemory>> | undefined;
   let queue: WorkQueue | undefined, dispose: (() => void) | undefined;
@@ -34,7 +36,7 @@ export async function startShift(config: NightproofConfig, nightDir: string, unt
       const tally = counts(e);
       if (e.event === "heartbeat") clock.beat = Date.parse(e.time);
       if (e.event === "heartbeat.hole") clock.holes++;
-      if (!/checkpoint|^memory\.|^tirion\.session|^heartbeat$/.test(e.event)) {
+      if (humanEvent(e)) {
         print(`${readable(e).slice(0, 160)}${file && !e.message.includes(file) ? `  ${file}` : ""}  |  ${tally}`);
       }
     });
@@ -68,12 +70,13 @@ export async function startShift(config: NightproofConfig, nightDir: string, unt
         }
         await saveGaps(nightDir, gaps);
         const rejected = gaps.filter(g => !g.carriedProof).flatMap(g => (g.evidence ?? []).filter(e => e.verdict === "REJECTED").map(e => `${g.key}, pass ${e.pass}: ${e.reason}`));
+        const published = await publishedGaps(nightDir);
         await shared.log.append({ event: "shift.summary", agent: "reporter", message: "Counted the final gap states and failures.", data: {
-          gaps: gaps.map(({ key, state }) => ({ key, state })), rejected, failed: failed.map(j => `${j.idempotencyKey}: ${j.lastError}`) } });
+          gaps: gaps.map(({ key, state, carriedProof, evidence }) => ({ key, state, proven: state === "proven" || evidence?.some(e => e.verdict === "CLOSED"), published: !!carriedProof || published.has(key) })), rejected, failed: failed.map(j => `${j.idempotencyKey}: ${j.lastError}`) } });
         await report(nightDir);
       }
     };
-    await testClock.run(clock, () => workNight(queue!, plan, basename(nightDir), () => readGaps(nightDir), run, shared.log));
+    await testClock.run(clock, () => workNight(queue!, plan, basename(nightDir), () => readGaps(nightDir), run, shared.log, Date.now, sleep, ms => hasConnection(config.sonarqube.url, ms)));
   } finally {
     dispose?.(); queue?.close?.(); memory?.close();
     try { await log?.close(); } finally { await lock.release(); }
@@ -122,8 +125,11 @@ function nextJob(items: readonly WorkQueueItem[], plan: Plan, gaps: Gap[], now: 
 
 /** Single worker. The queue is the retry ledger; only eligibility is recomputed on restart. */
 export async function workNight(queue: WorkQueue, plan: Plan, night: string, gaps: () => Promise<Gap[]>,
-  run: (j: WorkQueueItem) => Promise<void>, log: HuntLog, now = Date.now, wait: (ms: number) => Promise<unknown> = sleep) {
+  run: (j: WorkQueueItem) => Promise<void>, log: HuntLog, now = Date.now, wait: (ms: number) => Promise<unknown> = sleep,
+  online: (timeoutMs: number) => Promise<boolean> = ms => hasConnection(undefined, ms)) {
   const reportKey = `report:${night}`, planLimit = "Waiting for the plan to reset";
+  const offline = "The computer is offline; waiting for a connection.", tirion = "Tirion lost its connection; waiting before trying again.";
+  let offlineDelay = 60_000, tirionDelay = 60_000;
   // The PID lock and startup sweep established that no old worker can settle its lease.
   queue.expireLeases();
   for (const j of queue.list({ state: "leased" })) queue.defer(j.leaseId!, "Previous worker stopped");
@@ -132,6 +138,16 @@ export async function workNight(queue: WorkQueue, plan: Plan, night: string, gap
     const items = queue.list(), reporter = items.find(j => j.idempotencyKey === reportKey);
     if (reporter?.state === "done") return;
     if (terminal(reporter)) throw new ShiftError("Reporter failed; see the night log.");
+    const connection = items.find(j => j.state === "queued" && [offline, tirion].includes(j.lastError ?? ""));
+    if (!reporter && connection && now() < plan.end) {
+      if (connection.notBefore! > now()) { await wait(Math.min(connection.notBefore!, plan.end) - now()); continue; }
+      if (connection.lastError === offline && !await online(Math.min(10_000, plan.end - now()))) {
+        const held = queue.lease("shift", { idempotencyKey: connection.idempotencyKey });
+        if (held) queue.defer(held.leaseId, offline, { retryInMs: offlineDelay });
+        offlineDelay = Math.min(300_000, offlineDelay * 2);
+        continue;
+      }
+    }
     const paused = items.find(j => j.state === "queued" && j.lastError === planLimit && j.notBefore! > now());
     if (!reporter && paused && paused.notBefore! < plan.end && now() < plan.end) { await wait(paused.notBefore! - now()); continue; }
     let job: Job | undefined;
@@ -156,13 +172,20 @@ export async function workNight(queue: WorkQueue, plan: Plan, night: string, gap
     } catch (error) {
       if (isShuttingDown()) return;
       if (queue.get(item.id)?.leaseExpiresAt! <= now()) { queue.expireLeases(); continue; }
-      if (error instanceof PlanLimitError) {
-        const delay = Math.max(1000, (error.resetAt?.getTime() ?? now() + 900_000) - now());
+      const connected = item.kind === "report" || now() >= plan.end || await online(Math.min(10_000, plan.end - now()));
+      if (!connected || error instanceof ConnectionLostError) {
+        const message = connected ? tirion : offline, delay = connected ? tirionDelay : offlineDelay;
+        queue.defer(leaseId, message, { retryInMs: delay });
+        if (connected) tirionDelay = Math.min(600_000, delay * 2);
+        else offlineDelay = Math.min(300_000, delay * 2);
+        await note("job.wait", message);
+      } else if (error instanceof PlanLimitError) {
+        const delay = Math.max(60_000, (error.resetAt?.getTime() ?? now() + 900_000) - now());
         queue.defer(leaseId, planLimit, { retryInMs: delay });
         await note("job.wait", delay + now() >= plan.end ? "The plan resets after closing; ending the shift." : `Waiting ${Math.ceil(delay / 60_000)} minutes for the plan to reset.`);
       } else {
         const remote = ["list", "publish"].includes(item.kind);
-        const delay = (error instanceof ConnectionLostError ? 5000 : remote ? 600_000 : 1000) * 2 ** item.attempts;
+        const delay = (remote ? 600_000 : 1000) * 2 ** item.attempts;
         const reason = errorDetails(error).message;
         const next = queue.fail(leaseId, reason, { retryInMs: delay, retryable: item.attempts < 3 });
         await note(terminal(next) ? "job.failed" : "job.wait", `${workItem}: ${reason}. ${terminal(next) ? "Gave up" : `Trying again in ${delay / 1000} seconds`}.`);
@@ -172,6 +195,7 @@ export async function workNight(queue: WorkQueue, plan: Plan, night: string, gap
     if (isShuttingDown()) return;
     if (queue.get(item.id)?.leaseExpiresAt! <= now()) { queue.expireLeases(); continue; }
     if (renewalError) throw renewalError;
+    offlineDelay = tirionDelay = 60_000;
     queue.complete(leaseId);
     await note("job.done", `Finished ${item.kind}${item.payload.file ? ` for ${item.payload.file}` : ""}.`);
   }

@@ -13,9 +13,9 @@ it("replays distinct verdicts, final states, failures and rejection reasons from
       await log.append({ event: "bug.resumed", message: "Checked", data: { result: { bugId, state } } });
     }
     for (const event of ["resumed", "job.wait"]) await log.append({ event, message: event });
-    await log.append({ event: "shift.summary", message: "Finished", data: { gaps: [{ state: "not-reached" }, { state: "proven" }], rejected: ["assertion did not fail"], failed: ["publish: unavailable"] } });
+    await log.append({ event: "shift.summary", message: "Finished", data: { gaps: [{ state: "not-reached" }, { state: "proven", published: true }, { state: "proven" }, { state: "proven", published: false }, { state: "gave-up", proven: true, published: false }], rejected: ["assertion did not fail"], failed: ["publish: unavailable"] } });
     await log.close(); await report(dir);
     const text = await readFile(join(dir, "report.md"), "utf8");
-    for (const part of ["2 planted, 1 caught, 1 missed", "1 proven", "1 not-reached", "Restarts: 1. Waits: 1.", "Tests rejected: 1.", "assertion did not fail", "publish: unavailable"]) expect(text).toContain(part);
+    for (const part of ["2 planted, 1 caught, 1 missed", "1 proven and published", "3 proven, not published yet", "1 not-reached", "Restarts: 1. Waits: 1.", "Tests rejected: 1.", "assertion did not fail", "publish: unavailable"]) expect(text).toContain(part);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

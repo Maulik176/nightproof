@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, type ExecFileOptions } from "node:child_process";
 import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -13,6 +13,55 @@ import { rankFiles } from "./sonar/rank.ts";
 
 const exec = promisify(execFile);
 export class ShiftError extends Error {}
+
+/** Any HTTP response proves a route; authentication and service health do not matter here. */
+export async function hasConnection(sonar = "https://sonarcloud.io", timeoutMs = 10_000) {
+  const controller = new AbortController(), signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
+  try {
+    return await Promise.any([`${sonar.replace(/\/$/, "")}/api/system/status`, "https://api.github.com"].map(async url => {
+      const response = await fetch(url, { signal, redirect: "error" });
+      void response.body?.cancel();
+      return true;
+    }));
+  } catch { return false; }
+  finally { controller.abort(); }
+}
+export async function preflight(config: NightproofConfig,
+  check: (command: string, args: string[], options: ExecFileOptions) => Promise<{ stdout: string | Buffer }> = exec) {
+  if (!process.env.SONAR_TOKEN) throw new ShiftError("Set SONAR_TOKEN before starting a new night.");
+  try {
+    const response = await fetch(`${config.sonarqube.url.replace(/\/$/, "")}/api/authentication/validate`, {
+      headers: { Authorization: `Bearer ${process.env.SONAR_TOKEN}` }, signal: AbortSignal.timeout(10_000), redirect: "error",
+    });
+    if (!response.ok || (await response.json()).valid !== true) throw new Error("Invalid authentication");
+  } catch { throw new ShiftError("SonarQube could not accept SONAR_TOKEN; check the token and connection before starting."); }
+  const run = async (command: string, args: string[], message: string, env = process.env) => {
+    try { return (await check(command, args, { timeout: 120_000, killSignal: "SIGKILL", encoding: "utf8", env })).stdout.toString().trim(); }
+    catch { throw new ShiftError(message); }
+  };
+  await run("gh", ["auth", "status"], "gh is not signed in; run gh auth login before starting.");
+  const env = { ...process.env };
+  for (const key of ["SONAR_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[key];
+  await run("tirion", ["--version"], "Tirion could not run; check its installation before starting.", env);
+  const git = (...args: string[]) => run("git", ["-C", config.target.folder, ...args], "Cannot check the target checkout before starting.");
+  if (await git("branch", "--show-current") !== "main") throw new ShiftError("Switch the target checkout to main before starting.");
+  if (await git("status", "--porcelain", "--untracked-files=all")) throw new ShiftError("The target checkout must be clean before starting.");
+}
+
+/** Only completed publish receipts establish that a proof reached its pull request. */
+export async function publishedGaps(dir: string): Promise<Set<string>> {
+  const root = join(dir, "publish"), keys = new Set<string>();
+  const files = await readdir(root, { withFileTypes: true }).catch(error => { if (error.code === "ENOENT") return []; throw error; });
+  for (const file of files.filter(f => f.isDirectory())) for (const batch of await readdir(join(root, file.name), { withFileTypes: true })) {
+    if (!batch.isDirectory()) continue;
+    const saved = await readOptional(join(root, file.name, batch.name, "progress.json"));
+    if (!saved) continue;
+    const progress = JSON.parse(saved);
+    if (progress.outcome === "proven") for (const key of progress.gaps) keys.add(key);
+  }
+  return keys;
+}
+
 export function nextClosing(time: string, now = new Date()) {
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new ShiftError("Closing time must be HH:MM in local time.");
   const [hour, minute] = time.split(":").map(Number), end = new Date(now);
@@ -20,7 +69,7 @@ export function nextClosing(time: string, now = new Date()) {
   if (+end <= +now) end.setDate(end.getDate() + 1);
   return +end;
 }
-export async function requirePower(platform = process.platform, check: () => Promise<{ stdout: string }> = () => exec("pmset", ["-g", "batt"])) {
+export async function requirePower(platform = process.platform, check: () => Promise<{ stdout: string }> = () => exec("pmset", ["-g", "batt"], { timeout: 120_000, killSignal: "SIGKILL" })) {
   if (platform === "darwin" && !/drawing from 'AC Power'/i.test((await check()).stdout)) throw new ShiftError("Connect AC power before starting a night shift.");
 }
 
@@ -57,7 +106,7 @@ export async function prepareNight(config: NightproofConfig, dir: string, until:
   const path = join(dir, "shift.json"), saved = await readOptional(path);
   if (saved) return JSON.parse(saved);
   const end = nextClosing(until), folder = config.target.folder, projectKey = config.sonarqube.projectKey;
-  const git = async (...args: string[]) => (await exec("git", ["-C", folder, ...args], { maxBuffer: 32 * 1024 * 1024 })).stdout;
+  const git = async (...args: string[]) => (await exec("git", ["-C", folder, ...args], { maxBuffer: 32 * 1024 * 1024, timeout: 120_000, killSignal: "SIGKILL" })).stdout;
   const history = [];
   for (const e of await readdir(dirname(dir), { withFileTypes: true })) {
     if (!e.isDirectory() || e.name === basename(dir)) continue;
@@ -69,12 +118,21 @@ export async function prepareNight(config: NightproofConfig, dir: string, until:
   history.sort((a, b) => b.time - a.time);
   const gaps = new Map((await readGaps(dir)).map(g => [g.key, g])), seen = new Set<string>();
   for (const [index, { other }] of history.entries()) {
+    const published = await publishedGaps(other);
     for (const gap of await readGaps(other)) {
       if (seen.has(gap.key)) continue;
       seen.add(gap.key);
-      if (gap.state === "proven") {
-        const file = testName(gap.file), title = gap.evidence?.findLast(e => e.verdict === "CLOSED")?.title;
+      if (gap.state === "proven" || gap.state === "gave-up" && gap.evidence?.some(e => e.verdict === "CLOSED")) {
         const origin = gap.carriedProof ?? basename(other);
+        const finished = published.has(gap.key) || gap.carriedProof && (await publishedGaps(join(dirname(dir), origin))).has(gap.key);
+        if (!finished) {
+          gap.state = "not-reached";
+          gap.evidence = [];
+          delete gap.carriedProof;
+          if (!gaps.has(gap.key)) gaps.set(gap.key, gap);
+          continue;
+        }
+        const file = testName(gap.file), title = gap.evidence?.findLast(e => e.verdict === "CLOSED")?.title;
         if (title && (await git("ls-tree", "--name-only", "main", "--", file)).trim()) {
           const authored = await readOptional(join(dirname(dir), origin, "tests", file));
           const body = authored && declarations(file, authored).tests.find(t => t.title === title)?.body;
@@ -86,10 +144,13 @@ export async function prepareNight(config: NightproofConfig, dir: string, until:
     }
   }
   await saveGaps(dir, [...gaps.values()]);
-  let files: string[];
-  try { files = (await rankFiles(config, dir)).map(r => r.file); }
-  catch {
-    const cached = history.find(h => h.rank)?.rank.files.map((r: {file: string}) => r.file);
+  let files: string[] | undefined;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try { files = (await rankFiles(config, dir)).map(r => r.file); break; }
+    catch { /* Three failed requests precede the saved/local fallback. */ }
+  }
+  if (!files) {
+    const cached: string[] | undefined = history.find(h => h.rank)?.rank.files.map((r: {file: string}) => r.file);
     files = cached ?? selected ?? (await git("ls-files", "-z")).split("\0").filter(f => /\.[cm]?[jt]sx?$/.test(f) && !/(^|\/)(tests?|fixtures|__tests__)\//.test(f) && !/\.(test|spec|d)\.[^.]+$/.test(f));
     await log.append({ event: "rank.offline", message: "Ranking unavailable; using the saved or local file order." });
   }

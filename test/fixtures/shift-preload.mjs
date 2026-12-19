@@ -6,6 +6,8 @@ import { publishFetch } from './publish-api.mjs';
 const plan = process.env.PUBLISH_PLAN, publish = publishFetch(plan);
 const fixture = async file => JSON.parse(await fs.readFile(new URL(`./sonar/${file}`, import.meta.url), 'utf8'));
 globalThis.fetch = async (url, options) => {
+  url = new URL(url);
+  if (url.pathname === '/api/authentication/validate') return Response.json({ valid: true });
   if (url.pathname === '/api/measures/component_tree') {
     const page = await fixture('measures-1.json');
     return Response.json({ ...page, paging: { ...page.paging, total: page.components.length } });

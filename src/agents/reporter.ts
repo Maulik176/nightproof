@@ -29,8 +29,10 @@ export function summarize(events: LogEvent[]) {
   const ms = events.length ? Date.parse(events.at(-1)!.time) - Date.parse(events[0].time) : 0;
   const hours = Math.max(0, ms - holes.reduce((n, h) => n + h.durationMs, 0)) / 3_600_000;
   const byKind = (name: string) => events.filter(e => e.event === name);
-  const snapshot = byKind("shift.summary").at(-1)?.data as { gaps: { state: GapState }[]; failed: string[]; rejected: string[] } | undefined;
-  const states = ["proven", "might-be-a-bug", "could-not-tell", "gave-up", "not-reached"].map(s => `${snapshot?.gaps.filter(g => g.state === s).length ?? 0} ${s}`);
+  const snapshot = byKind("shift.summary").at(-1)?.data as { gaps: { state: GapState; proven?: boolean; published?: boolean }[]; failed: string[]; rejected: string[] } | undefined;
+  const proven = snapshot?.gaps.filter(g => g.proven ?? g.state === "proven") ?? [];
+  const states = [`${proven.filter(g => g.published).length} proven and published`, `${proven.filter(g => !g.published).length} proven, not published yet`,
+    ...["might-be-a-bug", "could-not-tell", "gave-up", "not-reached"].map(s => `${snapshot?.gaps.filter(g => g.state === s && !proven.includes(g)).length ?? 0} ${s}`)];
   return ["# Night report", "", `${hours.toFixed(2)} hours worked. ${count()}.`, `Gaps: ${states.join(", ")}.`,
     `Restarts: ${byKind("resumed").length}. Waits: ${byKind("job.wait").length}. Log holes: ${holes.length}.`,
     ...holes.map(h => `- Heartbeat overdue by ${Math.round(h.durationMs / 1000)} seconds.`),
