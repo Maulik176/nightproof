@@ -22,6 +22,7 @@ interface Version { head?: string; scanHead?: string; suite?: boolean; failures?
 interface Progress { key: string; gaps: string[]; versions: Version[]; pr?: { number: number; url: string }; outcome?: "proven" | "gave-up"; steps?: string[] }
 interface Options {
   config: NightproofConfig; nightDir: string; file: string; log: HuntLog; memory: HuntMemory;
+  batch?: { key: string; round: number; gaps: string[] };
   print?: (line: string) => void; client?: SonarClient; command?: string;
 }
 export function requirePublish(config: NightproofConfig) {
@@ -38,8 +39,8 @@ export async function publish(o: Options) {
   const night = basename(resolve(nightDir));
   if (!/^[a-z\d][\w.-]*$/i.test(night)) throw new Error("Invalid night name");
   const branch = `nightproof/${night}`, test = testName(file), client = o.client ?? sonarClient(config.sonarqube);
-  const gaps = await readGaps(nightDir), proven = gaps.filter(g => g.file === file && g.state === "proven");
-  const round = Math.max(...gaps.filter(g => g.file === file).map(g => g.round));
+  const gaps = await readGaps(nightDir), proven = gaps.filter(g => g.file === file && g.state === "proven" && !g.carriedProof);
+  const round = o.batch?.round ?? Math.max(...gaps.filter(g => g.file === file).map(g => g.round));
   const root = join(nightDir, "publish", createHash("sha256").update(file).digest("hex").slice(0, 16));
   await mkdir(root, { recursive: true });
   const jobs: { name: string; state: Progress }[] = [];
@@ -48,10 +49,10 @@ export async function publish(o: Options) {
     if (saved) jobs.push({ name, state: JSON.parse(saved) });
   }
   const owned = new Set(jobs.flatMap(job => job.state.gaps));
-  const fresh = proven.filter(g => !owned.has(g.key));
-  const pending = jobs.find(job => !job.state.outcome) ?? (!fresh.length ? jobs.at(-1) : undefined);
+  const fresh = proven.filter(g => !owned.has(g.key) && (!o.batch || o.batch.gaps.includes(g.key)));
+  const pending = o.batch ? jobs.find(j => j.state.key === o.batch!.key) : jobs.find(job => !job.state.outcome) ?? (!fresh.length ? jobs.at(-1) : undefined);
   if (!pending && !fresh.length) throw new Error("No proven gaps in this file");
-  const batch = jobs.some(job => job.name === `r${round}`)
+  const batch = o.batch ? o.batch.key.slice(`publish:${file}:`.length) : jobs.some(job => job.name === `r${round}`)
     ? `r${round}-${createHash("sha256").update(fresh.map(g => g.key).sort((a, b) => a.localeCompare(b, "en")).join("\n")).digest("hex").slice(0, 16)}` : `r${round}`;
   const dir = join(root, pending?.name ?? batch), statePath = join(dir, "progress.json");
   const state: Progress = pending?.state ?? { key: `publish:${file}:${batch}`, gaps: fresh.map(g => g.key), versions: [{}] };

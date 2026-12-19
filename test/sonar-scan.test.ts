@@ -95,6 +95,12 @@ it("requires a token before touching the target and fails when an imported issue
   const api = client(); api.issues = vi.fn(async () => []);
   await expect(scanMain(f.config, f.nightDir, f.log, api)).rejects.toThrow("did not return the imported issue");
 });
+it("imports all files but an unrelated missing issue cannot fail this file's list", async () => {
+  await saveGaps(f.nightDir, [{ key: "gap-old", file: "other.js", id: "old", state: "not-reached", round: 1, line: 2, sonarIssue: null, original: "a", replacement: "b", userSees: "Wrong value" }]);
+  const gaps = await scanMain(f.config, f.nightDir, f.log, client(), "price.js");
+  expect(gaps.map(g => g.sonarIssue)).toEqual([null, "issue-a"]);
+  expect(JSON.parse(await readFile(join(f.nightDir, "generic-issues.json"), "utf8")).issues).toHaveLength(2);
+});
 it("restores terminal tags without erasing unrelated tags", async () => {
   const api = client();
   const issues = (await saved("issues-1")).issues;
