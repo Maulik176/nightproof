@@ -82,24 +82,34 @@ function parseLog(content: string): { events: LogEvent[]; warnings: LogWarning[]
   if (lines.at(-1) === "") lines.pop();
   const events: LogEvent[] = [];
   const warnings: LogWarning[] = [];
-  for (const [index, line] of lines.entries()) {
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
     try {
       events.push(parseEvent(line));
     } catch {
       let recovered = false;
-      // Only an immediately following, hash-bound marker can explain a broken
-      // former tail. Arbitrary interior corruption is never skipped.
-      try {
-        const next = parseEvent(lines[index + 1] ?? "");
-        recovered = next.event === "log.recovery" &&
-          next.recovery?.line === index + 1 && next.recovery.sha256 === digest(line);
-      } catch { /* No valid recovery marker follows. */ }
+      // A kill can tear the recovery append itself, repeatedly. Bind the next
+      // marker to the entire damaged suffix. New markers start with a fixed prefix.
+      const first = index;
+      while (index + 1 < lines.length) {
+        const raw = lines[index + 1];
+        try {
+          const next = parseEvent(raw);
+          recovered = next.event === "log.recovery" && next.recovery?.line === first + 1 &&
+            next.recovery.sha256 === digest(lines.slice(first, index + 1).join("\n"));
+          break;
+        } catch {
+          const prefixes = ['{"event":"log.recovery"', '{"time":"'];
+          if (!raw || !prefixes.some(p => p.startsWith(raw) || raw.startsWith(p))) break;
+          index++;
+        }
+      }
       if (index !== lines.length - 1 && !recovered) {
         throw new Error(`Corrupt log.jsonl at line ${index + 1}`);
       }
       warnings.push({
-        line: index + 1,
-        message: `Skipped broken ${recovered ? "recovered" : "final"} log.jsonl line ${index + 1}`,
+        line: first + 1,
+        message: `Skipped broken ${recovered ? "recovered" : "final"} log.jsonl line ${first + 1}`,
         recovered,
       });
     }
@@ -148,14 +158,10 @@ function makeEvent(input: LogInput, workItem: string): LogEvent {
   return event;
 }
 
-function readable(event: LogEvent): string {
-  const context = [
-    event.agent === undefined ? "" : ` agent=${JSON.stringify(event.agent)}`,
-    ` workItem=${JSON.stringify(event.workItem)}`,
-    event.data === undefined ? "" : ` data=${JSON.stringify(event.data)}`,
-    event.recovery === undefined ? "" : ` recovery=${JSON.stringify(event.recovery)}`,
-  ].join("");
-  return `${event.time} pid=${event.pid} ${JSON.stringify(event.event)}${context} ${JSON.stringify(event.message)}\n`;
+export function readable(event: LogEvent): string {
+  const date = new Date(event.time);
+  const time = [date.getHours(), date.getMinutes()].map(n => String(n).padStart(2, "0")).join(":");
+  return `${time}  ${event.agent ?? "system"}  ${event.message.replace(/\s+/g, " ").trim()}`;
 }
 
 /** One writer per run directory. Starts with a heartbeat, then writes every
@@ -163,7 +169,7 @@ function readable(event: LogEvent): string {
  * on failure the logger stops and rejects flush/close rather than hiding it.
  * Recovery only appends separators/markers; it never edits existing bytes.
  * Every record carries workItem, defaulting to the run-level item ("night"). */
-export async function openLog(runDirectory: string, workItem = "night"): Promise<RunLog> {
+export async function openLog(runDirectory: string, workItem = "night", observe?: (event: LogEvent) => void): Promise<RunLog> {
   if (typeof workItem !== "string" || workItem.trim().length === 0) {
     throw new Error("workItem must name the run's work item");
   }
@@ -178,15 +184,16 @@ export async function openLog(runDirectory: string, workItem = "night"): Promise
 
   async function write(event: LogEvent): Promise<void> {
     await appendJsonLine(jsonPath, event);
-    await appendFile(textPath, readable(event), "utf8");
+    await appendFile(textPath, readable(event) + "\n", "utf8");
+    observe?.(event);
   }
 
   const brokenTail = warnings.find((warning) => !warning.recovered);
   if (brokenTail) {
-    const line = content.split("\n")[brokenTail.line - 1]!;
+    const line = content.replace(/\n$/, "").split("\n").slice(brokenTail.line - 1).join("\n");
     await write({
-      time: new Date().toISOString(), pid: process.pid,
-      event: "log.recovery", message: brokenTail.message, workItem,
+      event: "log.recovery", time: new Date().toISOString(), pid: process.pid,
+      message: brokenTail.message, workItem,
       recovery: { line: brokenTail.line, sha256: digest(line) },
     });
   }
@@ -223,7 +230,7 @@ export async function openLog(runDirectory: string, workItem = "night"): Promise
       if (hole) {
         await write({
           ...event, event: "heartbeat.hole",
-          message: `Heartbeat overdue for ${hole.durationMs} ms from ${hole.began}`,
+          message: `Heartbeat overdue for ${hole.durationMs} ms`,
           data: hole,
         });
       }

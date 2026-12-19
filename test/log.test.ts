@@ -58,9 +58,7 @@ describe("openLog", () => {
     ]);
     const text = await readFile(join(path, "night.log"), "utf8");
     expect(text.split("\n")).toHaveLength(3);
-    expect(text).toContain(`${new Date(BASE).toISOString()} pid=${process.pid} "heartbeat" workItem="night" "Heartbeat"`);
-    expect(text).toContain('"handoff" agent="breaker" workItem="hunt:file:r1"');
-    expect(text).toContain('data={"count":2,"message":"extra\\nline"} "First\\nsecond 🌙"');
+    expect(text).toMatch(/^\d\d:\d\d  system  Heartbeat\n\d\d:\d\d  breaker  First second 🌙\n$/);
     expect(log.error).toBeUndefined();
   });
 
@@ -151,6 +149,14 @@ describe("openLog", () => {
     expect(await readFile(join(directory, "night.log"), "utf8")).toContain("Skipped broken final log.jsonl line 2");
     await start();
     expect((await readLog(directory)).events.filter((value) => value.event === "log.recovery")).toHaveLength(1);
+  });
+
+  it("recovers repeatedly torn recovery markers without changing old bytes", async () => {
+    const path = join(directory, "log.jsonl"), original = 'broken\n{"time":"2026\n{"event":"log.rec';
+    await writeFile(path, original);
+    await (await start()).close();
+    expect((await readFile(path, "utf8")).startsWith(original)).toBe(true);
+    expect((await readLog(directory)).warnings).toMatchObject([{ line: 1, recovered: true }]);
   });
 
   it("adds only a separator for a valid unterminated final record", async () => {
