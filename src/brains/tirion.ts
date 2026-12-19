@@ -98,6 +98,8 @@ function answer(run: SubagentRunResult): ModelResponse {
 }
 
 const graceMs = 5_000;
+// Writer creates its brain inside a workflow step. The signal handler must wait for it too.
+const activeBrains = new Set<{ stop(): Promise<void> }>();
 // Omega's stock command transport escalates after 1.5s and rewrites cancellation exits.
 // Here Tirion gets its full grace period, and its result-json and real exit code survive.
 async function runDetached(cmd: SandboxRunCommand, onFirstLine: (line: string) => Promise<void>): Promise<SandboxCommandResult> {
@@ -210,11 +212,13 @@ export function createTirionBrain(id: string, prepare: Prepare, command = "tirio
       const run = runner.run({ profile: { id, name: id, runtime: "custom", command, args }, sandbox, signal,
         task: item, stdin: plan.prompt, cwd: copy, timeoutMs: plan.timeoutSeconds * 1000 });
       running.add(run);
+      const handle = { stop: async () => { shutdown.abort(); await waitForGrace([run]); } };
+      activeBrains.add(handle);
       try { return answer(await run); }
       catch (error) {
         await plan.log.append({ event: "tirion.failed", agent: request.agent.id, workItem: item, message: errorDetails(error).message });
         throw error;
-      } finally { running.delete(run); }
+      } finally { running.delete(run); activeBrains.delete(handle); }
     },
     async stop() {
       shutdown.abort();
@@ -223,21 +227,23 @@ export function createTirionBrain(id: string, prepare: Prepare, command = "tirio
   };
 }
 
+const handlers = new Set<(signal: "SIGHUP" | "SIGINT" | "SIGTERM") => void>();
+export let shuttingDown = false;
 /** Install once at the program boundary; dispose on normal exit. Not a side effect of importing a provider. */
 export function installTirionShutdown(brains: readonly TirionBrain[], log: Log, stopTests?: () => Promise<void>): () => void {
   const signals = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
-  let stopping = false;
-  function dispose() { for (const signal of signals) process.off(signal, handle); }
+  handlers.add(handle);
+  function dispose() { handlers.delete(handle); for (const signal of signals) process.off(signal, handle); }
   function handle(signal: typeof signals[number]) {
-    if (stopping) return;
-    stopping = true;
-    const stopped = brains.map(brain => brain.stop());
+    if (shuttingDown || [...handlers].at(-1) !== handle) return;
+    shuttingDown = true;
+    const stopped = [...brains, ...activeBrains].map(brain => brain.stop());
     const testsStopped = stopTests?.() ?? Promise.resolve();
     const exitCode = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 }[signal];
     // Target cleanup owns a TERM grace period and must finish its KILL/pipe cleanup,
     // rather than racing the equally long deadline used for model shutdown/logging.
     void Promise.all([Promise.allSettled([testsStopped]),
-      waitForGrace([...stopped, log.append({ event: "shutdown", message: `Stopping Tirion on ${signal}` })])]).then(() => {
+      waitForGrace([...stopped, log.append({ event: "shutdown", message: `stopped by ${signal}` })])]).then(() => {
       dispose();
       process.exit(exitCode);
     });

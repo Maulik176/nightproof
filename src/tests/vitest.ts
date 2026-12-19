@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import type { NightproofConfig } from "../config.ts";
 import { cleanEnvironment } from "../environment.ts";
@@ -88,6 +89,19 @@ function compilationFailure(output: string): boolean {
 /** Run the target's configured command in its own process group; only a zero exit passes. */
 export async function runTests(copy: string, commands: Pick<NightproofConfig["tests"], Kind>, kind: Kind, file: string,
   options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Result> {
+  const clock = testClock.getStore();
+  for (;;) {
+    const start = Date.now(), generation = clock?.holes;
+    const result = await runOnce(copy, commands, kind, file, options);
+    const limit = options.timeoutMs ?? INITIAL_TEST_TIMEOUT_MS;
+    if (!clock || (clock.holes === generation && Date.now() - Math.max(start, clock.beat) <= 90_000 && Date.now() - start <= limit + Math.max(10_000, limit / 2))) return result;
+    await clock.discard(file || kind);
+  }
+}
+
+export const testClock = new AsyncLocalStorage<{ beat: number; holes: number; discard(file: string): Promise<void> }>();
+async function runOnce(copy: string, commands: Pick<NightproofConfig["tests"], Kind>, kind: Kind, file: string,
+  options: { timeoutMs?: number; signal?: AbortSignal }): Promise<Result> {
   if (options.signal?.aborted) throw cancelled();
   const timeoutMs = options.timeoutMs ?? INITIAL_TEST_TIMEOUT_MS;
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2**31 - 1) throw new TestCommandError("Invalid test time limit.");
