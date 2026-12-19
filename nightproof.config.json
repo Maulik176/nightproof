@@ -10,7 +10,7 @@
     "coverage": "node_modules/.bin/vitest run --config vitest.nightproof.config.ts --coverage",
     "file": "node_modules/.bin/vitest run --config vitest.nightproof.config.ts {file}"
   },
-  "closingTime": "06:30",
+  "closingTime": "08:30",
   "bugsPerFile": 15,
   "maxRounds": 3,
   "models": {

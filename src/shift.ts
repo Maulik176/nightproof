@@ -1,0 +1,193 @@
+import { createHash } from "node:crypto";
+import { readdir } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { createWorkQueue, type WorkQueue, type WorkQueueItem } from "@future-agi/omega-core";
+import { bugCounter, report } from "./agents/reporter.ts";
+import { captureReceived } from "./agents/writer.ts";
+import type { HuntLog } from "./agents/breaker.ts";
+import { ConnectionLostError, PlanLimitError, installTirionShutdown, shuttingDown } from "./brains/tirion.ts";
+import type { NightproofConfig } from "./config.ts";
+import { sweepCopies } from "./copies.ts";
+import { errorDetails } from "./errors.ts";
+import { hunt } from "./flows/hunt.ts";
+import { close } from "./flows/close.ts";
+import { publish } from "./flows/publish.ts";
+import { openLog, readLog, readable } from "./log.ts";
+import { openMemory } from "./memory.ts";
+import { lockNight, prepareNight, ShiftError, sweepTemps, type Plan } from "./night.ts";
+import { collectGaps, readGaps, saveGaps, type Gap } from "./sonar/gap-report.ts";
+import { scanMain } from "./sonar/scan.ts";
+import { stopRunningTests, testClock } from "./tests/vitest.ts";
+
+export async function startShift(config: NightproofConfig, nightDir: string, until: string, files?: string[], print = console.log) {
+  const lock = await lockNight(nightDir);
+  let log: Awaited<ReturnType<typeof openLog>> | undefined, memory: Awaited<ReturnType<typeof openMemory>> | undefined;
+  let queue: WorkQueue | undefined, dispose: (() => void) | undefined;
+  try {
+    const { events } = await readLog(nightDir), counts = bugCounter();
+    events.forEach(counts);
+    const clock = { beat: Date.now(), holes: 0, discard: (file: string) => log!.append({ event: "test.discarded", workItem: file,
+      message: `Sleep interrupted the test of ${file}; discarding it and running it again.` }) };
+    let file = "";
+    log = await openLog(nightDir, "night", e => {
+      const tally = counts(e);
+      if (e.event === "heartbeat") clock.beat = Date.parse(e.time);
+      if (e.event === "heartbeat.hole") clock.holes++;
+      if (!/checkpoint|^memory\.|^tirion\.session|^heartbeat$/.test(e.event)) {
+        print(`${readable(e).slice(0, 160)}${file && !e.message.includes(file) ? `  ${file}` : ""}  |  ${tally}`);
+      }
+    });
+    dispose = installTirionShutdown([], log, stopRunningTests);
+    if (lock.stale) await log.append({ event: "lock.stale", message: "Took over the stopped shift's lock." });
+    const stopped = await sweepCopies(config.target.folder, nightDir, captureReceived);
+    await sweepTemps(nightDir);
+    queue = createWorkQueue({ filePath: join(nightDir, "queue.jsonl"), leaseVisibilityMs: 120_000 });
+    const finished = queue.list({ state: "done" }).map(j => j.idempotencyKey);
+    await log.append({ event: events.length ? "resumed" : "started", message: events.length ? `Resumed with ${finished.length} jobs already finished.` : "Started the night shift.", data: { finished, stopped } });
+    const plan = await prepareNight(config, nightDir, until, files, log);
+    for (const key of plan.carried) if (!events.some(e => e.event === "gap.carried" && e.workItem === key)) {
+      await log.append({ event: "gap.carried", workItem: key, message: `Kept ${key} from an earlier night.` });
+    }
+    memory = await openMemory(join(dirname(nightDir), "memory.sqlite"), log);
+    const shared = { config, nightDir, memory, log };
+    const run = async (job: WorkQueueItem) => {
+      file = String(job.payload.file ?? "");
+      const round = Number(job.payload.round);
+      if (job.kind === "hunt") {
+        await hunt({ ...shared, file, count: config.bugsPerFile, round, resume: true });
+        await collectGaps(nightDir);
+      } else if (job.kind === "list") await scanMain(config, nightDir, shared.log, undefined, file);
+      else if (job.kind === "close") await close({ ...shared, key: String(job.payload.gap) });
+      else if (job.kind === "publish") await publish({ ...shared, file, batch: { key: job.idempotencyKey, round, gaps: job.payload.gaps as string[] } });
+      else {
+        const gaps = await collectGaps(nightDir), failed = queue!.list().filter(j => j.state === "failed" || j.state === "dead");
+        for (const j of failed) {
+          const gap = gaps.find(g => g.key === j.payload.gap);
+          if (gap?.state === "not-reached") gap.state = "gave-up";
+        }
+        await saveGaps(nightDir, gaps);
+        const rejected = gaps.filter(g => !g.carriedProof).flatMap(g => (g.evidence ?? []).filter(e => e.verdict === "REJECTED").map(e => `${g.key}, pass ${e.pass}: ${e.reason}`));
+        await shared.log.append({ event: "shift.summary", agent: "reporter", message: "Counted the final gap states and failures.", data: {
+          gaps: gaps.map(({ key, state }) => ({ key, state })), rejected, failed: failed.map(j => `${j.idempotencyKey}: ${j.lastError}`) } });
+        await report(nightDir);
+      }
+    };
+    await testClock.run(clock, () => workNight(queue!, plan, basename(nightDir), () => readGaps(nightDir), run, shared.log));
+  } finally {
+    dispose?.(); queue?.close?.(); memory?.close();
+    try { await log?.close(); } finally { await lock.release(); }
+  }
+}
+
+type Job = { kind: string; idempotencyKey: string; payload: { file: string; round: number; gap?: string; gaps?: string[] } };
+const terminal = (j?: WorkQueueItem) => j && ["done", "failed", "dead"].includes(j.state);
+
+/** Walk in rank order. Deferred work yields to the next file, never to another
+ * batch editing the same file. Leases and results, not a volatile cursor, decide what remains. */
+function nextJob(items: readonly WorkQueueItem[], plan: Plan, gaps: Gap[], now: number) {
+  const jobs = new Map(items.map(j => [j.idempotencyKey, j]));
+  const blocked = new Set<string>();
+  const ready = (key: string) => !terminal(jobs.get(key)) && (jobs.get(key)?.notBefore ?? 0) <= now;
+  for (let round = 1; round <= plan.rounds; round++) for (const file of plan.files) {
+    if (blocked.has(file)) continue;
+    const suffix = `${file}:r${round}`, payload = { file, round };
+    const job = (kind: string, key: string, extra = {}): Job => ({ kind, idempotencyKey: key, payload: { ...payload, ...extra } });
+    const hunt = `hunt:${suffix}`, list = `list:${suffix}`;
+    if (ready(hunt)) return job("hunt", hunt);
+    if (jobs.get(hunt)?.state !== "done") { blocked.add(file); continue; }
+    if (ready(list)) return job("list", list);
+    const batch = gaps.filter(g => g.file === file && !g.carriedProof && (plan.carried.includes(g.key) ? round === 1 : g.round === round));
+    for (const gap of batch) {
+      const key = `close:${gap.key}`, prior = jobs.get(key);
+      if ((prior || gap.state === "not-reached") && !terminal(prior)) {
+        if (ready(key)) return job("close", key, { gap: gap.key });
+        blocked.add(file); break;
+      }
+    }
+    if (blocked.has(file) || jobs.get(list)?.state !== "done") { blocked.add(file); continue; }
+    const base = `publish:${suffix}`;
+    const publishes = items.filter(j => j.kind === "publish" && j.payload.file === file && j.payload.round === round);
+    const pending = publishes.find(j => !terminal(j));
+    if (pending) {
+      if (ready(pending.idempotencyKey)) return job("publish", pending.idempotencyKey, { gaps: pending.payload.gaps });
+      blocked.add(file); continue;
+    }
+    if (publishes.some(j => j.state !== "done")) { blocked.add(file); continue; }
+    const owned = new Set(publishes.flatMap(j => j.payload.gaps as string[]));
+    const fresh = batch.filter(g => g.state === "proven" && jobs.get(`close:${g.key}`)?.state === "done" && !owned.has(g.key)).map(g => g.key).sort();
+    if (fresh.length) return job("publish", publishes.length ? `${base}-${createHash("sha256").update(fresh.join("\n")).digest("hex").slice(0, 16)}` : base, { gaps: fresh });
+  }
+}
+
+/** Single worker. The queue is the retry ledger; only eligibility is recomputed on restart. */
+export async function workNight(queue: WorkQueue, plan: Plan, night: string, gaps: () => Promise<Gap[]>,
+  run: (j: WorkQueueItem) => Promise<void>, log: HuntLog, now = Date.now, wait: (ms: number) => Promise<unknown> = sleep) {
+  const reportKey = `report:${night}`, planLimit = "Waiting for the plan to reset";
+  // The PID lock and startup sweep established that no old worker can settle its lease.
+  queue.expireLeases();
+  for (const j of queue.list({ state: "leased" })) queue.defer(j.leaseId!, "Previous worker stopped");
+  for (;;) {
+    if (shuttingDown) return;
+    const items = queue.list(), reporter = items.find(j => j.idempotencyKey === reportKey);
+    if (reporter?.state === "done") return;
+    if (terminal(reporter)) throw new ShiftError("Reporter failed; see the night log.");
+    const paused = items.find(j => j.state === "queued" && j.lastError === planLimit && j.notBefore! > now());
+    if (!reporter && paused && paused.notBefore! < plan.end && now() < plan.end) { await wait(paused.notBefore! - now()); continue; }
+    let job: Job | undefined;
+    if (!reporter && now() < plan.end && !paused) job = nextJob(items, plan, await gaps(), now());
+    if (!job || now() >= plan.end) {
+      const wake = Math.min(...items.filter(j => j.state === "queued" && j.notBefore! > now()).map(j => j.notBefore!));
+      if (!reporter && !paused && wake < Infinity && now() < plan.end) { await wait(Math.max(1, Math.min(wake, plan.end) - now())); continue; }
+      job = { kind: "report", idempotencyKey: reportKey, payload: { file: "", round: 0 } };
+      if (reporter?.notBefore && reporter.notBefore > now()) { await wait(reporter.notBefore - now()); continue; }
+    }
+    queue.enqueue(job);
+    if (job.kind !== "report" && now() >= plan.end) continue;
+    const lease = queue.lease("shift", { idempotencyKey: job.idempotencyKey });
+    if (!lease) continue;
+    const { item, leaseId } = lease, workItem = item.idempotencyKey;
+    const note = (event: string, message: string) => log.append({ event, workItem, message, data: item.payload });
+    await note("job.started", `Starting ${item.kind}${item.payload.file ? ` for ${item.payload.file}` : ""}.`);
+    let renewalError: unknown;
+    const timer = setInterval(() => { try { queue.renewLease(leaseId); } catch (e) { renewalError = e; } }, 20_000);
+    try {
+      await run(item);
+    } catch (error) {
+      if (shuttingDown) return;
+      if (queue.get(item.id)?.leaseExpiresAt! <= now()) { queue.expireLeases(); continue; }
+      if (error instanceof PlanLimitError) {
+        const delay = Math.max(1000, (error.resetAt?.getTime() ?? now() + 900_000) - now());
+        queue.defer(leaseId, planLimit, { retryInMs: delay });
+        await note("job.wait", delay + now() >= plan.end ? "The plan resets after closing; ending the shift." : `Waiting ${Math.ceil(delay / 60_000)} minutes for the plan to reset.`);
+      } else {
+        const remote = ["list", "publish"].includes(item.kind);
+        const delay = (error instanceof ConnectionLostError ? 5000 : remote ? 600_000 : 1000) * 2 ** item.attempts;
+        const reason = errorDetails(error).message;
+        const next = queue.fail(leaseId, reason, { retryInMs: delay, retryable: item.attempts < 3 });
+        await note(terminal(next) ? "job.failed" : "job.wait", `${workItem}: ${reason}. ${terminal(next) ? "Gave up" : `Trying again in ${delay / 1000} seconds`}.`);
+      }
+      continue;
+    } finally { clearInterval(timer); }
+    if (shuttingDown) return;
+    if (queue.get(item.id)?.leaseExpiresAt! <= now()) { queue.expireLeases(); continue; }
+    if (renewalError) throw renewalError;
+    queue.complete(leaseId);
+    await note("job.done", `Finished ${item.kind}${item.payload.file ? ` for ${item.payload.file}` : ""}.`);
+  }
+}
+
+export async function status(root: string) {
+  const dirs = await readdir(root, { withFileTypes: true }).catch(error => { if (error.code === "ENOENT") return []; throw error; });
+  let latest = "", text = "No shift recorded.";
+  for (const dir of dirs.filter(e => e.isDirectory())) {
+    const { events } = await readLog(join(root, dir.name));
+    const last = events.at(-1);
+    if (!last || last.time <= latest || !events.some(e => ["started", "resumed"].includes(e.event))) continue;
+    latest = last.time;
+    const count = bugCounter(); events.forEach(count);
+    const state = events.findLast(e => e.event !== "heartbeat")!;
+    text = `${dir.name}: ${readable(state)}. ${count()}.`;
+  }
+  return text;
+}

@@ -13,6 +13,10 @@ import { SonarError } from "../src/sonar/client.ts";
 import { rankFiles } from "../src/sonar/rank.ts";
 import { scanMain } from "../src/sonar/scan.ts";
 import { openIssues } from "../src/sonar/next-gap.ts";
+import { requirePower, ShiftError } from "../src/night.ts";
+vi.mock("../src/night.ts", async importOriginal => ({ ...await importOriginal<typeof import("../src/night.ts")>(), requirePower: vi.fn() }));
+import { startShift, status } from "../src/shift.ts";
+vi.mock("../src/shift.ts", () => ({ startShift: vi.fn(), status: vi.fn() }));
 vi.mock("../src/sonar/rank.ts", () => ({ rankFiles: vi.fn() }));
 vi.mock("../src/sonar/scan.ts", () => ({ scanMain: vi.fn() }));
 vi.mock("../src/sonar/next-gap.ts", () => ({ openIssues: vi.fn() }));
@@ -47,6 +51,18 @@ beforeEach(() => {
   vi.mocked(openIssues).mockResolvedValue([{ key: "issue-a", component: "fixture:src/a.ts", severity: "CRITICAL", line: 3, message: "Customer overcharged [gap-abc]" }]);
 });
 afterEach(() => { process.exitCode = oldCode; vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.useRealTimers(); });
+it("refuses a real start on battery before opening the night", async () => {
+  vi.mocked(requirePower).mockRejectedValueOnce(new ShiftError("Connect AC power before starting a night shift."));
+  await main(["start", "--night", "battery"]);
+  expect(console.error).toHaveBeenCalledWith(expect.stringContaining("AC power")); expect(startShift).not.toHaveBeenCalled();
+});
+it("starts a named shift and reads status without starting another", async () => {
+  await runCli(["start", "--until", "08:30", "--night", "night-1", "--files", "a,b"]);
+  expect(requirePower).toHaveBeenCalledOnce();
+  expect(startShift).toHaveBeenCalledWith(expect.anything(), resolve("runs/night-1"), "08:30", ["a", "b"]);
+  await runCli(["status"]); expect(status).toHaveBeenCalledWith(resolve("runs"));
+  for (const args of [["--night", ".."], ["--oops", "1"], ["--files", "a,"], ["--night", "a", "--night", "b"]]) await expect(runCli(["start", ...args])).rejects.toThrow("Usage");
+});
 it("accepts the requested command and defaults the count to configuration", async () => {
   expect(parseHuntArgs(["hunt", "src/a.ts", "--bugs", "15"])).toEqual({ file: "src/a.ts", count: 15 });
   await runCli(["hunt", "price.js"]);
@@ -152,7 +168,7 @@ it("main accepts its default argv and does not mark successful work failed", asy
 it("commits the explicit own-target configuration without secrets and keeps night logs trackable", async () => {
   const config = JSON.parse(await readFile("nightproof.config.json", "utf8"));
   expect(config).toMatchObject({ target: { folder: "../nightproof-hono", repository: "Maulik176/nightproof-hono" },
-    closingTime: "06:30", bugsPerFile: 15, maxRounds: 3, tirionTimeoutSeconds: 600,
+    closingTime: "08:30", bugsPerFile: 15, maxRounds: 3, tirionTimeoutSeconds: 600,
     tests: { coverage: "node_modules/.bin/vitest run --config vitest.nightproof.config.ts --coverage" },
     models: { everyday: "gpt-6.1-terra", stronger: "gpt-6.2-astra", providerProfile: "chatgpt" },
     sonarqube: { projectKey: "Maulik176_nightproof-hono", organisation: "maulik176", url: "https://sonarcloud.io" },

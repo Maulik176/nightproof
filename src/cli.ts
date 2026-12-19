@@ -14,7 +14,10 @@ import { rankFiles } from "./sonar/rank.ts";
 import { scanMain } from "./sonar/scan.ts";
 import { openIssues } from "./sonar/next-gap.ts";
 
-const usage = "Usage: node src/cli.ts hunt <file> [--bugs <positive integer>] | close <gap key> [--night <name>] | publish <file> [--night <name>] | rank [--top 10] | list";
+import { startShift, status } from "./shift.ts";
+import { requirePower, ShiftError } from "./night.ts";
+
+const usage = "Usage: node src/cli.ts start --night <name> [--until HH:MM] [--files a,b] | status | hunt <file> [--bugs <positive integer>] | close <gap key> [--night <name>] | publish <file> [--night <name>] | rank [--top 10] | list";
 export function parseHuntArgs(args: string[]): { file: string; count?: number } {
   const [command, file, flag, value] = args;
   if (command !== "hunt" || !file || file.startsWith("-") || ![2, 4].includes(args.length)
@@ -64,6 +67,21 @@ async function runSonarCommand(args: string[]): Promise<void> {
 }
 
 export async function runCli(args: string[]): Promise<void> {
+  if (args[0] === "status" && args.length === 1) { console.log(await status(resolve("runs"))); return; }
+  if (args[0] === "start") {
+    const flags = new Map<string, string>();
+    for (let i = 1; i < args.length; i += 2) {
+      const flag = args[i], value = args[i + 1];
+      if (!["--night", "--until", "--files"].includes(flag) || !value || value.startsWith("--") || flags.has(flag)) throw new Error(usage);
+      flags.set(flag, value);
+    }
+    const night = flags.get("--night"), files = flags.get("--files")?.split(",");
+    if (!night || !/^[a-z\d][\w.-]*$/i.test(night) || files?.some(f => !f.trim() || f.startsWith("/") || f.split(/[\\/]/).includes(".."))) throw new Error(usage);
+    const config = await loadConfig();
+    await requirePower();
+    await startShift(config, resolve("runs", night), flags.get("--until") ?? config.closingTime, files);
+    return;
+  }
   if (["rank", "list"].includes(args[0])) return runSonarCommand(args);
   const closing = args[0] === "close", publishing = args[0] === "publish";
   const namedNight = args.length === 4 && args[2] === "--night" && /^[a-z\d][\w.-]*$/i.test(args[3]);
@@ -103,7 +121,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   try { await runCli(args); }
   catch (error) {
     // Only our fixed SonarQube diagnostics are safe to show; dependency output stays private.
-    console.error(error instanceof SonarError ? errorDetails(error).message
+    console.error(error instanceof SonarError || error instanceof ShiftError ? errorDetails(error).message
       : "Command could not finish. Check the configuration and the night log. " + usage);
     process.exitCode = 1;
   }
