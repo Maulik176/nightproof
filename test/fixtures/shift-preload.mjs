@@ -1,0 +1,35 @@
+// Loaded only in the disposable CLI child, never in production or the target suite.
+import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+import { dirname, join } from 'node:path';
+import { publishFetch } from './publish-api.mjs';
+const plan = process.env.PUBLISH_PLAN, publish = publishFetch(plan);
+const fixture = async file => JSON.parse(await fs.readFile(new URL(`./sonar/${file}`, import.meta.url), 'utf8'));
+globalThis.fetch = async (url, options) => {
+  if (url.pathname === '/api/measures/component_tree') {
+    const page = await fixture('measures-1.json');
+    return Response.json({ ...page, paging: { ...page.paging, total: page.components.length } });
+  }
+  if (url.pathname === '/api/sources/lines') return Response.json(await fixture('lines.json'));
+  if (url.pathname === '/api/issues/search' && url.searchParams.has('rules')) {
+    const imported = JSON.parse(await fs.readFile(join(dirname(plan), 'imported.json'), 'utf8'));
+    const example = (await fixture('issues-1.json')).issues[0];
+    const issues = imported.issues.map(({primaryLocation: p}, i) => ({ ...example, key: `issue-${i}`, component: `fixture:${p.filePath}`, line: p.textRange.startLine, message: p.message }));
+    return Response.json({ issues, total: issues.length });
+  }
+  return publish(url, options);
+};
+const append = fs.appendFile;
+fs.appendFile = async function(path, data, ...rest) {
+  if (String(path).endsWith('/log.jsonl') && data.trim()) {
+    const e = JSON.parse(data);
+    if (process.env.PLUG_RECOVERY && e.event === 'log.recovery') {
+      await append(path, data.slice(0, 1 + Math.floor(Math.random() * (data.length - 3))));
+      process.send('recovering');
+      await new Promise(() => setInterval(() => {}, 1000));
+    }
+    process.send({ event: e.event, workItem: e.workItem });
+  }
+  return append(path, data, ...rest);
+};
+syncBuiltinESMExports();
