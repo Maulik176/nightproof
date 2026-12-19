@@ -84,12 +84,25 @@ export function sonarClient(config: NightproofConfig["sonarqube"], options: {
     issues: () => pages<SonarIssue>("api/issues/search", "issues", {
       componentKeys: config.projectKey, rules: gapRule, issueStatuses: "OPEN,CONFIRMED",
     }),
+    testIssues: (pullRequest: string) => pages<SonarIssue>("api/issues/search", "issues", {
+      componentKeys: config.projectKey, pullRequest, resolved: "false",
+    }),
+    async comments(issue: string) {
+      const answer = await request<{ issues: { key: string; tags?: string[]; comments?: { markdown?: string }[] }[] }>("api/issues/search", {
+        issues: issue, componentKeys: config.projectKey, branch: "main", additionalFields: "comments",
+      });
+      const row = answer.issues?.find(item => item.key === issue);
+      if (!row) throw new SonarError("SonarQube did not return the gap issue; retry publishing.");
+      return { issue: { ...row, tags: row.tags ?? [], comments: row.comments ?? [] } };
+    },
+    currentAnalysis: (componentId: string) => request<{ current?: { id: string; analysisId?: string }; queue?: unknown[] }>("api/ce/component", { componentId }),
+    analysisGate: (analysisId: string) => request<{ projectStatus: { status: string } }>("api/qualitygates/project_status", { analysisId }),
     setTags: (issue: string, tags: string[]) => request("api/issues/set_tags", { issue, tags: tags.join(",") }, "POST"),
     addComment: (issue: string, text: string) => request("api/issues/add_comment", { issue, text }, "POST"),
     gate: (pullRequest: string) => request<{ projectStatus: { status: string } }>("api/qualitygates/project_status", {
       projectKey: config.projectKey, pullRequest,
     }),
-    task: (id: string, timeoutMs: number) => request<{ task: { status: string } }>("api/ce/task", { id }, "GET", timeoutMs),
+    task: (id: string, timeoutMs: number) => request<{ task: { status: string; analysisId?: string; componentId?: string } }>("api/ce/task", { id }, "GET", timeoutMs),
   };
 }
 export type SonarClient = ReturnType<typeof sonarClient>;

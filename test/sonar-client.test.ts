@@ -45,6 +45,24 @@ it("posts tags and comments and reads PR gates and processing tasks", async () =
   expect((fetcher.mock.calls[2][0] as URL).searchParams.get("pullRequest")).toBe("3");
   expect((fetcher.mock.calls[3][0] as URL).pathname).toBe("/api/ce/task");
 });
+it("reads all PR test issues, analysis-bound gates, component tasks and existing gap comments", async () => {
+  fetcher.mockResolvedValueOnce(Response.json({ issues: [], total: 0 }))
+    .mockResolvedValueOnce(Response.json({ projectStatus: { status: "OK" } }))
+    .mockResolvedValueOnce(Response.json({ current: { id: "task-pr" } }))
+    .mockResolvedValueOnce(Response.json({ issues: [{ key: "gap-issue" }] }))
+    .mockResolvedValueOnce(Response.json({ issues: [] }));
+  await client().testIssues("7");
+  await client().analysisGate("exact-analysis");
+  await client().currentAnalysis("pr-component");
+  expect(await client().comments("gap-issue")).toEqual({ issue: { key: "gap-issue", tags: [], comments: [] } });
+  await expect(client().comments("missing")).rejects.toThrow(/did not return/);
+  const urls = fetcher.mock.calls.map(([url]) => url as URL);
+  expect(Object.fromEntries(urls[0].searchParams)).toMatchObject({ pullRequest: "7", resolved: "false" });
+  expect(urls[0].searchParams.has("rules")).toBe(false);
+  expect(Object.fromEntries(urls[1].searchParams)).toEqual({ analysisId: "exact-analysis" });
+  expect(Object.fromEntries(urls[2].searchParams)).toEqual({ componentId: "pr-component" });
+  expect(Object.fromEntries(urls[3].searchParams)).toMatchObject({ issues: "gap-issue", additionalFields: "comments", branch: "main" });
+});
 it.each([[401, "invalid or expired"], [403, "needs permission"], [500, "HTTP 500"]])("gives safe actionable HTTP %s errors", async (status, text) => {
   fetcher.mockResolvedValue(new Response("private synthetic-sonar-secret", { status }));
   await expect(client().issues()).rejects.toThrow(String(text));

@@ -9,8 +9,68 @@ import { cleanEnvironment } from "../environment.ts";
 import { runTests } from "../tests/vitest.ts";
 import { sonarClient, SonarError, type SonarClient } from "./client.ts";
 import { saveGaps, writeGapReport } from "./gap-report.ts";
+import { readOptional, safeWriteFile } from "../files.ts";
 
 const execute = promisify(execFile);
+class ProcessingFailed extends SonarError {}
+
+/** Each version owns a receipt outside the checkout, bound to its explicit SCM revision.
+ * A restart polls that task, never a previous PR scan. Gate lookup is by analysis id. */
+export async function scanPullRequest(config: NightproofConfig, folder: string, pullRequest: string, branch: string,
+  head: string, receipt: string, client: SonarClient) {
+  const resultPath = `${receipt}.result.json`;
+  const saved = await readOptional(resultPath);
+  if (saved) return JSON.parse(saved) as { status: string; issues: Awaited<ReturnType<SonarClient["testIssues"]>> };
+  if (!process.env.SONAR_TOKEN) throw new SonarError("Set SONAR_TOKEN before scanning SonarQube.");
+  if (await readOptional(receipt) === undefined) {
+    try {
+      await execute("npx", ["-y", "@sonar/scan@5.1.0",
+        `-Dsonar.host.url=${config.sonarqube.url}`, `-Dsonar.projectKey=${config.sonarqube.projectKey}`,
+        `-Dsonar.organization=${config.sonarqube.organisation}`, `-Dsonar.pullrequest.key=${pullRequest}`,
+        `-Dsonar.pullrequest.branch=${branch}`, "-Dsonar.pullrequest.base=main", `-Dsonar.scm.revision=${head}`,
+        "-Dsonar.qualitygate.wait=true", `-Dsonar.scanner.metadataFilePath=${receipt}`,
+        "-Dsonar.javascript.lcov.reportPaths=coverage/lcov.info", "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json"], {
+        cwd: folder, shell: false, timeout: 600_000, maxBuffer: 8 * 1024 * 1024,
+        env: { ...cleanEnvironment(), SONAR_TOKEN: process.env.SONAR_TOKEN },
+      });
+    } catch (error) {
+      // The scanner exits 1 for a computed red gate too. No other scanner error is a verdict.
+      const failure = error as { code?: number; stdout?: string; stderr?: string };
+      if (failure.code !== 1 || !/QUALITY GATE STATUS: FAILED/.test(`${failure.stdout ?? ""}\n${failure.stderr ?? ""}`)) {
+        await rm(receipt, { force: true });
+        throw new SonarError("SonarQube scanner failed or timed out; retry publishing.");
+      }
+    }
+  }
+  const taskId = /^ceTaskId=(.+)$/m.exec(await readOptional(receipt) ?? "")?.[1].trim();
+  if (!taskId) {
+    await rm(receipt, { force: true });
+    throw new SonarError("Scanner did not write a processing task id.");
+  }
+  const task = await waitForAnalysis(client, taskId).catch(async error => {
+    if (error instanceof ProcessingFailed) await rm(receipt, { force: true });
+    throw error;
+  });
+  if (!task.analysisId || !task.componentId) throw new SonarError("SonarQube did not identify the processed analysis; retry publishing.");
+  const assertCurrent = async () => {
+    const current = await client.currentAnalysis(task.componentId!);
+    if (current.current?.id !== taskId || current.current.analysisId !== task.analysisId || current.queue?.length) {
+      await rm(receipt, { force: true });
+      throw new SonarError("SonarQube PR analysis changed or is pending; retry publishing.");
+    }
+  };
+  await assertCurrent();
+  const { projectStatus } = await client.analysisGate(task.analysisId);
+  if (!["OK", "ERROR"].includes(projectStatus?.status)) throw new SonarError("SonarQube gate is not computed; retry publishing.");
+  const rows = await client.testIssues(pullRequest);
+  if (rows.some(issue => typeof issue?.component !== "string" || typeof issue.message !== "string" || typeof issue.key !== "string")) throw new SonarError("SonarQube returned invalid test issues; retry publishing.");
+  const issues = rows.filter(issue => /\.nightproof\.test\.tsx?$/.test(issue.component));
+  await assertCurrent();
+  const result = { status: projectStatus.status, issues };
+  await safeWriteFile(resultPath, JSON.stringify(result));
+  return result;
+}
+
 export async function assertCleanMain(folder: string): Promise<string> {
   const git = (...args: string[]) => execute("git", ["-C", folder, ...args]);
   const branch = (await git("branch", "--show-current")).stdout.trim();
@@ -21,15 +81,15 @@ export async function assertCleanMain(folder: string): Promise<string> {
 
 export async function waitForAnalysis(client: SonarClient, id: string, options: {
   timeoutMs?: number; wait?: (ms: number) => Promise<unknown>;
-} = {}): Promise<void> {
+} = {}) {
   const deadline = Date.now() + (options.timeoutMs ?? 600_000);
   for (;;) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new SonarError("SonarQube processing timed out.");
     const { task } = await client.task(id, remaining);
     if (Date.now() >= deadline) throw new SonarError("SonarQube processing timed out.");
-    if (task.status === "SUCCESS") return;
-    if (!["PENDING", "IN_PROGRESS"].includes(task.status)) throw new SonarError(`SonarQube processing did not succeed (${task.status === "FAILED" ? "FAILED" : "cancelled or unknown status"}).`);
+    if (task.status === "SUCCESS") return task;
+    if (!["PENDING", "IN_PROGRESS"].includes(task.status)) throw new ProcessingFailed(`SonarQube processing did not succeed (${task.status === "FAILED" ? "FAILED" : "cancelled or unknown status"}).`);
     await (options.wait ?? sleep)(Math.min(2000, Math.max(1, deadline - Date.now())));
   }
 }

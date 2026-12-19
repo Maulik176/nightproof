@@ -58,7 +58,7 @@ export async function readDraft(path: string): Promise<Draft> {
 
 interface WriteOptions {
   config: NightproofConfig; nightDir: string; gap: Gap; log: HuntLog; pass: number; path: string;
-  records: string[]; rejection?: VerifiedHandoff; command?: string;
+  records: string[]; rejection?: VerifiedHandoff; command?: string; revision?: boolean;
 }
 interface Received { raw: string; model: string; file: string; original?: string; baseline: [string,string][]; path: string }
 const receiptPath = (night: string, copy: string) => join(night, `${basename(copy)}.received.json`);
@@ -99,7 +99,7 @@ export async function writeDraft(o: WriteOptions, request: ModelRequest): Promis
     const baseline = await inventory(copy);
     if (baseline.has(file) && !(await lstat(path)).isFile()) throw new Error("Expected a regular Nightproof test file");
     const original = await readOptional(path);
-    const context = [writerAgent.instructions, `Edit only ${file}. Preserve earlier tests. Add one uniquely named it/test with a literal title.`,
+    const context = [writerAgent.instructions, `Edit only ${file}. ${o.revision ? "Repair the existing tests; preserve their literal titles and do not add or remove cases." : "Preserve earlier tests. Add one uniquely named it/test with a literal title."}`,
       "Follow nearby test style. Test visible behaviour through exports. Explicitly import every Vitest helper you use from 'vitest', even if nearby tests use globals.",
       "Test exported behaviour, not source text. No fs, fs/promises or child_process (including node:, require or dynamic import), import queries such as ?raw, or import.meta.glob.",
       "Return kind, a short reason, and quote. Use an empty quote unless looks-like-a-bug; then quote the source or project documents exactly (at least 20 characters after collapsing whitespace). Do not put code in the answer.",

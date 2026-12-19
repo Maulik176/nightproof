@@ -1,0 +1,9 @@
+{
+  "task": { "id": "task-1", "status": "SUCCESS", "analysisId": "analysis-1", "componentId": "component-pr-7" },
+  "issues": {
+    "total": 1,
+    "issues": [
+      { "key": "test-issue", "message": "Use a stronger assertion", "component": "fixture:price.nightproof.test.ts", "severity": "MAJOR" }
+    ]
+  }
+}

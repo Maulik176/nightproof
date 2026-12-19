@@ -290,7 +290,7 @@ async function quoteExists(config: NightproofConfig, nightDir: string, gap: Gap,
   } finally { await removeCopy(config.target.folder, nightDir, copy); }
 }
 
-export async function prove(config: NightproofConfig, nightDir: string, gap: Gap, pass: number, draft: Draft, earlier: Gap[], log: HuntLog, signal?: AbortSignal): Promise<CloseEvidence> {
+export async function prove(config: NightproofConfig, nightDir: string, gap: Gap, pass: number, draft: Draft, earlier: Gap[], log: HuntLog, signal?: AbortSignal, revision = false): Promise<CloseEvidence> {
   const file = testName(gap.file);
   const evidence: CloseEvidence = { gapKey: gap.key, pass, testFile: file, verdict: "REJECTED", reason: "", output: "", realRuns: [], failsOnBug: false, earlierCaught: false };
   const reject = (reason: string, output = reason): CloseEvidence => ({ ...evidence, reason, output });
@@ -301,7 +301,13 @@ export async function prove(config: NightproofConfig, nightDir: string, gap: Gap
   if (a.kind === "looks-like-a-bug") return await quoteExists(config, nightDir, gap, a.quote)
     ? { ...evidence, verdict: "might-be-a-bug", reason: a.reason, output: a.quote } : reject("Quote not found in the source or project documents", a.quote);
   if (typeof draft.test !== "string") return reject("Missing test file");
-  const { problem, title, count } = inspectTest(file, draft.before ?? "", draft.test);
+  const revised = declarations(file, draft.test);
+  const previous = declarations(file, draft.before ?? "").tests;
+  const sameTitles = previous.length === revised.tests.length && previous.every(t => revised.tests.filter(r => r.title === t.title).length === 1);
+  const { problem, title, count } = revision
+    ? { problem: revised.problem ?? (!sameTitles ? "Preserve every proven test title" : undefined),
+      title: gap.evidence?.findLast(e => e.verdict === "CLOSED")?.title, count: revised.tests.length }
+    : inspectTest(file, draft.before ?? "", draft.test);
   if (problem || !title) return reject(problem ?? "Missing test title");
   evidence.title = title;
   let cleanMs = 0;
