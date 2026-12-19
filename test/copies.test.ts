@@ -73,6 +73,17 @@ it("makes distinct detached checkouts of the current commit with shared dependen
   expect(await readFile(join(target, "source"), "utf8")).toBe("uncommitted");
 });
 
+it("sweeps publish worktree workers but keeps their checkout and outside neighbours", async () => {
+  const folder = join(night, "worktree"), neighbour = `${folder}-other`;
+  await mkdir(night, { recursive: true });
+  await git("worktree", "add", "--detach", folder, "HEAD"); await mkdir(neighbour);
+  const child = await worker(folder), outside = await worker(neighbour);
+  expect(await sweepCopies(target, night)).toBe(1);
+  expect(child.signalCode).toBe("SIGTERM"); expect(outside.signalCode).toBeNull();
+  expect(await readFile(join(folder, "source"), "utf8")).toBe("committed\n");
+  expect(await git("worktree", "list", "--porcelain")).toContain(folder);
+});
+
 it("removes damaged copies and registrations without globally pruning the target's worktrees", async () => {
   const missing = await createCopy(target, night, "breaker");
   await rm(missing, { recursive: true });
