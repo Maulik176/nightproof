@@ -64,7 +64,7 @@ export async function hunt(options: HuntOptions): Promise<HuntResult> {
     const from = event.nodeId!;
     const to = from === "breaker" ? "referee" : "reporter";
     const answer = JSON.parse(output.content) as HuntResult;
-    const summary = from === "breaker" ? `Breaker gave Referee ${answer.bugs.length} bugs in ${file}`
+    const summary = from === "breaker" ? `Breaker gave Referee ${answer.bugs.length} bug${answer.bugs.length === 1 ? "" : "s"} in ${file}`
       : `Referee gave Reporter ${answer.results.length} checked results for ${file}`;
     const receipt = createHandoffReceipt({ from: { id: from }, to: { id: to }, workItem, stateSummary: summary });
     await safeWriteFile(join(directory, `${from}-handoff.json`), JSON.stringify(receipt, null, 2));

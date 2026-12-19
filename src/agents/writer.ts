@@ -106,7 +106,8 @@ export async function writeDraft(o: WriteOptions, request: ModelRequest): Promis
       `Gap in ${o.gap.file}: ${o.gap.userSees}\nOriginal: ${o.gap.original}\nBug: ${o.gap.replacement}`,
       "Writer memory (past rejections for this file):", ...o.records].join("\n");
     const plan: PreparedTirionRun = { copy, model, prompt: o.rejection ? buildReconciliationPrompt(o.rejection, context) : context,
-      outputSchema: writerSchema, providerProfile: o.config.models.providerProfile, timeoutSeconds: o.config.tirionTimeoutSeconds, log: o.log };
+      outputSchema: writerSchema, providerProfile: o.config.models.providerProfile, timeoutSeconds: o.config.tirionTimeoutSeconds,
+      log: { append: e => o.log.append({ ...e, message: `${e.message} (${o.gap.file})` }) } };
     const brain = createTirionBrain(writerAgent.model, () => plan, o.command);
     try {
       const raw = String((await brain.generate(request)).content);

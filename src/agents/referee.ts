@@ -134,7 +134,7 @@ export async function checkBugs(config: NightproofConfig, nightDir: string, file
   const baseline = failed ?? cleanRuns.full!;
   if (failed) {
     const reason = failed.state === "error" ? "The project's test command cannot start" : "The project's tests already fail or never finish";
-    await log.append({ event: "hunt.skipped", agent: "referee", workItem: file, message: `Skipping file: ${reason}`, data: { file, cleanRuns } });
+    await log.append({ event: "hunt.skipped", agent: "referee", workItem: file, message: `Skipping ${file}: ${reason}`, data: { file, cleanRuns } });
     return { file, bugs, results: [], skipped: true, reason, baseline, cleanRuns };
   }
   const results: BugResult[] = [];
@@ -159,7 +159,7 @@ export async function checkBugs(config: NightproofConfig, nightDir: string, file
     results.push(result);
     await options.onResult?.(bug, result, index);
     await log.append({ event: resumed ? "bug.resumed" : "bug.checked", agent: "referee", workItem: bug.id,
-      message: `Bug ${bug.id}: ${result.state}${result.reason ? ` (${result.reason})` : ""}`, data: { file, bug, result } });
+      message: `${result.state === "gap" ? "The tests missed a bug" : result.state === "caught" ? "The tests caught a bug" : "Could not plant a bug"}: ${bug.userSees} (${file})${result.reason ? ` — ${result.reason}` : ""}`, data: { file, bug, result } });
   }
   return { file, bugs, results, skipped: false, baseline, cleanRuns };
 }

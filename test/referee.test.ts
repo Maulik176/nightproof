@@ -50,6 +50,8 @@ it("rejects empty, unchanged, absent, overlapping, duplicate and wrong-file orig
   bugs.at(-1)!.file = "another.js";
   const result = await checkBugs(f.config, f.nightDir, "price.js", bugs, f.log);
   expect(result.results.map(item => item.state)).toEqual(["unusable", "unusable", "unusable", "unusable", "gap", "unusable", "unusable"]);
+  expect(f.events.find(e => e.event === "bug.checked" && e.message.includes("The tests missed a bug: The discount is too big"))?.message).toContain("price.js");
+  expect(f.events.filter(e => e.agent === "referee").every(e => e.message.includes("price.js"))).toBe(true);
   expect(result.results.every(item => item.ms >= 0)).toBe(true);
   expect(await readFile(join(f.target, "price.js"), "utf8")).toBe(source);
 }, 20_000);
@@ -88,6 +90,7 @@ it("uses each command's own clean timing and records an endless run as caught", 
   expect(testTimeLimit(1)).toBe(30_000);
   expect(result.results[0]).toMatchObject({ state: "caught", caughtBy: "full", reason: "the tests never finished" });
   expect(f.events.at(-1)?.message).toContain("the tests never finished");
+  expect(f.events.at(-1)?.message).toContain("The tests caught a bug: A customer is overcharged");
 });
 it("catches a real planted endless loop with the timeout reason", async () => {
   const f = await fixture(); directory = f.directory;

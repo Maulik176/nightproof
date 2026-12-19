@@ -48,7 +48,8 @@ it("accepts a good test at once, proves it in fresh copies and saves only the au
   expect(runs.mock.calls.every(c => c[4]!.timeoutMs! >= 30_000)).toBe(true);
   expect(f.print.mock.calls.flat()).toEqual([`${key} — ${gap.userSees}`, "Pass 1 of 3", "✓ passes on the real code 3 times", "✓ fails with the bug", "✓ earlier gaps still caught", "CLOSED"]);
   expect(await readdir(join(f.nightDir, "copies"))).toEqual([]);
-});
+  expect(f.events.filter(e => ["referee", "writer"].includes(e.agent ?? "")).every(e => e.message.includes("price.js"))).toBe(true);
+}, 20_000);
 it("restarts after every Writer and Referee step of a weak-then-good run without repeating work", async () => {
   const f = await setup([edit(weak), edit(good)]), run = vi.spyOn(tests, "runTests");
   const stopped = new Set<string>();
@@ -68,6 +69,7 @@ it("restarts after every Writer and Referee step of a weak-then-good run without
 it("discards an unanswered copy, then replays an answered Writer before its checkpoint", async () => {
   const f = await setup([{ ...edit(weak), stop: true }, edit(good)]);
   await expect(close(f)).rejects.toThrow();
+  expect(f.events.find(e => e.event === "tirion.failed" && e.agent === "writer")?.message).toContain("price.js");
   expect(await readdir(join(f.nightDir, "copies"))).toEqual([]);
   const log = { async append(e: Parameters<typeof f.log.append>[0]) {
     if (e.event === "handoff") throw new Error("stop before Writer checkpoint");

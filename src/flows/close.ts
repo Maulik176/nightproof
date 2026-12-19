@@ -88,7 +88,7 @@ export async function close(o: Options): Promise<Gap> {
       trail[`${pass}:${from}`] = { receipt, pass, model: draft.model, ...(isWriter ? { answer: draft.answer } : { evidence: e }) };
       await mkdir(dirname(tracePath), { recursive: true });
       await safeWriteFile(tracePath, JSON.stringify(trail, null, 2));
-      await log.append({ event: "handoff", agent: from, workItem, message: `${from} to ${to}: ${summary}`, data: receipt });
+      await log.append({ event: "handoff", agent: from, workItem, message: `${from} to ${to} for ${gap.file}: ${summary}`, data: receipt });
     }
     if (ev.kind === "workflow.checkpointed" && ev.checkpoint) {
       await safeWriteFile(checkpointPath, JSON.stringify(ev.checkpoint));

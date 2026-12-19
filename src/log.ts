@@ -158,14 +158,16 @@ function makeEvent(input: LogInput, workItem: string): LogEvent {
   return event;
 }
 
+export const humanEvent = (event: LogInput) => !/checkpoint|^memory\.|^tirion\.session|^heartbeat(?:\.|$)/.test(event.event);
+
 export function readable(event: LogEvent): string {
   const date = new Date(event.time);
   const time = [date.getHours(), date.getMinutes()].map(n => String(n).padStart(2, "0")).join(":");
   return `${time}  ${event.agent ?? "system"}  ${event.message.replace(/\s+/g, " ").trim()}`;
 }
 
-/** One writer per run directory. Starts with a heartbeat, then writes every
- * minute. Writes to both files are serialized, but not a cross-file transaction:
+/** One writer per run directory. Starts with a JSON heartbeat, then writes every
+ * minute. Human-facing events also reach night.log; writes are serialized, not a cross-file transaction:
  * on failure the logger stops and rejects flush/close rather than hiding it.
  * Recovery only appends separators/markers; it never edits existing bytes.
  * Every record carries workItem, defaulting to the run-level item ("night"). */
@@ -184,7 +186,7 @@ export async function openLog(runDirectory: string, workItem = "night", observe?
 
   async function write(event: LogEvent): Promise<void> {
     await appendJsonLine(jsonPath, event);
-    await appendFile(textPath, readable(event) + "\n", "utf8");
+    if (humanEvent(event)) await appendFile(textPath, readable(event) + "\n", "utf8");
     observe?.(event);
   }
 
