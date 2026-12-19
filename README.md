@@ -93,8 +93,33 @@ resetting gap keys, states or known issue keys.
 The generic report uses Nightproof's `gap` rule and keeps terminal issues visible
 on main. `nextGap()` selects the highest-priority open issue for Writer, skipping
 `proven`, `might-be-a-bug`, `could-not-tell` and `gave-up` tags. This is the work-list
-handoff. Run `node src/cli.ts close <gap key> [--night <name>]` to write and prove one test. The night defaults to today's local date. Pull-request publishing for the target is not implemented yet.
+handoff. Run `node src/cli.ts close <gap key> [--night <name>]` to write and prove one test. The night defaults to today's local date.
 Tests use saved answers and a fake scanner, never SonarQube or Tirion.
+
+## Publish one file
+
+```sh
+node src/cli.ts publish src/path/to/file.ts --night <name>
+```
+
+Set `SONAR_TOKEN` and authenticate `gh` first. The command refuses missing tokens
+or `target.repository` before changing anything. It uses `runs/<night>/worktree`
+on `nightproof/<night>`, leaving the target checkout alone. Run one publish at a
+time per night. Each version prints suite, guard, commit, push, pull request and
+gate progress. Only Nightproof test paths may differ from `main` before a push.
+
+The full suite produces fresh coverage. Git trailers, remote heads, PR lookup
+and per-commit scanner receipts make restarts safe. SonarQube must finish that
+exact commit's analysis; an older PR gate is never enough. A red gate or an open
+issue in any Nightproof test goes to Writer as a verified rejection. Referee
+re-proves the replacement against every proven gap in the file before a second
+commit and scan. A second rejection restores this job's previous file in a new
+revert commit and marks its gaps `gave-up`. Network, scanner, GitHub and API
+errors remain retryable and never cause a revert or a `gave-up` verdict.
+
+Accepted gaps keep their open issues, tagged `proven`, with a PR and commit
+comment. Publishing never pushes to `main`, force-pushes, merges, or closes the
+pull request. A person reviews and merges it.
 
 ## Run logs
 

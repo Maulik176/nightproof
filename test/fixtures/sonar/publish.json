@@ -1,0 +1,13 @@
+{
+  "task": { "id": "task-1", "status": "SUCCESS" },
+  "pullRequests": [
+    { "key": "7", "status": { "qualityGateStatus": "OK" }, "analysisDate": "2026-12-19T00:00:00+0000", "commit": { "sha": "scanned-head" } }
+  ],
+  "projectStatus": { "status": "OK" },
+  "issues": {
+    "total": 1,
+    "issues": [
+      { "key": "test-issue", "message": "Use a stronger assertion", "component": "fixture:price.nightproof.test.ts", "severity": "MAJOR" }
+    ]
+  }
+}

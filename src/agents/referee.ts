@@ -169,7 +169,11 @@ export interface CloseEvidence {
   reason: string; output: string; realRuns: boolean[]; failsOnBug: boolean; earlierCaught: boolean; testFile: string; title?: string;
 }
 
-function readsSource(node: ts.Node): boolean {
+function readsSource(node: ts.Node, imported: Set<string>): boolean {
+  const root = (expression: ts.Expression): string | undefined => {
+    while (ts.isPropertyAccessExpression(expression) || ts.isElementAccessExpression(expression)) expression = expression.expression;
+    return ts.isIdentifier(expression) ? expression.text : undefined;
+  };
   let specifier: ts.Expression | undefined;
   if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) specifier = node.moduleSpecifier;
   else if (ts.isExternalModuleReference(node)) specifier = node.expression;
@@ -178,8 +182,11 @@ function readsSource(node: ts.Node): boolean {
     if (!specifier || !ts.isStringLiteralLike(specifier)) return true; // Cannot verify a computed module path.
   } else if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
     const prop = ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
-    return ts.isMetaProperty(node.expression) && node.expression.keywordToken === ts.SyntaxKind.ImportKeyword
-      && (ts.isIdentifier(prop) || ts.isStringLiteralLike(prop)) && prop.text === "glob";
+    if (ts.isIdentifier(prop) || ts.isStringLiteralLike(prop)) {
+      if (prop.text === "getBuiltinModule") return true;
+      if (prop.text === "toString" && (imported.has(root(node.expression) ?? "") || root(node.expression) === "Function")) return true;
+      return ts.isMetaProperty(node.expression) && node.expression.keywordToken === ts.SyntaxKind.ImportKeyword && prop.text === "glob";
+    }
   }
   return !!specifier && ts.isStringLiteralLike(specifier) && (specifier.text.includes("?") || /^(?:node:)?(?:fs(?:\/promises)?|child_process)$/.test(specifier.text));
 }
@@ -187,8 +194,14 @@ function readsSource(node: ts.Node): boolean {
 // Recognize declarations from syntax, never from comments, strings or the model's answer.
 function declarations(file: string, content: string) {
   const tree = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
-  const imports = new Map<string, string>();
+  const imports = new Map<string, string>(), imported = new Set<string>();
   for (const stmt of tree.statements) {
+    if (ts.isImportDeclaration(stmt) && stmt.importClause) {
+      if (stmt.importClause.name) imported.add(stmt.importClause.name.text);
+      const bindings = stmt.importClause.namedBindings;
+      if (bindings && ts.isNamespaceImport(bindings)) imported.add(bindings.name.text);
+      if (bindings && ts.isNamedImports(bindings)) for (const b of bindings.elements) imported.add(b.name.text);
+    }
     if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier) || stmt.moduleSpecifier.text !== "vitest" || stmt.importClause?.isTypeOnly) continue;
     const bindings = stmt.importClause?.namedBindings;
     if (bindings && ts.isNamedImports(bindings)) for (const b of bindings.elements) if (!b.isTypeOnly) imports.set(b.name.text, (b.propertyName ?? b.name).text);
@@ -197,7 +210,7 @@ function declarations(file: string, content: string) {
   const line = (pos: number) => tree.getLineAndCharacterOfPosition(pos).line + 1;
   let problem: string | undefined;
   function visit(node: ts.Node) {
-    if (readsSource(node)) problem = "Test exported behaviour, not source text or process output";
+    if (readsSource(node, imported)) problem = "Test exported behaviour, not source text or process output";
     if (ts.isCallExpression(node)) {
       let base = node.expression;
       while (ts.isPropertyAccessExpression(base)) base = base.expression;
@@ -277,7 +290,7 @@ async function quoteExists(config: NightproofConfig, nightDir: string, gap: Gap,
   } finally { await removeCopy(config.target.folder, nightDir, copy); }
 }
 
-export async function prove(config: NightproofConfig, nightDir: string, gap: Gap, pass: number, draft: Draft, earlier: Gap[], log: HuntLog, signal?: AbortSignal): Promise<CloseEvidence> {
+export async function prove(config: NightproofConfig, nightDir: string, gap: Gap, pass: number, draft: Draft, earlier: Gap[], log: HuntLog, signal?: AbortSignal, revision = false): Promise<CloseEvidence> {
   const file = testName(gap.file);
   const evidence: CloseEvidence = { gapKey: gap.key, pass, testFile: file, verdict: "REJECTED", reason: "", output: "", realRuns: [], failsOnBug: false, earlierCaught: false };
   const reject = (reason: string, output = reason): CloseEvidence => ({ ...evidence, reason, output });
@@ -288,7 +301,13 @@ export async function prove(config: NightproofConfig, nightDir: string, gap: Gap
   if (a.kind === "looks-like-a-bug") return await quoteExists(config, nightDir, gap, a.quote)
     ? { ...evidence, verdict: "might-be-a-bug", reason: a.reason, output: a.quote } : reject("Quote not found in the source or project documents", a.quote);
   if (typeof draft.test !== "string") return reject("Missing test file");
-  const { problem, title, count } = inspectTest(file, draft.before ?? "", draft.test);
+  const revised = declarations(file, draft.test);
+  const previous = declarations(file, draft.before ?? "").tests;
+  const sameTitles = previous.length === revised.tests.length && previous.every(t => revised.tests.filter(r => r.title === t.title).length === 1);
+  const { problem, title, count } = revision
+    ? { problem: revised.problem ?? (!sameTitles ? "Preserve every proven test title" : undefined),
+      title: gap.evidence?.findLast(e => e.verdict === "CLOSED")?.title, count: revised.tests.length }
+    : inspectTest(file, draft.before ?? "", draft.test);
   if (problem || !title) return reject(problem ?? "Missing test title");
   evidence.title = title;
   let cleanMs = 0;

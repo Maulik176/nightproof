@@ -6,6 +6,7 @@ import { loadConfig } from "../src/config.ts";
 import { sweepCopies } from "../src/copies.ts";
 import { close } from "../src/flows/close.ts";
 import { hunt } from "../src/flows/hunt.ts";
+import { publish } from "../src/flows/publish.ts";
 import { openLog, type LogInput } from "../src/log.ts";
 import { openMemory } from "../src/memory.ts";
 import { SonarError } from "../src/sonar/client.ts";
@@ -19,6 +20,7 @@ vi.mock("../src/sonar/next-gap.ts", () => ({ openIssues: vi.fn() }));
 vi.mock("../src/config.ts", () => ({ loadConfig: vi.fn() }));
 vi.mock("../src/copies.ts", () => ({ sweepCopies: vi.fn() }));
 vi.mock("../src/flows/close.ts", () => ({ close: vi.fn() }));
+vi.mock("../src/flows/publish.ts", async importOriginal => ({ ...await importOriginal<typeof import("../src/flows/publish.ts")>(), publish: vi.fn() }));
 vi.mock("../src/flows/hunt.ts", () => ({ hunt: vi.fn() }));
 vi.mock("../src/log.ts", () => ({ openLog: vi.fn() }));
 vi.mock("../src/memory.ts", () => ({ openMemory: vi.fn() }));
@@ -63,6 +65,17 @@ it("sweeps and closes one named gap with readable progress", async () => {
   await runCli(["close", "gap-abc", "--night", "previous-night"]);
   expect(close).toHaveBeenLastCalledWith(expect.objectContaining({ nightDir: resolve("runs", "previous-night") }));
   for (const args of [["--night"], ["--night", "../escape"], ["--wrong", "night"]]) await expect(runCli(["close", "gap-abc", ...args])).rejects.toThrow("Usage");
+});
+it("publishes a named file and refuses missing credentials before any changes", async () => {
+  vi.stubEnv("SONAR_TOKEN", "");
+  await expect(runCli(["publish", "price.js"])).rejects.toThrow("Set SONAR_TOKEN");
+  expect(openLog).not.toHaveBeenCalled();
+  expect(sweepCopies).not.toHaveBeenCalled();
+  vi.stubEnv("SONAR_TOKEN", "synthetic-sonar");
+  await runCli(["publish", "price.js", "--night", "previous-night"]);
+  expect(publish).toHaveBeenCalledWith(expect.objectContaining({ file: "price.js", nightDir: resolve("runs", "previous-night"), memory, log, print: console.log }));
+  await runCli(["publish", "price.js"]);
+  for (const args of [["publish"], ["publish", "--night"], ["publish", "a", "--night"], ["publish", "a", "--night", "../bad"], ["publish", "a", "--wrong", "night"]]) await expect(runCli(args)).rejects.toThrow("Usage");
 });
 it("names the run folder using the local calendar date across a UTC year boundary", async () => {
   vi.stubEnv("TZ", "America/Los_Angeles");

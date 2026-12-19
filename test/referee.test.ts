@@ -24,6 +24,10 @@ it.each([
   "import fs from 'fs'", "import 'node:fs/promises'", "export * from 'child_process'", "import fs = require('node:fs')",
   "require('fs/promises')", "import(`node:child_process`)", "import './index.ts?raw'", "import('./index.ts?url')",
   "import.meta.glob('./*.ts')", "import.meta['glob']('./*.ts')",
+  "process.getBuiltinModule('fs').readFileSync('price.js')", "process['getBuiltinModule']('fs')",
+  "import { discount as fn } from './price.js'; fn.toString()",
+  "import * as price from './price.js'; price.discount['toString']()",
+  "import fn from './price.js'; Function.prototype.toString.call(fn)",
 ])("rejects source inspection before executing the test: %s", statement => {
   const test = "import { it } from 'vitest';\nit('one', () => {});";
   expect(inspectTest("a.ts", "", `${statement};\n${test}`).problem).toMatch(/exported behaviour/);
