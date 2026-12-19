@@ -6,7 +6,7 @@ import type { CloseEvidence, HuntResult } from "../agents/referee.ts";
 import { safeWriteFile } from "../files.ts";
 
 export type GapState = "not-reached" | "proven" | "might-be-a-bug" | "could-not-tell" | "gave-up";
-export interface Gap extends Bug { key: string; state: GapState; sonarIssue: string | null; evidence?: CloseEvidence[] }
+export interface Gap extends Bug { key: string; state: GapState; sonarIssue: string | null; carriedProof?: string; evidence?: CloseEvidence[] }
 export async function readGaps(nightDir: string): Promise<Gap[]> {
   try { return JSON.parse(await readFile(join(nightDir, "gaps.json"), "utf8")) as Gap[]; }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }

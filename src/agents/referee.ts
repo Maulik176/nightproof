@@ -192,7 +192,7 @@ function readsSource(node: ts.Node, imported: Set<string>): boolean {
 }
 
 // Recognize declarations from syntax, never from comments, strings or the model's answer.
-function declarations(file: string, content: string) {
+export function declarations(file: string, content: string) {
   const tree = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
   const imports = new Map<string, string>(), imported = new Set<string>();
   for (const stmt of tree.statements) {
