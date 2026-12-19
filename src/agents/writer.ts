@@ -42,8 +42,8 @@ export function parseAnswer(raw: string): Answer {
   let a;
   try { a = JSON.parse(raw); } catch { throw new Error("Writer answer is not JSON"); }
   if (!a || !kinds.includes(a.kind) || typeof a.reason !== "string" || !a.reason.trim() || Object.keys(a).length !== 3
-    || typeof a.quote !== "string" || (a.kind === "looks-like-a-bug" ? !a.quote.trim() : a.quote !== "")) throw new Error("Invalid Writer answer: expected kind, reason and quote");
-  return a;
+    || typeof a.quote !== "string" || (a.kind === "looks-like-a-bug" && !a.quote.trim())) throw new Error("Invalid Writer answer: expected kind, reason and quote");
+  return { ...a, quote: a.kind === "looks-like-a-bug" ? a.quote : "" };
 }
 
 export async function readDraft(path: string): Promise<Draft> {

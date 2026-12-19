@@ -29,7 +29,8 @@ it("accepts exactly the three answer shapes and no model verdict or test code", 
     const a = { kind, reason: "why", quote: kind === "looks-like-a-bug" ? "exact words" : "" };
     expect(parseAnswer(JSON.stringify(a))).toEqual(a);
   }
-  for (const a of [null, {}, { kind: "test", reason: " " }, { kind: "test", reason: "ok", quote: "", test: "code" }, { kind: "test", reason: "ok", quote: "unexpected" }, { kind: "test", reason: "ok" },
+  for (const kind of ["test", "no-visible-difference"]) expect(parseAnswer(JSON.stringify({ kind, reason: "why", quote: "irrelevant" }))).toEqual({ kind, reason: "why", quote: "" });
+  for (const a of [null, {}, { kind: "test", reason: " " }, { kind: "test", reason: "ok", quote: "", test: "code" }, { kind: "test", reason: "ok" },
     { kind: "looks-like-a-bug", reason: "why" }, { kind: "CLOSED", reason: "yes" }]) {
     expect(() => parseAnswer(JSON.stringify(a))).toThrow();
   }
