@@ -64,7 +64,7 @@ export async function publish(o: Options) {
   const folder = resolve(nightDir, "worktree");
   const gitAt = async (cwd: string, ...args: string[]) => {
     try {
-      const { stdout } = await execute("git", ["-C", cwd, ...args], { maxBuffer: 16 * 1024 * 1024 });
+      const { stdout } = await execute("git", ["-C", cwd, ...args], { maxBuffer: 16 * 1024 * 1024, timeout: 120_000, killSignal: "SIGKILL" });
       return args.includes("-z") ? stdout : stdout.trim();
     }
     catch { throw new Error("Publish Git operation failed; retry publishing"); }
@@ -97,8 +97,10 @@ export async function publish(o: Options) {
     return state.outcome;
   }
   const step = async (name: string, detail: string) => {
-    const message = errorDetails(`${name}: ${detail}`).message;
-    const id = `${state.versions.length}:${message}`;
+    const id = `${state.versions.length}:${errorDetails(`${name}: ${detail}`).message}`;
+    const plain: Record<string, string> = { guard: "Only test files changed, as allowed", suite: "The whole test suite passed", gate: "SonarQube passed the pull request" };
+    const message = errorDetails(name === "commit" ? `Committed ${detail.slice(0, 8)}` : name === "push" ? `Pushed ${detail.slice(0, 8)}`
+      : detail === "passed" && plain[name] ? plain[name] : `${name}: ${detail}`).message;
     if (state.steps?.includes(id)) return;
     (state.steps ??= []).push(id);
     await save();
@@ -130,7 +132,7 @@ export async function publish(o: Options) {
     await step("push", head);
   };
   const gh = async (...args: string[]) => {
-    try { return (await execute("gh", [...args, "--repo", config.target.repository], { cwd: folder, maxBuffer: 8 * 1024 * 1024 })).stdout.trim(); }
+    try { return (await execute("gh", [...args, "--repo", config.target.repository], { cwd: folder, maxBuffer: 8 * 1024 * 1024, timeout: 120_000, killSignal: "SIGKILL" })).stdout.trim(); }
     catch { throw new Error("GitHub command failed; retry publishing"); }
   };
   const shutdown = new AbortController();
@@ -249,7 +251,7 @@ export async function publish(o: Options) {
         state.versions.push({});
         await save();
         await o.memory.rememberWriter(file, `${state.key}:gate`, "SonarQube rejected the test file", errorDetails((await readOptional(join(dir, `${version.scanHead ?? version.head}.scan.result.json`)))!).message);
-        await log.append({ event: "handoff", agent: "referee", workItem: state.key, message: receipt.stateSummary, data: receipt });
+        await log.append({ event: "handoff", agent: "referee", workItem: state.key, message: `${receipt.stateSummary} for ${file}`, data: receipt });
         continue;
       }
       const outcome = version.rejected ? "gave-up" : "proven";

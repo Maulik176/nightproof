@@ -12,6 +12,20 @@ import { readGaps, saveGaps, type Gap } from "../src/sonar/gap-report.ts";
 import { fixture, suggestions } from "./hunt-fixture.ts";
 import * as tests from "../src/tests/vitest.ts";
 
+const commands = vi.hoisted(() => ({ calls: [] as { command: string; args: string[]; timeout?: number }[], fail: "" }));
+vi.mock("node:util", async original => {
+  const util = await original<typeof import("node:util")>();
+  return { ...util, promisify(fn: typeof execFile) {
+    const execute = util.promisify(fn);
+    return async (command: string, args: string[], options?: { timeout?: number; maxBuffer?: number }) => {
+      if (options?.maxBuffer) {
+        commands.calls.push({ command, args, timeout: options.timeout });
+        if (args.includes(commands.fail)) throw Object.assign(Error("timed out"), { killed: true, signal: "SIGKILL" });
+      }
+      return execute(command, args, options ?? {});
+    };
+  } };
+});
 const run = promisify(execFile), testFile = "price.nightproof.test.ts";
 const authored = "import { it, expect } from 'vitest';\nimport { discount, total } from './price.js';\nit('discount', () => expect(discount(10)).toBe(9));\nit('total', () => expect(total(10)).toBe(20));\n";
 const repaired = authored.replace("discount(10)).toBe(9)", "discount(20)).toBe(19)");
@@ -68,7 +82,9 @@ async function setup(verdicts = ["OK"], secondGap = false) {
 
 it("publishes one proven file, pins the scan, preserves tags and comments once", async () => {
   const f = await setup();
+  commands.calls = [];
   expect(await publish(f)).toBe("proven");
+  expect(commands.calls.filter(c => ["git", "gh"].includes(c.command)).every(c => c.timeout === 120_000)).toBe(true);
   const head = await f.git("rev-parse", "HEAD"), plan = await f.plan();
   expect(await f.git("branch", "--show-current")).toBe("nightproof/night");
   expect(await f.git("show", "-s", "--format=%B", "HEAD")).toContain("Nightproof-Job: publish:price.js:r1");
@@ -78,12 +94,20 @@ it("publishes one proven file, pins the scan, preserves tags and comments once",
   expect(plan.scans[0].args).toEqual(expect.arrayContaining([`-Dsonar.scm.revision=${head}`, "-Dsonar.qualitygate.wait=true", "-Dsonar.pullrequest.key=7", "-Dsonar.pullrequest.branch=nightproof/night", "-Dsonar.pullrequest.base=main"]));
   expect(plan.tags["issue-discount"]).toEqual(["existing", "proven"]);
   expect(plan.comments["issue-discount"][0].markdown).toContain(head);
-  expect(f.print.mock.calls.map(([line]) => line.split(":")[0])).toEqual(["suite", "guard", "commit", "push", "pull request", "gate"]);
+  expect(f.print.mock.calls.flat()).toEqual(["The whole test suite passed", "Only test files changed, as allowed", `Committed ${head.slice(0, 8)}`, `Pushed ${head.slice(0, 8)}`, expect.stringContaining("pull request"), "SonarQube passed the pull request"]);
   expect(plan.gh.every((args: string[]) => args.at(-1) === "example/fixture")).toBe(true);
   expect(await publish(f)).toBe("proven");
   expect(await f.plan()).toEqual(plan);
   expect(JSON.stringify(f.events)).not.toMatch(/synthetic-(sonar|gh)-secret/);
   expect((await run("git", ["-C", f.target, "branch", "--show-current"])).stdout.trim()).toBe("main");
+}, 30_000);
+
+it.each(["push", "pr"])("leaves a timed-out %s command retryable", async command => {
+  const f = await setup(); commands.fail = command;
+  try { await expect(publish(f)).rejects.toThrow(/retry publishing/); }
+  finally { commands.fail = ""; }
+  expect((await readGaps(f.nightDir))[0].state).toBe("proven");
+  expect(await publish(f)).toBe("proven");
 }, 30_000);
 
 it.each(["OK", "ERROR"])("repairs one rejection, re-proves all gaps, then finishes with %s", async status => {
