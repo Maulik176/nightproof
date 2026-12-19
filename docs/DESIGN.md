@@ -91,7 +91,7 @@ Jobs live in Omega's work queue (`createWorkQueue` with a `filePath`). Each job 
 | `hunt` | `hunt:<file>:r<round>` | Breaker, then Referee's bug check |
 | `list` | `list:<file>:r<round>` | Scans main with the gap report, stores SonarQube's issue keys |
 | `close` | `close:<gapKey>` | Writer (Tirion edits the test file in its copy) and Referee (proves it in fresh copies), up to three passes |
-| `publish` | `publish:<file>:r<round>` | Commit, push, scan, gate |
+| `publish` | `publish:<file>:r<round>` (later batches append a hash of their new gap keys) | Commit, push, scan, gate |
 | `report` | `report:<night>` | Morning report |
 
 - When a gap closes, the file's new Nightproof test is saved under `runs/<night>/tests/`. The next gap in the same source file starts from it.
@@ -99,6 +99,7 @@ Jobs live in Omega's work queue (`createWorkQueue` with a `filePath`). Each job 
 - Referee's bug check is one long step, so it also saves each bug's result as soon as it's known. After a restart it continues with the first bug that has no saved result.
 - A job that was running when the crew died is picked up again when its hold runs out. It resumes from its checkpoint.
 - Every outside effect checks first whether it already happened. A commit carries the trailer `Nightproof-Job: <key>`. The pull request is looked up by its branch before one is created.
+- A publish batch owns only its new gaps; earlier published gaps keep their state. A retry scans the current branch head when only newer Nightproof commits are on top. A rejected repair is reverted in its own test file, pushed and scanned again; that final scan is informational. Tool failures retry, but an invalid or unproven repair ends as `gave-up`. A whole-suite failure is repeated once before rejection, with the reason saved. Interrupted test edits are removed from the night's checkout before publishing another file.
 - At start, stop any Tirion process left over from a dead crew and remove its project copy.
 
 ## 8. Project copies

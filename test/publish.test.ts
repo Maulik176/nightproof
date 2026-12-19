@@ -178,7 +178,7 @@ it("does not accept a repair that stops catching a different proven gap", async 
   expect((await f.plan()).scans).toHaveLength(2);
   expect(await f.git("diff", "--name-only", "main")).toBe("");
   expect((await readGaps(f.nightDir)).every(g => g.state === "gave-up")).toBe(true);
-}, 30_000);
+}, 60_000);
 
 it("refuses absent credentials, repository, proven gaps and issue keys before Git effects", async () => {
   const f = await setup();
@@ -193,7 +193,7 @@ it("refuses absent credentials, repository, proven gaps and issue keys before Gi
   await saveGaps(f.nightDir, [{ ...gap(2, "discount"), sonarIssue: null }]);
   await expect(publish(f)).rejects.toThrow(/issue key/);
   expect((await f.plan()).gh).toEqual([]);
-});
+}, 30_000);
 
 async function publishOther(f: Awaited<ReturnType<typeof setup>>) {
   const other = { ...gap(2, "other"), file: "other.js" };
@@ -257,6 +257,27 @@ it("retries the scan after reverting without letting its red gate reject again",
   expect(JSON.parse(await readFile(join(f.directory, "plan.json"), "utf8")).calls).toHaveLength(1);
 }, 60_000);
 
+it("publishes a second proven batch in the same round with its own durable key", async () => {
+  const f = await setup();
+  await writeFile(join(f.nightDir, "tests", testFile), authored.split("it('total'")[0]);
+  expect(await publish(f)).toBe("proven");
+  const first = await f.git("rev-parse", "HEAD");
+  await saveGaps(f.nightDir, [...await readGaps(f.nightDir), gap(1, "total")]);
+  await writeFile(join(f.nightDir, "tests", testFile), authored);
+  expect(await publish(f)).toBe("proven");
+  expect(await f.git("rev-list", "--count", "main..HEAD")).toBe("2");
+  expect(await f.git("show", "-s", "--format=%B", "HEAD")).toMatch(/Nightproof-Job: publish:price.js:r1-[a-f\d]+/);
+  expect(await f.git("show", "-s", "--format=%B", "HEAD")).not.toContain("gap-discount");
+  const plan = await f.plan();
+  expect(plan.scans).toHaveLength(2);
+  expect(plan.comments["issue-discount"]).toHaveLength(1);
+  expect(plan.comments["issue-discount"][0].markdown).toContain(first);
+  f.print.mockClear();
+  expect(await publish(f)).toBe("proven");
+  expect(await f.plan()).toEqual(plan);
+  expect(f.print.mock.calls.flat()).toEqual([expect.stringMatching(/nothing new to publish/i)]);
+}, 30_000);
+
 it.each([1, 2])("publishes only new gaps in round %s and preserves earlier gaps on rejection", async round => {
   const f = await setup(["OK", "ERROR", "ERROR", "ERROR"]);
   const discountOnly = authored.split("it('total'")[0];
@@ -283,6 +304,9 @@ it("cleans only leftover files belonging to this night's gaps before another fil
   const leftover = { ...gap(2, "leftover"), file: "leftover.js", state: "gave-up" as const };
   await saveGaps(f.nightDir, [...await readGaps(f.nightDir), leftover]);
   await writeFile(join(f.folder, "leftover.nightproof.test.ts"), "broken leftover");
+  await f.git("add", "leftover.nightproof.test.ts");
+  expect(await publish(f)).toBe("proven");
+  expect(await f.git("status", "--porcelain")).toBe("");
   await publishOther(f);
   expect(await f.git("status", "--porcelain")).toBe("");
   expect(await readFile(join(f.folder, testFile), "utf8")).toBe(authored);

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rm, symlink } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, symlink } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { createHandoffReceipt, makeVerifiedHandoff } from "@future-agi/omega-core";
@@ -18,7 +18,7 @@ import { scanPullRequest } from "../sonar/scan.ts";
 import { runTests, stopRunningTests } from "../tests/vitest.ts";
 
 const execute = promisify(execFile);
-interface Version { head?: string; suite?: boolean; rejected?: boolean; proof?: boolean }
+interface Version { head?: string; scanHead?: string; suite?: boolean; failures?: number; rejected?: boolean; reason?: string; proof?: boolean }
 interface Progress { key: string; gaps: string[]; versions: Version[]; pr?: { number: number; url: string }; outcome?: "proven" | "gave-up"; steps?: string[] }
 interface Options {
   config: NightproofConfig; nightDir: string; file: string; log: HuntLog; memory: HuntMemory;
@@ -40,13 +40,23 @@ export async function publish(o: Options) {
   const branch = `nightproof/${night}`, test = testName(file), client = o.client ?? sonarClient(config.sonarqube);
   const gaps = await readGaps(nightDir), proven = gaps.filter(g => g.file === file && g.state === "proven");
   const round = Math.max(...gaps.filter(g => g.file === file).map(g => g.round));
-  const dir = join(nightDir, "publish", createHash("sha256").update(file).digest("hex").slice(0, 16), `r${round}`);
-  const statePath = join(dir, "progress.json"), saved = await readOptional(statePath);
-  if (!saved && !proven.length) throw new Error("No proven gaps in this file");
-  const state: Progress = saved ? JSON.parse(saved) : { key: `publish:${file}:r${round}`, gaps: proven.map(g => g.key), versions: [{}] };
+  const root = join(nightDir, "publish", createHash("sha256").update(file).digest("hex").slice(0, 16));
+  await mkdir(root, { recursive: true });
+  const jobs: { name: string; state: Progress }[] = [];
+  for (const name of await readdir(root)) {
+    const saved = await readOptional(join(root, name, "progress.json"));
+    if (saved) jobs.push({ name, state: JSON.parse(saved) });
+  }
+  const owned = new Set(jobs.flatMap(job => job.state.gaps));
+  const fresh = proven.filter(g => !owned.has(g.key));
+  const pending = jobs.find(job => !job.state.outcome) ?? (!fresh.length ? jobs.at(-1) : undefined);
+  if (!pending && !fresh.length) throw new Error("No proven gaps in this file");
+  const batch = jobs.some(job => job.name === `r${round}`)
+    ? `r${round}-${createHash("sha256").update(fresh.map(g => g.key).sort().join("\n")).digest("hex").slice(0, 16)}` : `r${round}`;
+  const dir = join(root, pending?.name ?? batch), statePath = join(dir, "progress.json");
+  const state: Progress = pending?.state ?? { key: `publish:${file}:${batch}`, gaps: fresh.map(g => g.key), versions: [{}] };
   const selected = state.gaps.map(key => gaps.find(g => g.key === key)!);
   if (selected.some(g => !g?.sonarIssue)) throw new Error("Every published gap needs its SonarQube issue key");
-  if (state.outcome) return state.outcome;
   await mkdir(dir, { recursive: true });
   const save = () => safeWriteFile(statePath, JSON.stringify(state));
   await save();
@@ -69,6 +79,22 @@ export async function publish(o: Options) {
     if (await git("branch", "--show-current") !== branch) throw new Error("Refusing to publish outside the night's branch");
   };
   await assertBranch();
+  // Only discard our own interrupted test edits, never unrelated checkout contents.
+  const cleanTests = async () => {
+    const tracked = new Set([
+      ...(await git("ls-tree", "-r", "--name-only", "-z", "HEAD")).split("\0"),
+      ...(await git("ls-files", "-z")).split("\0"),
+    ]);
+    for (const path of new Set(gaps.map(g => testName(g.file)))) {
+      if (tracked.has(path)) await git("restore", "--source=HEAD", "--staged", "--worktree", "--", path);
+      else await rm(join(folder, path), { force: true });
+    }
+  };
+  await cleanTests();
+  if (state.outcome) {
+    o.print?.(`Nothing new to publish for ${file}.`);
+    return state.outcome;
+  }
   const step = async (name: string, detail: string) => {
     const message = errorDetails(`${name}: ${detail}`).message;
     const id = `${state.versions.length}:${message}`;
@@ -107,16 +133,29 @@ export async function publish(o: Options) {
     catch { throw new Error("GitHub command failed; retry publishing"); }
   };
   const shutdown = new AbortController();
+  const suite = async () => {
+    await rm(join(folder, "coverage", "lcov.info"), { force: true });
+    const run = await runTests(folder, { ...config.tests, full: config.tests.coverage }, "full", "", { signal: shutdown.signal });
+    if (run.state === "passed") {
+      const coverage = await readOptional(join(folder, "coverage", "lcov.info"));
+      if (!coverage || !/^SF:.+/m.test(coverage) || !/^DA:\d+,\d+/m.test(coverage) || !/^end_of_record$/m.test(coverage)) throw new Error("Publish suite did not produce fresh coverage");
+    }
+    return run;
+  };
+  const scan = async () => {
+    const head = await git("rev-parse", "HEAD");
+    return scanPullRequest(config, folder, String(state.pr!.number), branch, head, join(dir, `${head}.scan`), client);
+  };
   const dispose = installTirionShutdown([], log, async () => { shutdown.abort(); await stopRunningTests(); });
   try {
     for (;;) {
       const index = state.versions.length - 1, version = state.versions[index];
       const commitKey = index ? `${state.key}:repair` : state.key;
       version.head ??= await findCommit(commitKey);
-      if (!version.head) {
+      if (!version.head && !version.rejected) {
         if (index && !version.proof) {
           const rejected = state.versions[index - 1];
-          const finding = JSON.parse((await readOptional(join(dir, `${rejected.head}.scan.result.json`)))!);
+          const finding = JSON.parse((await readOptional(join(dir, `${rejected.scanHead ?? rejected.head}.scan.result.json`)))!);
           const reason = errorDetails(`SonarQube gate ${finding.status}; ${finding.issues.map((i: { message: string }) => i.message).join("; ")}`).message;
           const rejection = makeVerifiedHandoff({ verified: false, refutation: { role: "Referee", reason, evidence: errorDetails(JSON.stringify(finding)).message } });
           const draftPath = join(dir, "repair.json");
@@ -125,39 +164,66 @@ export async function publish(o: Options) {
               { agent: writerAgent, messages: [{ role: "user", content: state.key }], modalities: ["text"], tools: [], signal: shutdown.signal });
           }
           const draft = await readDraft(draftPath);
-          for (const gap of selected) {
+          for (const gap of proven) {
             const path = join(dir, `${gap.key}.proof.json`);
             const old = await readOptional(path);
             const evidence = old ? JSON.parse(old) : await prove(config, nightDir, gap, 2, draft, [], log, shutdown.signal, true);
             if (!old) await safeWriteFile(path, JSON.stringify(evidence));
-            if (evidence.verdict !== "CLOSED") throw new Error("Writer's gate repair is not proven for every gap; retry publishing");
+            if (evidence.verdict !== "CLOSED") {
+              version.rejected = true;
+              version.reason = `Writer's gate repair is not proven for every gap: ${evidence.reason}`;
+              await save();
+              break;
+            }
           }
-          await safeWriteFile(join(nightDir, "tests", test), draft.test!);
-          version.proof = true;
-          await save();
+          if (!version.rejected) {
+            await safeWriteFile(join(nightDir, "tests", test), draft.test!);
+            version.proof = true;
+            await save();
+          }
         }
-        await mkdir(dirname(join(folder, test)), { recursive: true });
-        await safeWriteFile(join(folder, test), await readFile(join(nightDir, "tests", test), "utf8"));
-        if (!version.suite) {
-          await rm(join(folder, "coverage", "lcov.info"), { force: true });
-          const run = await runTests(folder, { ...config.tests, full: config.tests.coverage }, "full", "", { signal: shutdown.signal });
-          if (run.state !== "passed") { await step("suite", "failed"); throw new Error("Publish whole suite failed"); }
-          const coverage = await readOptional(join(folder, "coverage", "lcov.info"));
-          if (!coverage || !/^SF:.+/m.test(coverage) || !/^DA:\d+,\d+/m.test(coverage) || !/^end_of_record$/m.test(coverage)) throw new Error("Publish suite did not produce fresh coverage");
-          version.suite = true;
-          await save();
-          await step("suite", "passed");
+        if (!version.rejected) {
+          try {
+            await mkdir(dirname(join(folder, test)), { recursive: true });
+            await safeWriteFile(join(folder, test), await readFile(join(nightDir, "tests", test), "utf8"));
+            if (!version.suite) {
+              const run = await suite();
+              if (run.state !== "passed") {
+                version.failures = (version.failures ?? 0) + 1;
+                version.reason = errorDetails(`Publish whole suite failed: ${run.reason ?? ""}\n${run.output}`).message;
+                version.rejected = version.failures >= 2 ? true : undefined;
+                await save();
+                await step("suite", version.reason);
+                if (!version.rejected) throw new Error("Publish whole suite failed; repeat once before rejecting");
+              } else {
+                version.suite = true;
+                await save();
+                await step("suite", "passed");
+              }
+            }
+            if (!version.rejected) {
+              await guard();
+              await step("guard", "passed");
+              await git("add", "--", test);
+              await git("commit", "--only", "-m", `Prove ${selected.map(g => g.key).join(", ")}\n\nNightproof-Job: ${commitKey}`, "--", test);
+              version.head = await git("rev-parse", "HEAD");
+              await save();
+              await step("commit", version.head);
+            }
+          } finally { await cleanTests(); }
         }
-        await guard();
-        await step("guard", "passed");
-        await git("add", "--", test);
-        await git("commit", "--only", "-m", `Prove ${selected.map(g => g.key).join(", ")}\n\nNightproof-Job: ${commitKey}`, "--", test);
-        version.head = await git("rev-parse", "HEAD");
-        await save();
-        await step("commit", version.head);
       }
       if (version.rejected === undefined) {
-        if (await git("rev-parse", "HEAD") !== version.head) throw new Error("Night branch changed since this job's commit; refusing to push or scan");
+        const head = await git("rev-parse", "HEAD");
+        if (head !== version.head) {
+          if (await git("merge-base", version.head!, head) !== version.head) throw new Error("Night branch changed outside Nightproof");
+          for (const newer of (await git("rev-list", `${version.head}..HEAD`)).split("\n")) {
+            if (!/^Nightproof-Job: publish:/m.test(await git("show", "-s", "--format=%B", newer))) throw new Error("Night branch changed outside Nightproof");
+          }
+          if ((await suite()).state !== "passed") throw new Error("Publish whole suite failed on the current branch");
+        }
+        version.scanHead = head;
+        await save();
         await push();
         if (!state.pr) {
           const lookup = async () => JSON.parse(await gh("pr", "list", "--head", branch, "--base", "main", "--state", "open", "--json", "number,url"));
@@ -171,30 +237,35 @@ export async function publish(o: Options) {
           await save();
         }
         await step("pull request", state.pr!.url);
-        const finding = await scanPullRequest(config, folder, String(state.pr!.number), branch, version.head,
-          join(dir, `${version.head}.scan`), client);
+        const finding = await scan();
         version.rejected = finding.status !== "OK" || finding.issues.length > 0;
         await save();
         await step("gate", version.rejected ? "rejected" : "passed");
       }
-      if (version.rejected && index === 0) {
+      if (version.rejected && index === 0 && version.head) {
         const receipt = createHandoffReceipt({ from: { id: "referee" }, to: { id: "writer" }, workItem: state.key,
           stateSummary: "A finished SonarQube scan rejected the proven tests" });
         state.versions.push({});
         await save();
-        await o.memory.rememberWriter(file, `${state.key}:gate`, "SonarQube rejected the test file", errorDetails((await readOptional(join(dir, `${version.head}.scan.result.json`)))!).message);
+        await o.memory.rememberWriter(file, `${state.key}:gate`, "SonarQube rejected the test file", errorDetails((await readOptional(join(dir, `${version.scanHead ?? version.head}.scan.result.json`)))!).message);
         await log.append({ event: "handoff", agent: "referee", workItem: state.key, message: receipt.stateSummary, data: receipt });
         continue;
       }
       const outcome = version.rejected ? "gave-up" : "proven";
       if (version.rejected) {
+        await step("rejection", `rejected: ${version.reason ?? "SonarQube gate or test issues"}`);
         const key = `${state.key}:revert`;
-        if (!await findCommit(key)) {
+        if (state.versions[0].head && !await findCommit(key)) {
           // Restore only this job's file to its pre-job tree, retaining other published files.
           await git("restore", `--source=${state.versions[0].head}^`, "--staged", "--worktree", "--", test);
           await git("commit", "--only", "-m", `Revert tests for ${selected.map(g => g.key).join(", ")}\n\nNightproof-Job: ${key}`, "--", test);
         }
-        await push();
+        if (state.versions[0].head) {
+          await push();
+          // The revert is a new PR head too. Its gate is informational, never another rejection.
+          if ((await suite()).state !== "passed") throw new Error("Publish whole suite failed after revert");
+          await scan();
+        }
         const kept = await readOptional(join(folder, test));
         if (kept === undefined) await rm(join(nightDir, "tests", test), { force: true });
         else await safeWriteFile(join(nightDir, "tests", test), kept);
