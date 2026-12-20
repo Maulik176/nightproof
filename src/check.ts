@@ -49,8 +49,10 @@ export async function checkProject(config: NightproofConfig, options: { probe?: 
     const info = await inspectProject(config.target.folder);
     await withProjectCopy(info.folder, async copy => {
       let run = await runTests(copy, config.tests, "full", "");
-      if (run.state !== "passed") run = await runTests(copy, config.tests, "full", "");
-      if (run.state !== "passed") { problem("Clean tests failed or timed out; fix the target's tests or tests.full before starting a night."); return; }
+      if (run.state !== "passed") {
+        await runTests(copy, config.tests, "full", "");
+        problem("Clean tests failed or timed out; run init with new settings to identify failed or unstable files before starting a night."); return;
+      }
       result.proof.tests = true;
       const coveragePath = join(copy, "coverage/lcov.info");
       let coverage = "";

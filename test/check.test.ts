@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { checkProject, chooseBug } from "../src/check.ts";
 import { projectFixture } from "./project-fixture.ts";
+import * as targetTests from "../src/tests/vitest.ts";
 
 let directory: string;
 afterEach(async () => { vi.unstubAllEnvs(); vi.restoreAllMocks(); if (directory) await rm(directory, { recursive: true, force: true }); });
@@ -40,6 +41,15 @@ it("says plainly when generated test files would dirty the target", async () => 
   expect(result.ok).toBe(true);
   expect(result.notes?.join("\n")).toMatch(/generated.*coverage.*dirty.*outside/i);
   expect(await f.git("status", "--porcelain", "--untracked-files=all")).toBe("");
+});
+it("does not call a flaky clean failure caught even if the clean retry passes", async () => {
+  const f = await projectFixture(); directory = f.directory;
+  vi.stubEnv("SONAR_TOKEN", "offline-test");
+  const runner = vi.spyOn(targetTests, "runTests").mockResolvedValueOnce({ state: "failed", ms: 1, output: "unstable clean test" });
+  const result = await checkProject(f.config, services());
+  expect(result.proof.mutation).toBe(false);
+  expect(result.problems.join("\n")).toContain("Clean tests failed");
+  expect(runner).toHaveBeenCalledTimes(2);
 });
 it("chooses only a covered expression, never a string, comment or type", () => {
   expect(chooseBug("src/a.ts", "// true + 1\nexport function f() { return 2 + 1; }", new Set([2]))).toMatchObject({ line: 2 });
