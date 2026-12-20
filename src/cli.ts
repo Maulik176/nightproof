@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfig } from "./config.ts";
+import { ConfigError, loadConfig, projectStateRoot } from "./config.ts";
+import { report } from "./agents/reporter.ts";
 import { sweepCopies } from "./copies.ts";
 import { captureReceived } from "./agents/writer.ts";
 import { close } from "./flows/close.ts";
@@ -17,7 +18,7 @@ import { openIssues } from "./sonar/next-gap.ts";
 import { startShift, status } from "./shift.ts";
 import { requirePower, ShiftError } from "./night.ts";
 
-const usage = "Usage: node src/cli.ts start --night <name> [--until HH:MM] [--files a,b] | status | hunt <file> [--bugs <positive integer>] | close <gap key> [--night <name>] | publish <file> [--night <name>] | rank [--top 10] | list";
+const usage = "Usage: node src/cli.ts start --night <name> [--until HH:MM] [--files a,b] | status | hunt <file> [--bugs <positive integer>] | close <gap key> [--night <name>] | publish <file> [--night <name>] | rank [--top 10] | list | report --night <name> (all commands accept --config <file>)";
 export function parseHuntArgs(args: string[]): { file: string; count?: number } {
   const [command, file, flag, value] = args;
   if (command !== "hunt" || !file || file.startsWith("-") || ![2, 4].includes(args.length)
@@ -31,13 +32,13 @@ export function localDateName(date = new Date()): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-async function runSonarCommand(args: string[]): Promise<void> {
+async function runSonarCommand(args: string[], settings?: string): Promise<void> {
   const [command, flag, value] = args;
   if (command === "list" ? args.length !== 1 : !(args.length === 1 || (args.length === 3 && flag === "--top" && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value))))) {
     throw new Error(usage);
   }
-  const config = await loadConfig();
-  const nightDir = resolve("runs", localDateName());
+  const config = await loadConfig(settings);
+  const nightDir = resolve(projectStateRoot(config, settings), localDateName());
   const log = await openLog(nightDir, command);
   const client = sonarClient(config.sonarqube, { branch: config.target.defaultBranch });
   try {
@@ -67,7 +68,24 @@ async function runSonarCommand(args: string[]): Promise<void> {
 }
 
 export async function runCli(args: string[]): Promise<void> {
-  if (args[0] === "status" && args.length === 1) { console.log(await status(resolve("runs"))); return; }
+  let settings: string | undefined;
+  const selected: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] !== "--config") { selected.push(args[i]); continue; }
+    const value = args[++i];
+    if (settings !== undefined || !value || value.startsWith("--")) throw new Error(usage);
+    settings = value;
+  }
+  args = selected;
+  if (args[0] === "status" && args.length === 1) {
+    const root = settings === undefined ? resolve("runs") : projectStateRoot(await loadConfig(settings), settings);
+    console.log(await status(root)); return;
+  }
+  if (args[0] === "report") {
+    if (args.length !== 3 || args[1] !== "--night" || !/^[a-z\d][\w.-]*$/i.test(args[2])) throw new Error(usage);
+    const root = settings === undefined ? resolve("runs") : projectStateRoot(await loadConfig(settings), settings);
+    await report(resolve(root, args[2])); return;
+  }
   if (args[0] === "start") {
     const flags = new Map<string, string>();
     for (let i = 1; i < args.length; i += 2) {
@@ -77,26 +95,27 @@ export async function runCli(args: string[]): Promise<void> {
     }
     const night = flags.get("--night"), files = flags.get("--files")?.split(",");
     if (!night || !/^[a-z\d][\w.-]*$/i.test(night) || files?.some(f => !f.trim() || f.startsWith("/") || f.split(/[\\/]/).includes(".."))) throw new Error(usage);
-    const config = await loadConfig();
+    const config = await loadConfig(settings);
     await requirePower();
-    await startShift(config, resolve("runs", night), flags.get("--until") ?? config.closingTime, files);
+    await startShift(config, resolve(projectStateRoot(config, settings), night), flags.get("--until") ?? config.closingTime, files);
     return;
   }
-  if (["rank", "list"].includes(args[0])) return runSonarCommand(args);
+  if (["rank", "list"].includes(args[0])) return runSonarCommand(args, settings);
   const closing = args[0] === "close", publishing = args[0] === "publish";
   const namedNight = args.length === 4 && args[2] === "--night" && /^[a-z\d][\w.-]*$/i.test(args[3]);
   if (closing && (!/^gap-[\w-]+$/.test(args[1]) || (args.length !== 2 && !namedNight))) throw new Error(usage);
   if (publishing && (!args[1] || args[1].startsWith("-") || (args.length !== 2 && !namedNight))) throw new Error(usage);
   const { file, count } = closing || publishing ? { file: args[1], count: undefined } : parseHuntArgs(args);
-  const config = await loadConfig();
+  const config = await loadConfig(settings);
   if (publishing) requirePublish(config);
-  const nightDir = resolve("runs", (closing || publishing) && namedNight ? args[3] : localDateName());
+  const root = projectStateRoot(config, settings);
+  const nightDir = resolve(root, (closing || publishing) && namedNight ? args[3] : localDateName());
   const log = await openLog(nightDir, publishing ? `publish:${file}:r1` : closing ? `close:${file}` : `hunt:${file}:r1`);
   let memory: Awaited<ReturnType<typeof openMemory>> | undefined;
   try {
     const stopped = await sweepCopies(config.target.folder, nightDir, captureReceived);
     await log.append({ event: "copies.swept", message: `Stopped ${stopped} leftover workers before ${args[0]}`, data: { count: stopped } });
-    memory = await openMemory(undefined, log);
+    memory = await openMemory(settings === undefined ? undefined : resolve(root, "memory.sqlite"), log);
     if (publishing) { await publish({ config, nightDir, file, memory, log, print: console.log }); return; }
     if (closing) { await close({ config, nightDir, key: file, memory, log, print: console.log }); return; }
     const result = await hunt({ config, nightDir, file, count: count ?? config.bugsPerFile, round: 1, memory, log });
@@ -121,7 +140,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   try { await runCli(args); }
   catch (error) {
     // Only our fixed SonarQube diagnostics are safe to show; dependency output stays private.
-    console.error(error instanceof SonarError || error instanceof ShiftError ? errorDetails(error).message
+    console.error(error instanceof SonarError || error instanceof ShiftError || error instanceof ConfigError ? errorDetails(error).message
       : "Command could not finish. Check the configuration and the night log. " + usage);
     process.exitCode = 1;
   }

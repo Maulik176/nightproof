@@ -32,6 +32,23 @@ values for the target project. `loadConfig()` in `src/config.ts` reads that file
   the target's test-inclusive tsconfig, relative to its root; omit it for JavaScript.
   Nightproof never assumes a particular tsconfig filename.
 
+### More than one project
+
+Every command accepts `--config <file>`, before or after its other arguments.
+Without it, Nightproof still reads `nightproof.config.json` and uses `runs/`.
+With it, all nights, copies, scanner receipts, carried gaps and `memory.sqlite`
+live beside that settings file under `.nightproof/<project-identity>/`.
+The identity includes the settings path, checkout, GitHub destination and SonarQube
+project, so changing projects cannot reuse another project's evidence or memory.
+Keep each project's settings at a stable path and use `--config` consistently;
+legacy `runs/` is not imported into a selected project's state.
+
+```sh
+node src/cli.ts hunt src/example.ts --config projects/example.json
+node src/cli.ts status --config projects/example.json
+node src/cli.ts report --night 2026-12-20 --config projects/example.json
+```
+
 ## Hunt one file
 
 The committed `nightproof.config.json` targets `../nightproof-hono`. Install the

@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ConfigError, loadConfig } from "../src/config.ts";
+import { ConfigError, loadConfig, projectStateRoot } from "../src/config.ts";
 
 let directory: string;
 let path: string;
@@ -31,6 +31,20 @@ function setField(field: string, value: unknown): void {
   for (const part of parts.slice(0, -1)) parent = parent[part];
   parent[parts.at(-1)!] = value;
 }
+
+it("never shares explicit project state when settings, checkout, repository or SonarQube project changes", async () => {
+  await save();
+  const config = await loadConfig(path), root = projectStateRoot(config, path);
+  expect(projectStateRoot(config)).toBe(join(process.cwd(), "runs"));
+  expect(projectStateRoot(config, path)).toBe(root);
+  expect(projectStateRoot(config, join(directory, "other.json"))).not.toBe(root);
+  for (const other of [
+    { ...config, target: { ...config.target, folder: `${config.target.folder}-other` } },
+    { ...config, target: { ...config.target, repository: "other/repo" } },
+    { ...config, sonarqube: { ...config.sonarqube, projectKey: "other" } },
+    { ...config, sonarqube: { ...config.sonarqube, url: "https://other.invalid" } },
+  ]) expect(projectStateRoot(other, path)).not.toBe(root);
+});
 
 describe("loadConfig", () => {
   it("loads the documented example, resolving the folder relative to the config", async () => {

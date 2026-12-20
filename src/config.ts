@@ -1,4 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
 
 export interface NightproofConfig {
@@ -10,6 +11,15 @@ export interface NightproofConfig {
   models: { everyday: string; stronger: string; providerProfile: string };
   tirionTimeoutSeconds: number;
   sonarqube: { projectKey: string; organisation: string; url: string; tsconfigPath?: string };
+}
+
+/** Legacy commands retain runs/. Explicit settings get an isolated sibling state tree. */
+export function projectStateRoot(config: NightproofConfig, settings?: string): string {
+  if (settings === undefined) return resolve("runs");
+  const identity = JSON.stringify([resolve(settings), config.target.folder, config.target.repository,
+    config.sonarqube.url, config.sonarqube.projectKey]);
+  const key = createHash("sha256").update(identity).digest("hex");
+  return resolve(dirname(resolve(settings)), ".nightproof", key);
 }
 
 export class ConfigError extends Error {

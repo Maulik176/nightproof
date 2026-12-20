@@ -44,7 +44,7 @@ Every gap ends in one state: `proven`, `might-be-a-bug`, `could-not-tell`, `gave
 
 ## 4. Data
 
-All records are JSON lines or JSON files under `runs/<night>/`. A file that matters for a restart is written to a temporary name first, then renamed.
+All commands accept `--config <file>`. Without it, settings and `runs/<night>/` retain their legacy behavior. With it, the state root is `.nightproof/<identity>/` beside the settings file, where identity hashes the absolute settings path, checkout, GitHub repository and SonarQube URL/project. Nights, memory, carried gaps and scanner/session receipts all use that root; no legacy state is imported. All records are JSON lines or JSON files under the selected state root's `<night>/`. A file that matters for a restart is written to a temporary name first, then renamed.
 
 - **Bug:** `id` (short hash of file, original and replacement), `file`, `line`, `original`, `replacement`, `userSees`, `round`
 - **Bug result:** `bugId`, `state` (`caught`, `gap`, `unusable`), `caughtBy` (`related`, `full`), `ms`
