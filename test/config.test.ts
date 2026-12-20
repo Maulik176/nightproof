@@ -110,6 +110,7 @@ describe("loadConfig", () => {
   });
 
   it.each([
+    ["tests.coverageAvailable", "yes"], ["tests.excludedFiles", ["../outside.test.ts"]], ["tests.skippedProjects", [3]],
     ["tests.tool", "mocha"], ["tests.config", "../outside"], ["tests.projects", "unit"], ["tests.projects", [3]],
     ["target.packageManager", "bun"],
     ["target.defaultBranch", "--bad"], ["target.defaultBranch", "a..b"], ["target.defaultBranch", 3],

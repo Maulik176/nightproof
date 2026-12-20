@@ -72,8 +72,9 @@ async function runSonarCommand(args: string[], settings?: string): Promise<void>
 
 export function printCheck(result: CheckResult): void {
   const state = (ready: boolean) => ready ? "ready" : "not ready";
-  console.log(`Clean tests: ${state(result.proof.tests)}; coverage: ${state(result.proof.coverage)}; planted bug caught: ${state(result.proof.mutation)}.`);
+  console.log(`Clean tests: ${state(result.proof.tests)}; coverage: ${result.coverageUnavailable ? "unavailable (optional)" : state(result.proof.coverage)}; planted bug caught: ${state(result.proof.mutation)}.`);
   console.log(`Tirion: ${state(result.ready.tirion)}; GitHub: ${state(result.ready.github)}; SonarQube: ${state(result.ready.sonarqube)}.`);
+  for (const sentence of result.notes ?? []) console.log(sentence);
   for (const sentence of result.problems) console.log(sentence);
   if (!result.ok) process.exitCode = 1;
 }

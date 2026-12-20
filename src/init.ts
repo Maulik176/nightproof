@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { lstat, mkdir, open, readFile, realpath } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { promisify } from "node:util";
@@ -70,7 +71,11 @@ export async function initProject(target: string, settings = "nightproof.config.
       return adapter.readProjects(adapter.discoveryFromOutput ? run.output : await readFile(join(copy, report), "utf8"));
     });
   } catch { throw new ProjectError("Test projects could not be discovered; install the target dependencies and fix the test configuration before running init."); }
-  const selection = await withProjectCopy(info.folder, copy => selectBaseline(copy, tool, { config: testConfig }, projects));
+  const require = createRequire(join(info.folder, "package.json"));
+  const coverageAvailable = tool === "jest" || ["@vitest/coverage-v8", "@vitest/coverage-istanbul"].some(name => {
+    try { require.resolve(name); return true; } catch { return false; }
+  });
+  const selection = await withProjectCopy(info.folder, copy => selectBaseline(copy, tool, { config: testConfig, clean: true, coverageAvailable }, projects));
   const sources = sourceFiles(info.files);
   const folders = [...new Set(sources.map(file => /^(.*?(?:src|lib|app|source))(?:\/|$)/.exec(dirname(file))?.[1] ?? dirname(file)))];
   const product = folders.filter(folder => /(?:^|\/)(?:src|lib|app|source)$/.test(folder));
@@ -95,7 +100,7 @@ export async function initProject(target: string, settings = "nightproof.config.
   const hasCompiler = info.manifests.some(pkg => pkg.devDependencies?.typescript || pkg.dependencies?.typescript);
   const config: NightproofConfig = {
     target: { folder: info.folder, repository, defaultBranch: branch, packageManager: manager as "npm" | "pnpm" | "yarn", sources: roots },
-    tests: { tool, ...(testConfig && { config: testConfig }), ...selection, ...adapter.commands({ config: testConfig, ...selection }),
+    tests: { tool, ...(testConfig && { config: testConfig }), ...selection, coverageAvailable, ...adapter.commands({ config: testConfig, ...selection, clean: true }),
       ...(hasTypes && hasCompiler && tsconfig && { types: `node_modules/.bin/tsc -p ${JSON.stringify(tsconfig)} --noEmit` }) },
     closingTime: "07:00", bugsPerFile: 15, maxRounds: 3, tirionTimeoutSeconds: 600,
     models: { everyday: "gpt-6.1-terra", stronger: "gpt-6.2-astra", providerProfile: "chatgpt" },

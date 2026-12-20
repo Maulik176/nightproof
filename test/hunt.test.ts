@@ -75,6 +75,19 @@ it("skips a project whose full suite already fails and writes no false verdicts 
   expect(f.events.some(event => event.event === "hunt.skipped")).toBe(true);
   expect(f.events.find(event => event.event === "sonar.uncovered")?.message).toContain("unknown (SONAR_TOKEN is not set)");
 }, 20_000);
+it("tells Breaker uncovered lines are unknown without querying stale SonarQube coverage", async () => {
+  const f = await fixture(); directory = f.directory;
+  Object.assign(f.config.tests, { coverageAvailable: false });
+  memory = await openMemory(join(directory, "memory.sqlite"), f.log);
+  vi.stubEnv("SONAR_TOKEN", "synthetic-token");
+  const before = vi.mocked(sonarClient).mock.calls.length;
+  const fakeBreaker: ModelProvider = { id: "fake", supports: ["text"], async generate(request) {
+    expect(request.messages.at(-1)!.content).toContain("uncovered lines: unknown");
+    return { content: JSON.stringify({ bugs: [suggestions[0]] }) };
+  } };
+  expect((await hunt({ ...f, file: "price.js", round: 1, count: 1, memory, uncoveredLines: [3], fakeBreaker })).results[0].state).toBe("caught");
+  expect(vi.mocked(sonarClient).mock.calls.length).toBe(before);
+}, 30_000);
 it("hunts without uncovered lines when SonarQube is down", async () => {
   const f = await fixture(); directory = f.directory;
   memory = await openMemory(join(directory, "memory.sqlite"), f.log);

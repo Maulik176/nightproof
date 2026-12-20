@@ -38,6 +38,18 @@ export async function selectBaseline(copy: string, tool: TestTool, options: Tool
     for (const file of failing) excluded.add(file);
   }
   if (projects.length && !selected.projects.length) throw new ProjectError("No test project passed on clean code; make at least one local test project runnable before running init.");
+  if (options.coverageAvailable) {
+    const commands = { tool, ...adapter.commands({ ...options, projects: selected.projects, excludedFiles: [...excluded] }) };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const report = ".nightproof-baseline.json";
+      await rm(join(copy, report), { force: true });
+      const run = await runTests(copy, { ...commands, full: adapter.reportCommand(commands.coverage, report) }, "full", "");
+      const rows = adapter.readRunReport(await readFile(join(copy, report), "utf8").catch(() => undefined), copy);
+      for (const file of rows?.failed ?? []) excluded.add(file);
+      if (run.state === "passed") break;
+      if (!rows?.failed.length) throw new ProjectError("Clean coverage could not run; fix the installed coverage provider or test configuration before running init.");
+    }
+  }
   if (excluded.size > files.size * 0.05) throw new ProjectError(`Stopping: ${excluded.size} of ${files.size} test files would be left out, more than 5%; fix the clean test failures before running init.`);
   selected.excludedFiles = [...excluded].sort();
   return selected;

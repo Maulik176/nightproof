@@ -5,7 +5,7 @@ import { supportedTestTools, type TestTool } from "./tests/tool.ts";
 
 export interface NightproofConfig {
   target: { folder: string; repository: string; defaultBranch?: string; sources?: string[]; packageManager?: "npm" | "pnpm" | "yarn" };
-  tests: { related: string; full: string; file: string; coverage: string; types?: string; tool?: TestTool; config?: string; projects?: string[]; excludedFiles?: string[]; skippedProjects?: { name: string; reason: string }[] };
+  tests: { related: string; full: string; file: string; coverage: string; types?: string; tool?: TestTool; config?: string; projects?: string[]; coverageAvailable?: boolean; excludedFiles?: string[]; skippedProjects?: { name: string; reason: string }[] };
   closingTime: string;
   bugsPerFile: number;
   maxRounds: number;
@@ -129,6 +129,8 @@ export async function loadConfig(path = "nightproof.config.json"): Promise<Night
   if (manager !== undefined && !["npm", "pnpm", "yarn"].includes(manager as string)) problems.push("target.packageManager: use npm, pnpm or yarn.");
   if (testConfig !== undefined && !localPath(testConfig)) problems.push("tests.config: use a relative test configuration path without parent traversal.");
   if (projects !== undefined && (!Array.isArray(projects) || !projects.every(p => typeof p === "string" && p.trim()))) problems.push("tests.projects: use a list of detected project names.");
+  const coverageAvailable = valueAt("tests.coverageAvailable");
+  if (coverageAvailable !== undefined && typeof coverageAvailable !== "boolean") problems.push("tests.coverageAvailable: use true or false for installed coverage support.");
   const excludedFiles = valueAt("tests.excludedFiles"), skippedProjects = valueAt("tests.skippedProjects");
   if (excludedFiles !== undefined && (!Array.isArray(excludedFiles) || !excludedFiles.every(localPath))) problems.push("tests.excludedFiles: use relative test file paths without parent traversal.");
   if (skippedProjects !== undefined && (!Array.isArray(skippedProjects) || !skippedProjects.every(row => isObject(row) && typeof row.name === "string" && typeof row.reason === "string"))) problems.push("tests.skippedProjects: use project names with plain reasons.");
@@ -143,6 +145,7 @@ export async function loadConfig(path = "nightproof.config.json"): Promise<Night
       ...(tool !== undefined && { tool: tool as TestTool }),
       ...(testConfig !== undefined && { config: testConfig as string }),
       ...(projects !== undefined && { projects: projects as string[] }),
+      ...(coverageAvailable !== undefined && { coverageAvailable: coverageAvailable as boolean }),
       ...(excludedFiles !== undefined && { excludedFiles: excludedFiles as string[] }),
       ...(skippedProjects !== undefined && { skippedProjects: skippedProjects as { name: string; reason: string }[] }),
       related: command("tests.related", true),

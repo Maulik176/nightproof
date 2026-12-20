@@ -11,7 +11,7 @@ import { runTests } from "./tests/vitest.ts";
 
 export interface SmokeBug { file: string; line: number; start: number; end: number; replacement: string }
 /** Deterministic syntax walk over covered executable expressions, not text or a model. */
-export function chooseBug(file: string, source: string, covered: Set<number>): SmokeBug | undefined {
+export function chooseBug(file: string, source: string, covered?: Set<number>): SmokeBug | undefined {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   let found: SmokeBug | undefined;
   const operators = new Map<ts.SyntaxKind, string>([
@@ -26,7 +26,7 @@ export function chooseBug(file: string, source: string, covered: Set<number>): S
       : node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword ? node : undefined;
     if (candidate) {
       const start = candidate.getStart(tree), line = tree.getLineAndCharacterOfPosition(start).line + 1;
-      if (covered.has(line)) found = { file, line, start, end: candidate.end,
+      if (!covered || covered.has(line)) found = { file, line, start, end: candidate.end,
         replacement: operators.get(candidate.kind) ?? (candidate.kind === ts.SyntaxKind.TrueKeyword ? "false" : "true") };
     }
     if (!found) ts.forEachChild(node, visit);
@@ -36,26 +36,44 @@ export function chooseBug(file: string, source: string, covered: Set<number>): S
 }
 
 type Probe = (command: string, args: string[], options: ExecFileOptions) => Promise<unknown>;
-export interface CheckResult { ok: boolean; problems: string[]; proof: { tests: boolean; coverage: boolean; mutation: boolean }; ready: { tirion: boolean; github: boolean; sonarqube: boolean } }
+export interface CheckResult { ok: boolean; problems: string[]; notes?: string[]; coverageUnavailable?: boolean; proof: { tests: boolean; coverage: boolean; mutation: boolean }; ready: { tirion: boolean; github: boolean; sonarqube: boolean } }
 
 /** Never calls a model or installs anything; all test work happens in a disposable clone. */
 export async function checkProject(config: NightproofConfig, options: { probe?: Probe; client?: Pick<SonarClient, "components"> } = {}): Promise<CheckResult> {
   const result: CheckResult = { ok: false, problems: [], proof: { tests: false, coverage: false, mutation: false }, ready: { tirion: false, github: false, sonarqube: false } };
+  result.notes = [];
   const problem = (sentence: string) => { result.problems.push(sentence); };
+  for (const row of config.tests.skippedProjects ?? []) result.notes.push(row.reason);
+  for (const file of config.tests.excludedFiles ?? []) result.notes.push(`Left out ${file} because it failed on clean code.`);
   try {
     const info = await inspectProject(config.target.folder);
     await withProjectCopy(info.folder, async copy => {
       let run = await runTests(copy, config.tests, "full", "");
+      if (run.state !== "passed") run = await runTests(copy, config.tests, "full", "");
       if (run.state !== "passed") { problem("Clean tests failed or timed out; fix the target's tests or tests.full before starting a night."); return; }
       result.proof.tests = true;
       const coveragePath = join(copy, "coverage/lcov.info");
-      await rm(coveragePath, { force: true });
-      run = await runTests(copy, { ...config.tests, full: config.tests.coverage }, "full", "");
-      const coverage = await readFile(coveragePath, "utf8").catch(() => "");
-      if (run.state !== "passed" || !/^SF:.+/m.test(coverage) || !/^DA:\d+,\d+/m.test(coverage) || !/^end_of_record$/m.test(coverage)) {
-        problem("Fresh LCOV coverage was not produced; install the runner's coverage provider and make tests.coverage write coverage/lcov.info."); return;
+      let coverage = "";
+      if (config.tests.coverageAvailable === false) {
+        result.coverageUnavailable = true;
+        result.notes!.push("Coverage is unavailable because no coverage package is installed; uncovered lines are unknown.");
+      } else {
+        await rm(coveragePath, { force: true });
+        run = await runTests(copy, { ...config.tests, full: config.tests.coverage }, "full", "");
+        if (run.state !== "passed") {
+          await runTests(copy, { ...config.tests, full: config.tests.coverage }, "full", "");
+          problem("Clean coverage tests failed; run init with a new settings file to identify unstable test files before planting bugs."); return;
+        }
+        coverage = await readFile(coveragePath, "utf8").catch(() => "");
+        if (!/^SF:.+/m.test(coverage) || !/^DA:\d+,\d+/m.test(coverage) || !/^end_of_record$/m.test(coverage)) {
+          problem("Fresh LCOV coverage was not produced; install the runner's coverage provider and make tests.coverage write coverage/lcov.info."); return;
+        }
+        result.proof.coverage = true;
       }
-      result.proof.coverage = true;
+      const git = promisify(execFile);
+      const generated = (await git("git", ["-C", copy, "status", "--porcelain", "--untracked-files=all"], { env: cleanEnvironment() })).stdout.trim();
+      const scannerIgnored = await git("git", ["-C", copy, "check-ignore", ".scannerwork/report-task.txt"], { env: cleanEnvironment() }).then(() => true, () => false);
+      if (generated || !scannerIgnored) result.notes!.push(`Generated files (${generated ? "coverage or test output" : ".scannerwork/"}) would make the target dirty; scans keep coverage and scanner output outside it.`);
       const hits = new Map<string, Set<number>>();
       for (const record of coverage.split("end_of_record")) {
         const path = /^SF:(.+)$/m.exec(record)?.[1]?.trim();
@@ -64,12 +82,19 @@ export async function checkProject(config: NightproofConfig, options: { probe?: 
         hits.set(file, new Set([...record.matchAll(/^DA:(\d+),(\d+)/gm)].filter(m => Number(m[2]) > 0).map(m => Number(m[1]))));
       }
       for (const file of sourceFiles(info.files, config.target.sources).sort((a, b) => a.localeCompare(b, "en"))) {
-        const path = join(copy, file), source = await readFile(path, "utf8"), bug = chooseBug(file, source, hits.get(file) ?? new Set());
+        const path = join(copy, file), source = await readFile(path, "utf8"), bug = chooseBug(file, source, config.tests.coverageAvailable === false ? undefined : hits.get(file) ?? new Set());
         if (!bug) continue;
         await writeFile(path, source.slice(0, bug.start) + bug.replacement + source.slice(bug.end));
         run = await runTests(copy, config.tests, "full", "", { timeoutMs: Math.max(30_000, run.ms * 5) });
-        result.proof.mutation = run.state === "failed" && !run.compileError && !run.reason;
-        if (!result.proof.mutation) problem("The tests missed the simple planted bug; add a behaviour assertion in the selected source folders and run check again.");
+        await writeFile(path, source);
+        if (run.state !== "failed" || run.compileError || run.reason) continue;
+        const clean = await runTests(copy, config.tests, "full", "");
+        if (clean.state !== "passed") {
+          await runTests(copy, config.tests, "full", "");
+          problem("A test file failed again on clean code; the planted bug is not counted as caught, so run init again to identify unstable files."); return;
+        }
+        result.proof.mutation = true;
+        result.notes!.push(`The planted bug in ${file}:${bug.line} was caught by the tests.`);
         return;
       }
       problem("No covered simple expression can be planted with a bug; set target.sources to tested code with arithmetic, comparisons or boolean values.");

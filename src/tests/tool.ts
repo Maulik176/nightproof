@@ -4,7 +4,7 @@ export const supportedTestTools = ["vitest", "jest"] as const;
 export type TestTool = typeof supportedTestTools[number];
 export interface Assertion { title: string; status: string; failureMessages: string[] }
 export interface Suite { name: string; assertionResults: Assertion[]; message: string }
-export interface ToolOptions { config?: string; projects?: string[]; excludedFiles?: string[] }
+export interface ToolOptions { config?: string; projects?: string[]; excludedFiles?: string[]; clean?: boolean; coverageAvailable?: boolean }
 interface Manifest { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> }
 
 export function detectTestTool(manifests: Manifest[], files: string[]): TestTool | undefined {
@@ -48,10 +48,12 @@ export function testTool(name: TestTool = "vitest") {
     // ESM .mjs gives plain JS (including CommonJS targets) explicit imports without a Babel dependency.
     extension: (file: string) => jest && !/\.[cm]?tsx?$/.test(file) ? "mjs" : file.endsWith("x") ? "tsx" : "ts",
     commands(options: ToolOptions = {}) {
-      const flags = flagsFor(options, jest), full = `${jest ? executable : "node_modules/.bin/vitest run"}${flags}`;
-      return { full, related: jest ? `${full} --findRelatedTests {file}` : `node_modules/.bin/vitest related {file} --run${flags}`,
+      const flags = flagsFor(options, jest), base = `${jest ? executable : "node_modules/.bin/vitest run"}${flags}`;
+      const noCoverage = options.clean && !jest ? " --coverage.enabled=false" : "";
+      const full = base + noCoverage;
+      return { full, related: jest ? `${full} --findRelatedTests {file}` : `node_modules/.bin/vitest related {file} --run${flags}${noCoverage}`,
         file: jest ? `${full} --runTestsByPath {file}` : `${full} {file}`,
-        coverage: `${full} --coverage ${jest ? "--coverageReporters=lcov" : "--coverage.reporter=lcov"}` };
+        coverage: `${base} --coverage ${jest ? "--coverageReporters=lcov" : "--coverage.reporter=lcov --coverage.reportsDirectory=coverage"}` };
     },
     configuration(files: string[], scripts: Record<string, string>): string | undefined {
       const explicit = /(?:--config(?:=|\s+)|-c\s+)(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(scripts.test ?? "");

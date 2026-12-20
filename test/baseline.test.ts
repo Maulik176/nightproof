@@ -33,6 +33,14 @@ it("retries unavailable projects once, keeps a passing project and refuses an en
   run([], [], "failed"); run([], [], "failed");
   await expect(selectBaseline(copy, "vitest", {}, [])).rejects.toThrow("Clean test files could not run");
 });
+it("quarantines a file that fails only with coverage, even if its retry passes", async () => {
+  const passing = Array.from({ length: 20 }, (_, n) => `src/${n}.test.ts`);
+  run([...passing, "src/timing.test.ts"], []);
+  run(passing, ["src/timing.test.ts"]); run([...passing, "src/timing.test.ts"], []);
+  const result = await selectBaseline(copy, "vitest", { coverageAvailable: true } as Parameters<typeof selectBaseline>[2], ["unit"]);
+  expect(result.excludedFiles).toEqual(["src/timing.test.ts"]);
+  expect(runTests).toHaveBeenCalledTimes(3);
+});
 it("does not discard unrelated passing files and refuses more than five percent failures", async () => {
   run(["ok.test.ts"], ["bad.test.ts"]); run(["ok.test.ts"], ["bad.test.ts"]);
   await expect(selectBaseline(copy, "vitest", {}, [])).rejects.toThrow("more than 5%");

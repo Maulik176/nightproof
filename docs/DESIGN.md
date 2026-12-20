@@ -15,7 +15,7 @@ Jest uses explicit `@jest/globals` imports, `.mjs` tests for JavaScript/CommonJS
 `.ts`/`.tsx` for TypeScript, with VM modules enabled; a TypeScript transformer must
 already be configured in the target. Yarn Plug'n'Play,
 Bun/Deno, non-GitHub publishing and provisioning browsers/external services are
-out of scope. Coverage is LCOV at coverage/lcov.info. Commands are argument lists,
+out of scope. Coverage, when its provider is installed, is LCOV at coverage/lcov.info. Without a provider, coverage is optional and Breaker receives unknown uncovered lines. Commands are argument lists,
 not shell scripts. Init detects conventional root tsconfigs; complex builds and
 per-package type-check orchestration are settings, not source-code extensions.
 Generated test files must be included by the target runner config. Worker/process
@@ -30,7 +30,7 @@ branch and source folders. SonarQube names come from project properties or a
 person. Only undetected settings are asked for; tokens are never requested or
 stored. The destination defaults to Nightproof's current folder, must be outside
 the target even through symlinks, and is exclusively created, never overwritten.
-`init` runs `check` after saving; failure keeps the file for correction.
+`init` probes every discovered test project on clean code in a disposable copy, including browser and end-to-end projects. It retries a failed clean run once, keeps runnable projects in every command, and records an unavailable project's plain reason. Only individual test files seen failing on clean code, including coverage runs, are excluded; a failure on either attempt is retained even if the retry passes. More than 5% excluded test files stops init. Source defaults select product src/lib folders, not tooling, examples, benchmarks or private test packages, with 15 bugs per file and 3 rounds. `init` runs `check` after saving; failure keeps the file for correction.
 
 ## 1. The crew
 
@@ -149,8 +149,12 @@ Every attempt by Breaker, Writer or Referee works in its own git worktree, made 
 `check` uses a standalone temporary clone, not a registered worktree, so neither
 source nor Git metadata is written inside the target. All installed dependency
 containers and writable runner caches are overlaid in the clone. It runs the
-clean full suite, demands fresh `coverage/lcov.info`, then uses a syntax walk to
-choose one covered arithmetic/comparison/boolean expression in `target.sources`.
+clean full suite and, when a coverage provider is installed, demands fresh
+`coverage/lcov.info`, then uses a syntax walk to choose a covered arithmetic/comparison/boolean
+expression in `target.sources`. Without coverage it tries product-code expressions
+without claiming their uncovered lines are known. A failed clean run is retried once;
+a clean failure never proves a planted bug, and restored clean code must pass before
+a mutation is accepted as caught.
 The planted change must fail tests without a compiler error or timeout. There is
 no model call, install or attempt to declare all mutations detectable. Failure
 means an actionable sentence, not a stack trace. The clone is always removed.

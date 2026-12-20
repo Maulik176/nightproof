@@ -21,6 +21,26 @@ it.each([
   expect(await f.git("worktree", "list", "--porcelain")).toBe(worktrees);
   expect(await readdir(f.target)).not.toContain("coverage");
 }, 30_000);
+it("still proves a planted bug when no coverage provider is installed", async () => {
+  const f = await projectFixture(); directory = f.directory;
+  vi.stubEnv("SONAR_TOKEN", "offline-test");
+  Object.assign(f.config.tests, { coverageAvailable: false });
+  f.config.tests.coverage = "must-not-run-missing-coverage";
+  const result = await checkProject(f.config, services());
+  expect(result).toMatchObject({ ok: true, problems: [], proof: { tests: true, coverage: false, mutation: true } });
+  expect((result as typeof result & { notes: string[] }).notes.join("\n")).toMatch(/coverage.*unavailable.*unknown/i);
+  expect(await f.git("status", "--porcelain", "--untracked-files=all")).toBe("");
+});
+it("says plainly when generated test files would dirty the target", async () => {
+  const f = await projectFixture(); directory = f.directory;
+  vi.stubEnv("SONAR_TOKEN", "offline-test");
+  await writeFile(join(f.target, ".gitignore"), "node_modules\n");
+  await f.git("add", ".gitignore"); await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "No coverage ignore");
+  const result = await checkProject(f.config, services());
+  expect(result.ok).toBe(true);
+  expect(result.notes?.join("\n")).toMatch(/generated.*coverage.*dirty.*outside/i);
+  expect(await f.git("status", "--porcelain", "--untracked-files=all")).toBe("");
+});
 it("chooses only a covered expression, never a string, comment or type", () => {
   expect(chooseBug("src/a.ts", "// true + 1\nexport function f() { return 2 + 1; }", new Set([2]))).toMatchObject({ line: 2 });
   expect(chooseBug("a.ts", "export type T = true;", new Set([1]))).toBeUndefined();
