@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, rm, symlink } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { createHandoffReceipt, makeVerifiedHandoff } from "@future-agi/omega-core";
@@ -10,6 +10,7 @@ import { prove } from "../agents/referee.ts";
 import { readDraft, testName, writeDraft, writerAgent } from "../agents/writer.ts";
 import { installTirionShutdown } from "../brains/tirion.ts";
 import type { NightproofConfig } from "../config.ts";
+import { linkDependencies } from "../copies.ts";
 import { errorDetails } from "../errors.ts";
 import { readOptional, safeWriteFile } from "../files.ts";
 import { sonarClient, SonarError, type SonarClient } from "../sonar/client.ts";
@@ -75,8 +76,7 @@ export async function publish(o: Options) {
     const exists = await gitAt(config.target.folder, "branch", "--list", branch);
     await gitAt(config.target.folder, "worktree", "add", ...(exists ? [] : ["-b", branch]), folder, exists ? branch : base);
   }
-  try { await symlink(resolve(config.target.folder, "node_modules"), join(folder, "node_modules"), "dir"); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+  await linkDependencies(config.target.folder, folder);
   const assertBranch = async () => {
     if (await git("branch", "--show-current") !== branch) throw new Error("Refusing to publish outside the night's branch");
   };

@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
 import { lstat, mkdir, mkdtemp, readdir, readlink, realpath, rm, symlink } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
-const options = { maxBuffer: 16 * 1024 * 1024, encoding: "utf8" } as const;
+const options = { maxBuffer: 16 * 1024 * 1024, encoding: "utf8", timeout: 120_000, killSignal: "SIGKILL" } as const;
 
 async function copiesRoot(nightDir: string): Promise<string> {
   const path = resolve(nightDir, "copies");
@@ -37,13 +37,52 @@ async function discard(target: string, path: string, worktrees: string[]): Promi
   }
 }
 
+/** Link external packages, but resolve every workspace dependency against the copy.
+ * node_modules overlays contain links only, never copied third-party source. */
+export async function linkDependencies(target: string, copy: string): Promise<void> {
+  const source = await realpath(target);
+  const { stdout } = await run("git", ["-C", copy, "ls-files", "-z", "--", "package.json", "**/package.json"], options);
+  const packages = stdout.split("\0").filter(Boolean).map(file => dirname(file));
+  const roots = [...new Set([".", ...packages])];
+  const workspace = packages.some(folder => folder !== ".");
+  const link = async (from: string, to: string) => {
+    try { await symlink(from, to, "dir"); }
+    catch (error) {
+      if (!hasCode(error, "EEXIST") || !(await lstat(to)).isSymbolicLink() || resolve(dirname(to), await readlink(to)) !== from) throw error;
+    }
+  };
+  const overlay = async (from: string, to: string, level: "modules" | "scope" | "store" | "virtual") => {
+    await mkdir(to, { recursive: true });
+    for (const entry of await readdir(from, { withFileTypes: true })) {
+      const original = join(from, entry.name), destination = join(to, entry.name);
+      // Descend only through dependency containers, not the installed package source.
+      const next = level === "store" ? "virtual" : level === "virtual" && entry.name === "node_modules" ? "modules"
+        : level === "modules" && entry.name === ".pnpm" ? "store"
+        : level === "modules" && entry.name.startsWith("@") ? "scope" : undefined;
+      if (entry.isDirectory() && next) await overlay(original, destination, next);
+      else {
+        const resolved = await realpath(original);
+        const local = roots.find(root => root !== "." && within(resolved, join(source, root)));
+        await link(local ? resolve(copy, relative(source, resolved)) : original, destination);
+      }
+    }
+  };
+  for (const root of roots) {
+    const from = resolve(source, root, "node_modules"), to = resolve(copy, root, "node_modules");
+    try { await lstat(from); }
+    catch (error) { if (hasCode(error, "ENOENT")) continue; throw error; }
+    if (workspace) await overlay(from, to, "modules");
+    else await link(from, to);
+  }
+}
+
 export async function createCopy(target: string, nightDir: string, agent: string): Promise<string> {
   if (!/^[a-z0-9][a-z0-9_-]*$/i.test(agent)) throw new Error("Invalid agent name for a project copy.");
   const root = await copiesRoot(nightDir);
   const copy = await mkdtemp(join(root, `${agent}-${process.pid}-${Date.now()}-`));
   try {
     await run("git", ["-C", target, "worktree", "add", "--detach", "--", copy, "HEAD"], options);
-    await symlink(resolve(target, "node_modules"), join(copy, "node_modules"), "dir");
+    await linkDependencies(target, copy);
     return copy;
   } catch (error) {
     await discard(target, copy, await registered(target));

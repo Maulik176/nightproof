@@ -107,7 +107,7 @@ Jobs live in Omega's work queue (`createWorkQueue` with a `filePath`). Each job 
 
 ## 8. Project copies
 
-Every attempt by Breaker, Writer or Referee works in its own git worktree, made from the target's current commit, with `node_modules` linked in. It is removed afterwards. So a Tirion that outlives its crew can't touch current work.
+Every attempt by Breaker, Writer or Referee works in its own git worktree, made from the target's current commit, with `node_modules` linked in. It is removed afterwards. The publish checkout uses the same dependency linker. In a workspace, each tracked package's installed dependencies are linked through a small directory overlay (including scopes and pnpm virtual-store containers). Workspace links resolve to packages inside the copy, never the original checkout; external packages remain shared and read-only by convention. A mutation in one package must therefore be visible to another package's tests. So a Tirion that outlives its crew can't touch current work.
 
 **Leftover workers** (measured Dec 18 with Tirion 0.4.0.980, headless):
 - Killed with SIGKILL, Tirion dies but the shell command it was running keeps going: the command runs in its own process group, its parent becomes process 1, and its command line doesn't contain the copy's path. In the test it wrote a file into the copy 25 seconds after Tirion died.
