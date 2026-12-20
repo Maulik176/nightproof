@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import { sonarClient } from "../src/sonar/client.ts";
 import { assertCleanMain, scanMain, scanPullRequest, scannerScope, waitForAnalysis } from "../src/sonar/scan.ts";
 import { readGaps, saveGaps } from "../src/sonar/gap-report.ts";
 import { fixture } from "./hunt-fixture.ts";
+import * as files from "../src/files.ts";
 
 const { wait } = vi.hoisted(() => ({ wait: vi.fn(async (_ms: number) => {}) }));
 vi.mock("node:timers/promises", () => ({ setTimeout: wait }));
@@ -58,14 +59,65 @@ beforeEach(async () => {
     return Response.json({});
   });
 });
-afterEach(async () => { vi.useRealTimers(); vi.unstubAllEnvs(); await rm(f.directory, { recursive: true, force: true }); });
+afterEach(async () => { vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllEnvs(); await rm(f.directory, { recursive: true, force: true }); });
+async function failureOutput() {
+  const folder = join(f.nightDir, "scanner-failures");
+  const names = await readdir(folder);
+  expect(names).toHaveLength(1);
+  expect(names[0]).toMatch(/^\d{4}-\d{2}-\d{2}T.*\.log$/);
+  const path = join(folder, names[0]);
+  const event = f.events.find(row => row.event === "sonar.scanner.failed");
+  expect(event?.message).toContain(path);
+  expect(event?.data).toEqual({ path });
+  return readFile(path, "utf8");
+}
+function expectRedactedTail(output: string) {
+  const lines = output.trimEnd().split("\n");
+  expect(lines).toHaveLength(200);
+  expect(lines[0]).toBe("scanner line 32");
+  expect(output).toContain("scanner line 229\nstdout [REDACTED] [REDACTED] [REDACTED]\n");
+  expect(output).toContain("stderr sonar.token=[REDACTED] Bearer [REDACTED] [REDACTED]\n");
+  expect(output).not.toMatch(/synthetic-|hidden-value|fake-bearer|sqp_fakeToken|environment-not-output/);
+  expect(JSON.stringify(f.events)).not.toMatch(/synthetic-|hidden-value|fake-bearer|sqp_fakeToken|environment-not-output/);
+}
+it.each(["main", "pull request"])("saves only a redacted 200-line output tail for a failed %s scanner and names it in the event", async kind => {
+  vi.stubEnv("FAKE_SCANNER", "tail");
+  vi.stubEnv("GITHUB_TOKEN", "synthetic-github-token-longer");
+  vi.stubEnv("UNRELATED_SETTING", "environment-not-output");
+  const { scan, receipt } = await savedPullRequest();
+  await rm(receipt);
+  await expect(kind === "main" ? scanMain(f.config, f.nightDir, f.log, client()) : scan()).rejects.toThrow(/scanner failed/);
+  expectRedactedTail(await failureOutput());
+  expect(fetcher).not.toHaveBeenCalled();
+});
+it.each(["directory", "file", "log"])("keeps the original scan failure when the diagnostic %s cannot be written", async mode => {
+  vi.stubEnv("FAKE_SCANNER", "fail");
+  if (mode === "directory") await writeFile(join(f.nightDir, "scanner-failures"), "not a directory");
+  if (mode === "file") {
+    const save = files.safeWriteFile;
+    vi.spyOn(files, "safeWriteFile").mockImplementation((path, content) => path.endsWith(".log") ? Promise.reject(new Error("diagnostic disk full")) : save(path, content));
+  }
+  if (mode === "log") {
+    const append = f.log.append;
+    vi.spyOn(f.log, "append").mockImplementation(event => event.event === "sonar.scanner.failed" ? Promise.reject(new Error("log full")) : append(event));
+  }
+  await expect(scanMain(f.config, f.nightDir, f.log, client())).rejects.toThrow("SonarQube scanner failed; no issue keys were changed.");
+  if (mode !== "log") expect(f.events).toContainEqual(expect.objectContaining({ event: "sonar.scanner.failed", message: expect.stringContaining("could not save") }));
+});
+it("keeps an empty failure output without inventing diagnostics and saves nothing on success", async () => {
+  await scanMain(f.config, f.nightDir, f.log, client());
+  await expect(readdir(join(f.nightDir, "scanner-failures"))).rejects.toMatchObject({ code: "ENOENT" });
+  vi.stubEnv("FAKE_SCANNER", "fail");
+  await expect(scanMain(f.config, f.nightDir, f.log, client())).rejects.toThrow(/scanner failed/);
+  expect(await failureOutput()).toBe("");
+});
 it("runs fresh full-suite coverage, invokes the pinned scanner without a shell, waits and stores issue keys", async () => {
   const gaps = await scanMain(f.config, f.nightDir, f.log, client());
   expect(gaps[0]).toMatchObject({ key: "gap-abc", sonarIssue: "issue-a", state: "not-reached" });
   expect(await readGaps(f.nightDir)).toEqual(gaps);
   const [scanner] = vi.mocked(spawn).mock.calls.filter(call => call[0] === process.execPath && call[1]?.[1] === "--scanner-child");
   expect(scanner[1][2]).toBe(fileURLToPath(new URL("../node_modules/@sonar/scan/bin/sonar-scanner.js", import.meta.url)));
-  expect(scanner[1]).toEqual(expect.arrayContaining(["-Dsonar.branch.name=main",
+  expect(scanner[1]).toEqual(expect.arrayContaining(["-Dsonar.branch.name=main", "-Dsonar.sensor.cache.project.enable=false",
     "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json", `-Dsonar.javascript.lcov.reportPaths=${join(f.nightDir, "coverage", "lcov.info")}`,
     expect.stringContaining("-Dsonar.externalIssuesReportPaths=")]));
   expect(scanner[2]).toMatchObject({ cwd: f.target, shell: false, detached: true, env: { SONAR_TOKEN: "synthetic-private-token" } });
@@ -105,6 +157,7 @@ it("keeps pull request scanner artifacts outside a target that ignores nothing",
   const invocation = JSON.parse(await readFile(`${receipt}.work/invocation.json`, "utf8"));
   expect(invocation.args).toContain(`-Dsonar.working.directory=${receipt}.work`);
   expect(invocation.args).toContain("-Dsonar.sources=.");
+  expect(invocation.args).toContain("-Dsonar.sensor.cache.project.enable=false");
 });
 it("scans without coverage when no provider is installed", async () => {
   f.config.tests.coverageAvailable = false;
@@ -137,6 +190,7 @@ it("ignores a hanging npx on PATH for both main and pull request scans", async (
 });
 it.each(["main", "pull request"])("stops a hanging %s scanner and its child at five minutes", async kind => {
   vi.stubEnv("FAKE_SCANNER", "hang");
+  vi.stubEnv("GITHUB_TOKEN", "synthetic-github-token-longer");
   const { scan, receipt } = await savedPullRequest();
   await rm(receipt);
   const timeout = globalThis.setTimeout;
@@ -160,6 +214,7 @@ it.each(["main", "pull request"])("stops a hanging %s scanner and its child at f
     expect(await completed).toMatchObject({ message: "SonarQube scanner timed out after five minutes" });
     expect(kills).toHaveBeenCalledWith(-pids![0], "SIGKILL");
     expect(timer).toHaveBeenCalledWith(expect.any(Function), 300_000);
+    expectRedactedTail(await failureOutput());
   } finally {
     expire();
     await completed;
@@ -230,7 +285,7 @@ async function savedPullRequest() {
   api.pullRequests = vi.fn(async () => answers.pullRequests);
   api.gate = vi.fn(async () => ({ projectStatus: answers.projectStatus }));
   api.testIssues = vi.fn(async () => answers.issues.issues);
-  const scan = () => scanPullRequest(f.config, f.target, "7", "nightproof/night", "scanned-head", receipt, api, f.nightDir);
+  const scan = () => scanPullRequest(f.config, f.target, "7", "nightproof/night", "scanned-head", receipt, api, f.nightDir, f.log);
   vi.useFakeTimers({ toFake: ["Date"] });
   wait.mockImplementation(async ms => { vi.setSystemTime(Date.now() + ms); });
   return { api, scan, receipt, answers };

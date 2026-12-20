@@ -46,6 +46,11 @@ it("never shares explicit project state when settings, checkout, repository or S
   ]) expect(projectStateRoot(other, path)).not.toBe(root);
 });
 
+it.each(["nightproof.config.json", "nightproof.config.example.json"])("committed settings %s name their product source folders", async name => {
+  const settings = JSON.parse(await readFile(new URL(`../${name}`, import.meta.url), "utf8"));
+  expect(settings.target.sources).toEqual(["src"]);
+});
+
 describe("loadConfig", () => {
   it("loads the documented example, resolving the folder relative to the config", async () => {
     await save();

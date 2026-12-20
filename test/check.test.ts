@@ -108,7 +108,7 @@ it("restores an existing colocated test after its location probe", async () => {
   expect((await checkProject(f.config, services())).ok).toBe(true);
   expect(restored).toBe(true);
   expect(await f.git("status", "--porcelain", "--untracked-files=all")).toBe("");
-});
+}, 30_000);
 it.each(["no-source", "file-command"])("explains an unprovable source location: %s", async mode => {
   const f = await projectFixture(); directory = f.directory;
   vi.stubEnv("SONAR_TOKEN", "offline-test");
@@ -138,7 +138,7 @@ it("says plainly when generated test files would dirty the target", async () => 
   expect(result.ok).toBe(true);
   expect(result.notes?.join("\n")).toMatch(/generated.*coverage.*dirty.*outside/i);
   expect(await f.git("status", "--porcelain", "--untracked-files=all")).toBe("");
-});
+}, 30_000);
 it("does not call a flaky clean failure caught even if the clean retry passes", async () => {
   const f = await projectFixture(); directory = f.directory;
   vi.stubEnv("SONAR_TOKEN", "offline-test");

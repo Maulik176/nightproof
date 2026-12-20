@@ -29,7 +29,7 @@ export async function scannerScope(config: NightproofConfig, folder: string): Pr
 /** Each version owns a receipt outside the checkout, bound to its explicit SCM revision.
  * A restart polls that task, then binds the PR gate and issues to the scanned commit. */
 export async function scanPullRequest(config: NightproofConfig, folder: string, pullRequest: string, branch: string,
-  head: string, receipt: string, client: SonarClient, nightDir: string) {
+  head: string, receipt: string, client: SonarClient, nightDir: string, log?: HuntLog) {
   const resultPath = `${receipt}.result.json`;
   const saved = await readOptional(resultPath);
   if (saved) return JSON.parse(saved) as { status: string; issues: Awaited<ReturnType<SonarClient["testIssues"]>> };
@@ -38,12 +38,13 @@ export async function scanPullRequest(config: NightproofConfig, folder: string, 
     await mkdir(`${receipt}.work`, { recursive: true });
     try {
       await runScanner(folder, [
+        "-Dsonar.sensor.cache.project.enable=false",
         ...await scannerScope(config, folder), `-Dsonar.working.directory=${receipt}.work`,
         `-Dsonar.host.url=${config.sonarqube.url}`, `-Dsonar.projectKey=${config.sonarqube.projectKey}`,
         `-Dsonar.organization=${config.sonarqube.organisation}`, `-Dsonar.pullrequest.key=${pullRequest}`,
         `-Dsonar.pullrequest.branch=${branch}`, `-Dsonar.pullrequest.base=${config.target.defaultBranch ?? "main"}`, `-Dsonar.scm.revision=${head}`,
         "-Dsonar.qualitygate.wait=true", `-Dsonar.scanner.metadataFilePath=${receipt}`,
-        ...(config.tests.coverageAvailable === false ? [] : [`-Dsonar.javascript.lcov.reportPaths=${join(nightDir, "coverage", "lcov.info")}`]), ...(config.sonarqube.tsconfigPath ? [`-Dsonar.typescript.tsconfigPaths=${config.sonarqube.tsconfigPath}`] : [])], nightDir);
+        ...(config.tests.coverageAvailable === false ? [] : [`-Dsonar.javascript.lcov.reportPaths=${join(nightDir, "coverage", "lcov.info")}`]), ...(config.sonarqube.tsconfigPath ? [`-Dsonar.typescript.tsconfigPaths=${config.sonarqube.tsconfigPath}`] : [])], nightDir, log);
     } catch (error) {
       // The scanner exits 1 for a computed red gate too. No other scanner error is a verdict.
       if (error instanceof ScannerTimedOut) {
@@ -129,12 +130,13 @@ export async function scanMain(config: NightproofConfig, nightDir: string, log: 
   await rm(taskPath, { force: true });
   try {
     await runScanner(folder, [
+      "-Dsonar.sensor.cache.project.enable=false",
       ...await scannerScope(config, folder), `-Dsonar.working.directory=${work}`, `-Dsonar.scanner.metadataFilePath=${taskPath}`,
       `-Dsonar.host.url=${config.sonarqube.url}`, `-Dsonar.projectKey=${config.sonarqube.projectKey}`,
       `-Dsonar.organization=${config.sonarqube.organisation}`, `-Dsonar.branch.name=${config.target.defaultBranch ?? "main"}`,
       `-Dsonar.externalIssuesReportPaths=${path}`,
       ...(config.tests.coverageAvailable === false ? [] : [`-Dsonar.javascript.lcov.reportPaths=${coveragePath}`]),
-      ...(config.sonarqube.tsconfigPath ? [`-Dsonar.typescript.tsconfigPaths=${config.sonarqube.tsconfigPath}`] : [])], nightDir);
+      ...(config.sonarqube.tsconfigPath ? [`-Dsonar.typescript.tsconfigPaths=${config.sonarqube.tsconfigPath}`] : [])], nightDir, log);
   } catch (error) {
     if (error instanceof ScannerTimedOut) throw error;
     throw new SonarError("SonarQube scanner failed; no issue keys were changed.");

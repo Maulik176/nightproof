@@ -1,7 +1,8 @@
 {
   "target": {
     "folder": "../nightproof-hono",
-    "repository": "Maulik176/nightproof-hono"
+    "repository": "Maulik176/nightproof-hono",
+    "sources": ["src"]
   },
   "tests": {
     "related": "node_modules/.bin/vitest related {file} --run --config vitest.nightproof.config.ts",

@@ -141,7 +141,7 @@ export async function publish(o: Options) {
   const suite = () => coverageSuite(config, folder, join(nightDir, "coverage", "lcov.info"), { files: [test], signal: shutdown.signal });
   const scan = async () => {
     const head = await git("rev-parse", "HEAD");
-    return scanPullRequest(config, folder, String(state.pr!.number), branch, head, join(dir, `${head}.scan`), client, nightDir);
+    return scanPullRequest(config, folder, String(state.pr!.number), branch, head, join(dir, `${head}.scan`), client, nightDir, log);
   };
   const dispose = installTirionShutdown([], log, async () => { shutdown.abort(); await stopRunningTests(); });
   try {

@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { text } from "node:stream/consumers";
@@ -6,6 +7,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { cleanEnvironment } from "../environment.ts";
+import { errorDetails } from "../errors.ts";
+import type { RunLog } from "../log.ts";
 import { readOptional, safeWriteFile } from "../files.ts";
 import { SonarError } from "./client.ts";
 
@@ -92,8 +95,30 @@ export async function stopRunningScanners(): Promise<void> {
   await Promise.allSettled(active.map(scan => scan.done));
 }
 
+/** Keep only scanner output, never its environment or the thrown process object. */
+async function saveFailure(output: string, nightDir: string, log?: Pick<RunLog, "append">) {
+  let path: string | undefined;
+  try {
+    const folder = join(nightDir, "scanner-failures");
+    await mkdir(folder, { recursive: true });
+    const destination = join(folder, `${new Date().toISOString().replaceAll(":", "-")}-${randomUUID()}.log`);
+    // Redact before trimming so a token crossing the retained-line boundary stays private.
+    const lines = errorDetails(output).message.split(/\r?\n/);
+    if (lines.at(-1) === "") lines.pop();
+    const tail = lines.slice(-200);
+    await safeWriteFile(destination, tail.length ? `${tail.join("\n")}\n` : "");
+    path = destination;
+  } catch { /* Diagnostics must never replace the scan failure. */ }
+  try {
+    await log?.append({ event: "sonar.scanner.failed",
+      message: path ? `SonarQube scanner failed; output saved to ${path}` : "SonarQube scanner failed; could not save scanner output",
+      ...(path ? { data: { path } } : {}),
+    });
+  } catch { /* A broken log must not hide the original scan error either. */ }
+}
+
 /** The gated child cannot evaluate the scanner until its identity is durable. */
-export async function runScanner(folder: string, args: string[], nightDir: string): Promise<void> {
+export async function runScanner(folder: string, args: string[], nightDir: string, log?: Pick<RunLog, "append">): Promise<void> {
   const cancelled = () => new DOMException("Scanner cancelled", "AbortError");
   if (stopping) throw cancelled();
   const receipts = await scannerFolder(nightDir);
@@ -145,7 +170,9 @@ export async function runScanner(folder: string, args: string[], nightDir: strin
   })();
   const active = { stop, done };
   running.add(active);
-  try { await done; } finally { running.delete(active); }
+  try { await done; }
+  catch (error) { await saveFailure(output, nightDir, log); throw error; }
+  finally { running.delete(active); }
 }
 
 // If Nightproof dies before sending the durable-receipt acknowledgement, EOF is
