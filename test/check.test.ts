@@ -51,6 +51,17 @@ it("does not call a flaky clean failure caught even if the clean retry passes", 
   expect(result.problems.join("\n")).toContain("Clean tests failed");
   expect(runner).toHaveBeenCalledTimes(2);
 });
+it("returns only failed clean file names and a unique file count for init recalibration", async () => {
+  const f = await projectFixture(); directory = f.directory;
+  vi.stubEnv("SONAR_TOKEN", "offline-test");
+  f.config.tests.excludedFiles = [];
+  vi.spyOn(targetTests, "runTests").mockImplementationOnce(async copy => {
+    await writeFile(join(copy, ".nightproof-clean.json"), JSON.stringify({ testResults: [{ name: join(copy, "src/answer.test.js"), status: "failed" }] }));
+    return { state: "failed", ms: 1, output: "clean timing failure" };
+  });
+  const result = await checkProject(f.config, services());
+  expect(result).toMatchObject({ cleanFailures: ["src/answer.test.js"], testFileCount: 1, proof: { mutation: false } });
+});
 it("chooses only a covered expression, never a string, comment or type", () => {
   expect(chooseBug("src/a.ts", "// true + 1\nexport function f() { return 2 + 1; }", new Set([2]))).toMatchObject({ line: 2 });
   expect(chooseBug("a.ts", "export type T = true;", new Set([1]))).toBeUndefined();

@@ -8,6 +8,7 @@ import { cleanEnvironment } from "./environment.ts";
 import { inspectProject, ProjectError, sourceFiles, withProjectCopy } from "./project.ts";
 import { sonarClient, type SonarClient } from "./sonar/client.ts";
 import { runTests } from "./tests/vitest.ts";
+import { testTool } from "./tests/tool.ts";
 
 export interface SmokeBug { file: string; line: number; start: number; end: number; replacement: string }
 /** Deterministic syntax walk over covered executable expressions, not text or a model. */
@@ -36,7 +37,7 @@ export function chooseBug(file: string, source: string, covered?: Set<number>): 
 }
 
 type Probe = (command: string, args: string[], options: ExecFileOptions) => Promise<unknown>;
-export interface CheckResult { ok: boolean; problems: string[]; notes?: string[]; coverageUnavailable?: boolean; proof: { tests: boolean; coverage: boolean; mutation: boolean }; ready: { tirion: boolean; github: boolean; sonarqube: boolean } }
+export interface CheckResult { ok: boolean; problems: string[]; notes?: string[]; coverageUnavailable?: boolean; cleanFailures?: string[]; testFileCount?: number; proof: { tests: boolean; coverage: boolean; mutation: boolean }; ready: { tirion: boolean; github: boolean; sonarqube: boolean } }
 
 /** Never calls a model or installs anything; all test work happens in a disposable clone. */
 export async function checkProject(config: NightproofConfig, options: { probe?: Probe; client?: Pick<SonarClient, "components"> } = {}): Promise<CheckResult> {
@@ -48,9 +49,26 @@ export async function checkProject(config: NightproofConfig, options: { probe?: 
   try {
     const info = await inspectProject(config.target.folder);
     await withProjectCopy(info.folder, async copy => {
-      let run = await runTests(copy, config.tests, "full", "");
+      const cleanRun = async (command: string) => {
+        const report = ".nightproof-clean.json", adapter = testTool(config.tests.tool);
+        const commands = { ...config.tests, full: config.tests.excludedFiles ? adapter.reportCommand(command, report) : command };
+        const once = async () => {
+          await rm(join(copy, report), { force: true });
+          const run = await runTests(copy, commands, "full", "");
+          const rows = adapter.readRunReport(await readFile(join(copy, report), "utf8").catch(() => undefined), copy);
+          await rm(join(copy, report), { force: true });
+          if (rows) {
+            result.testFileCount = Math.max(result.testFileCount ?? 0, new Set([...rows.passed, ...rows.failed, ...config.tests.excludedFiles ?? []]).size);
+            if (rows.failed.length) result.cleanFailures = [...new Set([...result.cleanFailures ?? [], ...rows.failed])].sort();
+          }
+          return run;
+        };
+        const run = await once();
+        if (run.state !== "passed") await once();
+        return run;
+      };
+      let run = await cleanRun(config.tests.full);
       if (run.state !== "passed") {
-        await runTests(copy, config.tests, "full", "");
         problem("Clean tests failed or timed out; run init with new settings to identify failed or unstable files before starting a night."); return;
       }
       result.proof.tests = true;
@@ -61,9 +79,8 @@ export async function checkProject(config: NightproofConfig, options: { probe?: 
         result.notes!.push("Coverage is unavailable because no coverage package is installed; uncovered lines are unknown.");
       } else {
         await rm(coveragePath, { force: true });
-        run = await runTests(copy, { ...config.tests, full: config.tests.coverage }, "full", "");
+        run = await cleanRun(config.tests.coverage);
         if (run.state !== "passed") {
-          await runTests(copy, { ...config.tests, full: config.tests.coverage }, "full", "");
           problem("Clean coverage tests failed; run init with a new settings file to identify unstable test files before planting bugs."); return;
         }
         coverage = await readFile(coveragePath, "utf8").catch(() => "");
@@ -90,9 +107,8 @@ export async function checkProject(config: NightproofConfig, options: { probe?: 
         run = await runTests(copy, config.tests, "full", "", { timeoutMs: Math.max(30_000, run.ms * 5) });
         await writeFile(path, source);
         if (run.state !== "failed" || run.compileError || run.reason) continue;
-        const clean = await runTests(copy, config.tests, "full", "");
+        const clean = await cleanRun(config.tests.full);
         if (clean.state !== "passed") {
-          await runTests(copy, config.tests, "full", "");
           problem("A test file failed again on clean code; the planted bug is not counted as caught, so run init again to identify unstable files."); return;
         }
         result.proof.mutation = true;

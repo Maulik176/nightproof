@@ -88,6 +88,25 @@ it("stops rather than dropping more than five percent of clean test files", asyn
   await expect(initProject(f.target, path, { ask, check: async () => checked })).rejects.toThrow(/more than 5%/);
   await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });
 });
+it("updates its own new settings if the final check finds another clean-only failure", async () => {
+  const f = await projectFixture(); directory = f.directory;
+  const path = join(directory, "settings.json");
+  const check = vi.fn().mockResolvedValueOnce({ ...checked, ok: false, cleanFailures: ["src/flaky.test.js"], testFileCount: 21,
+    proof: { tests: true, coverage: false, mutation: false } }).mockResolvedValueOnce(checked);
+  const result = await initProject(f.target, path, { ask, check });
+  expect(result.check).toEqual(checked);
+  const config = JSON.parse(await readFile(path, "utf8"));
+  expect(config.tests.excludedFiles).toEqual(["src/flaky.test.js"]);
+  for (const kind of ["full", "related", "file", "coverage"]) expect(config.tests[kind]).toContain('--exclude "src/flaky.test.js"');
+  expect(check).toHaveBeenCalledTimes(2);
+});
+it("keeps the five-percent limit when a later smoke check finds new clean failures", async () => {
+  const f = await projectFixture(); directory = f.directory;
+  const path = join(directory, "settings.json");
+  await expect(initProject(f.target, path, { ask, check: async () => ({ ...checked, ok: false,
+    cleanFailures: ["src/flaky.test.js"], testFileCount: 1 }) })).rejects.toThrow("more than 5%");
+  expect(JSON.parse(await readFile(path, "utf8")).tests.excludedFiles).toEqual([]);
+});
 it("reads safe GitHub default-branch metadata and handles unavailable or malformed replies", async () => {
   const query = vi.fn(async () => ({ stdout: '{"defaultBranchRef":{"name":"trunk"}}' }));
   expect(await githubBranch("sample/project", query)).toBe("trunk");

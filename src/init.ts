@@ -123,6 +123,16 @@ export async function initProject(target: string, settings = "nightproof.config.
   let file;
   try { file = await open(path, "wx", 0o600); }
   catch { throw new ProjectError("The settings file could not be created exclusively; choose an unused writable --config path outside the target."); }
-  try { await file.writeFile(JSON.stringify(config, null, 2) + "\n"); } finally { await file.close(); }
-  return { path, check: await (options.check ?? checkProject)(await loadConfig(path)) };
+  try {
+    for (;;) {
+      await file.truncate(0);
+      await file.write(JSON.stringify(config, null, 2) + "\n", 0, "utf8");
+      const check = await (options.check ?? checkProject)(await loadConfig(path));
+      const excluded = [...new Set([...config.tests.excludedFiles ?? [], ...check.cleanFailures ?? []])].sort();
+      if (excluded.length === config.tests.excludedFiles?.length || !check.cleanFailures?.length) return { path, check };
+      if (!check.testFileCount || excluded.length > check.testFileCount * 0.05) throw new ProjectError(`Stopping: ${excluded.length} of ${check.testFileCount ?? 0} test files would be left out, more than 5%; fix the clean test failures before running init.`);
+      config.tests.excludedFiles = excluded;
+      Object.assign(config.tests, adapter.commands({ config: testConfig, projects: config.tests.projects, excludedFiles: excluded, clean: true }));
+    }
+  } finally { await file.close(); }
 }
