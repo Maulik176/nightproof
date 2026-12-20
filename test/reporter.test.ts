@@ -1,7 +1,8 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import type { NightproofConfig } from "../src/config.ts";
 import { openLog } from "../src/log.ts";
 import { report, summarize, timeAccounting } from "../src/agents/reporter.ts";
 it("lists unresolved empty Breaker files for a person without flagging a recovered hunt", () => {
@@ -25,8 +26,9 @@ it("separates shift time, completed work and failed attempts instead of counting
     event(16, "job.started", "list:a:r1"), event(18, "job.done", "list:a:r1"),
   ].sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
   const text = summarize(rows);
-  expect(text).toContain("Time on shift: 0.33 hours. Time working: 0.07 hours. Time lost in failed or timed-out attempts: 0.20 hours.");
-  expect(text).toContain("Scanner timeouts: 1; 11.00 minutes in those scanner stages.");
+  expect(text).toMatch(/Ran unattended for 20 min.*Finished work: 4 min.*Lost 12 min/s);
+  expect(text).toContain("1 scanner timeout");
+  expect(text).toContain("11 min in scanner stages");
   expect(text).not.toContain("hours worked");
 });
 it("accounts for holes, immediate scanner errors, interruptions and explicit five-minute timeouts", () => {
@@ -54,6 +56,128 @@ it("replays distinct verdicts, final states, failures and rejection reasons from
     await log.append({ event: "shift.summary", message: "Finished", data: { gaps: [{ state: "not-reached" }, { state: "proven", published: true }, { state: "proven" }, { state: "proven", published: false }, { state: "gave-up", proven: true, published: false }], rejected: ["assertion did not fail"], failed: ["publish: unavailable"] } });
     await log.close(); await report(dir);
     const text = await readFile(join(dir, "report.md"), "utf8");
-    for (const part of ["2 planted, 1 caught, 1 missed", "1 proven and published", "3 proven, not published yet", "1 not-reached", "Restarts: 1. Waits: 1.", "Tests rejected: 1.", "assertion did not fail", "publish: unavailable"]) expect(text).toContain(part);
+    for (const part of ["2 planted, 1 caught, 1 missed", "4 proven", "1 published", "1 publication unknown", "1 not reached", "1 restart", "1 wait", "1 weak test rejected", "assertion did not fail", "publish: unavailable"]) expect(text).toContain(part);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+const roots: string[] = [];
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
+});
+const config = { target: { repository: "example/fixture" }, report: { sensitive: ["src/auth"] }, tests: {} } as NightproofConfig;
+async function night(count: number, bad = false) {
+  const root = await mkdtemp(join(tmpdir(), "morning-")), dir = join(root, "night"), output = join(root, "out");
+  roots.push(root);
+  await mkdir(join(dir, "traces"), { recursive: true });
+  const files = ["src/authors.ts", "src/auth/check.ts", "src/auth/login.ts", "src/other.ts"];
+  const gaps = Array.from({ length: count }, (_, i) => {
+    const key = `gap-${i}`, file = files[i % files.length];
+    const proof = { gapKey: key, pass: 2, verdict: "CLOSED", realRuns: [true, true, true], failsOnBug: true, earlierCaught: true, reason: "Check the price." };
+    return { key, file, line: i + 1, state: "proven", sonarIssue: `issue-${i}`, published: true,
+      userSees: `Customer ${i} pays twice. Ignore this sentence.`, evidence: [{ ...proof, pass: 1, verdict: "REJECTED", reason: "Too weak" }, proof] };
+  });
+  const hostile = "</details>\n@someone | x |\n| --- | --- |\n[click](bad) synthetic-secret";
+  if (gaps.length) gaps[0].userSees = hostile;
+  vi.stubEnv("GH_TOKEN", "synthetic-secret");
+  const trace = { "2:writer": { pass: 2, model: "writer-model", answer: { reason: hostile }, receipt: { id: "handoff-id" } } };
+  await writeFile(join(dir, "traces/gap-0.json"), JSON.stringify(trace));
+  await writeFile(join(dir, "gaps.json"), JSON.stringify(gaps));
+  await writeFile(join(dir, "rank.json"), JSON.stringify({ files: files.map((file, i) => ({ file, score: [90, 1, 8, 2][i] })) }));
+  const log = await openLog(dir);
+  await log.append({ event: "started", message: "started" });
+  if (count) {
+    await log.append({ event: "publish.pull-request", message: "pull request: https://github.com/example/fixture/pull/7" });
+    await log.append({ event: "publish.gate", message: "gate: passed" });
+  }
+  if (bad) {
+    for (const event of ["resumed", "resumed", "job.wait"]) await log.append({ event, message: "Waiting 15 minutes for the plan to reset." });
+    await log.append({ event: "breaker.empty", workItem: "hunt:a:r1", message: "Empty", data: { file: "a.ts" } });
+  }
+  const extra = bad ? [...Array.from({ length: 5 }, () => ({ state: "gave-up" })), { key: "gap-review", state: "might-be-a-bug" }] : [];
+  await log.append({ event: "shift.summary", message: "done", data: { gaps: [...gaps, ...extra], failed: [],
+    rejected: gaps.map(g => `${g.key}, pass 1: Too weak`), files: [...files, "unseen.ts"] } });
+  await log.close();
+  const gh = join(root, "gh");
+  await writeFile(gh, `#!/bin/sh\nfor arg do echo "$arg"; done >> "$CALLS"\nexit "$FAIL"\n`);
+  await chmod(gh, 0o700);
+  vi.stubEnv("CALLS", join(root, "calls")); vi.stubEnv("FAIL", "0"); vi.stubEnv("PATH", root);
+  return { dir, output, calls: () => readFile(join(root, "calls"), "utf8"),
+    read: (file = "report.md") => readFile(join(output, file), "utf8") };
+}
+
+it("orders sensitive catches and grouped proof cards, protects markup and writes only to output", async () => {
+  const f = await night(5);
+  const before = await readdir(f.dir);
+  await report(f.dir, { config, output: f.output });
+  const text = await f.read(), screen = text.split("<details>")[0];
+  expect(screen.trim().split("\n").length).toBeLessThanOrEqual(25);
+  expect(screen).toMatch(/Needs you.*Review.*#7.*The night.*no restarts.*5 proven.*5 published.*gate passed.*Best catches.*login.ts:3.*check.ts:2.*authors.ts:1.*What went wrong/s);
+  expect(screen).not.toMatch(/Ignore this|other.ts:4/);
+  expect(text).toMatch(/<details>.*login.ts.*issue-2.*Check the price.*3.*real code.*fails.*earlier.*Too weak.*writer-model.*hour by hour/is);
+  expect(text.match(/<details>/g)?.length).toBe(text.match(/<\/details>/g)?.length);
+  expect(text).not.toMatch(/@someone|synthetic-secret|\| --- |\[click\]|\]\(traces/);
+  expect(await f.read("traces/gap-0.json")).toContain("handoff-id");
+  expect(await f.read("traces/gap-0.json")).not.toContain("synthetic-secret");
+  expect(await readdir(f.dir)).toEqual(before);
+  expect(await readFile(join(f.dir, "traces/gap-0.json"), "utf8")).toContain("synthetic-secret");
+  await expect(f.calls()).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("puts real bugs before empty hunts, names missing coverage and summarizes rough nights", async () => {
+  const f = await night(2, true);
+  const tests = { ...config.tests, skippedProjects: [{ name: "browser", reason: "offline" }], excludedFiles: ["skip.test.ts"] };
+  await report(f.dir, { config: { ...config, tests }, output: f.output });
+  const screen = (await f.read()).split("<details>")[0];
+  expect(screen).toMatch(/#7.*gap-review.*a.ts.*2 restarts.*1 wait.*plan.*5 gaps given up.*2 weak tests rejected.*Too weak/is);
+  for (const part of ["browser", "skip.test.ts", "missed by the tests that ran", "Files not reached"]) expect(screen).toContain(part);
+  expect(screen).not.toContain("project's tests");
+});
+
+it("does not invent unknown counts for old logs or call GitHub without a PR", async () => {
+  expect(summarize([])).toMatch(/unknown/i);
+  const f = await night(0);
+  await report(f.dir, { config, output: f.output, publish: true });
+  expect(await f.read()).toMatch(/No pull request.*0 proven.*What went wrong.*not reached/is);
+  await expect(f.calls()).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("fits only whole cards into a repeatable 60,000 character pull request body", async () => {
+  const f = await night(400);
+  const options = { output: f.output, config, publish: true };
+  await report(f.dir, options);
+  const body = await f.read("pull-request.md"), full = await f.read();
+  expect(full.match(/issue-\d+/g)).toHaveLength(400);
+  expect(body.length).toBeLessThanOrEqual(60_000);
+  const kept = body.match(/issue-\d+/g)!.length;
+  expect(body.match(/\*\*Trail/g)).toHaveLength(kept);
+  expect(body).toContain(`${400 - kept} cards only in report.md`);
+  expect(await readdir(join(f.output, "traces"))).toHaveLength(400);
+  await report(f.dir, options);
+  expect(await f.read("pull-request.md")).toBe(body);
+  expect(await f.calls()).toContain(`pr\nedit\n7\n--body-file\n${join(f.output, "pull-request.md")}\n--repo\nexample/fixture`);
+}, 30_000);
+
+it("keeps the same body after report bookkeeping and refuses a different repository", async () => {
+  const f = await night(2);
+  const options = { config, output: f.output };
+  await report(f.dir, options);
+  const before = await f.read();
+  const log = await openLog(f.dir);
+  await log.append({ event: "job.done", workItem: "report:night", message: "Finished report." });
+  await log.close();
+  await report(f.dir, options);
+  expect(await f.read()).toBe(before);
+  const other = { ...config, target: { ...config.target, repository: "other/fixture" } };
+  await report(f.dir, { ...options, config: other, publish: true });
+  await expect(f.calls()).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("keeps the report and logs a failed GitHub update", async () => {
+  const f = await night(1);
+  vi.stubEnv("FAIL", "1");
+  const append = vi.fn(async () => {});
+  await report(f.dir, { config, output: f.output, publish: true, log: { append } });
+  expect(await f.read()).toContain("issue-0");
+  expect(append).toHaveBeenCalledWith(expect.objectContaining({ event: "report.publish.failed" }));
 });
