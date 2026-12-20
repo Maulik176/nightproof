@@ -6,6 +6,7 @@ import { supportedTestTools, type TestTool } from "./tests/tool.ts";
 export interface NightproofConfig {
   target: { folder: string; repository: string; defaultBranch?: string; sources?: string[]; packageManager?: "npm" | "pnpm" | "yarn" };
   tests: { related: string; full: string; file: string; coverage: string; types?: string; tool?: TestTool; config?: string; projects?: string[]; coverageAvailable?: boolean; excludedFiles?: string[]; skippedProjects?: { name: string; reason: string }[] };
+  report?: { sensitive?: string[] };
   closingTime: string;
   bugsPerFile: number;
   maxRounds: number;
@@ -118,6 +119,11 @@ export async function loadConfig(path = "nightproof.config.json"): Promise<Night
 
   const localPath = (value: unknown): value is string => typeof value === "string" && !!value.trim()
     && !value.startsWith("/") && !value.includes("\\") && !value.split("/").includes("..") && !/[\0\r\n,]/.test(value);
+  const sensitive = valueAt("report.sensitive");
+  if ((valueAt("report") !== undefined && !isObject(valueAt("report"))) ||
+    (sensitive !== undefined && (!Array.isArray(sensitive) || !sensitive.every(localPath)))) {
+    problems.push("report.sensitive: use a list of relative source folders without parent traversal.");
+  }
   const defaultBranch = valueAt("target.defaultBranch");
   if (defaultBranch !== undefined && (typeof defaultBranch !== "string" || !/^[\w][\w./-]*$/.test(defaultBranch)
     || /\.\.|\/\/|\/$|\.lock$/.test(defaultBranch))) problems.push("target.defaultBranch: set a valid Git branch name, for example develop.");
@@ -162,6 +168,7 @@ export async function loadConfig(path = "nightproof.config.json"): Promise<Night
       file: command("tests.file", true),
       ...(valueAt("tests.types") !== undefined && { types: string("tests.types", "set a non-empty type-check command, or omit it.") }),
     },
+    ...(sensitive !== undefined && { report: { sensitive: sensitive as string[] } }),
     closingTime,
     bugsPerFile: positiveInteger("bugsPerFile"),
     maxRounds: positiveInteger("maxRounds"),

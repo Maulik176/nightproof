@@ -133,6 +133,14 @@ Jobs live in Omega's work queue (`createWorkQueue` with a `filePath`). Each job 
 - At start, under the night lock and before any new tests or scans, recover saved scanner identities first. Stop a scanner group only when its saved PID and OS start time still match the live group leader. A reused PID is not a scanner to stop; unreadable or invalid identity state stops startup rather than starting overlapping work. Then stop leftover workers by cwd in both the copies folder and the publish worktree. Remove project copies but retain the publish checkout.
 - Carry a proof as `carriedProof` only with a completed `proven` publish receipt (including its original night's receipt for inherited proofs). Unpublished proofs, including rejected publishes, return as `not-reached` with fresh proof attempts, so they can be closed and published again.
 
+### Power and sleep
+
+A shift may start on battery. Record the power source at startup and on changes, not every percentage point. Check every minute (`pmset -g batt` on macOS; system battery status and capacity in Linux sysfs). An unknown level never stops work. The report mentions power only for battery use or a low stop.
+
+Hold off idle sleep with `caffeinate -i -w <shift pid>` on macOS or `systemd-inhibit` on Linux. The Linux inhibitor owns a command reading a private pipe, so parent death closes it. Release the guard at shift end. Warn once and continue if the guard fails. A laptop runs only as long as its battery, and a closed lid still puts a Mac to sleep. A test spanning a heartbeat hole or sleep overrun is discarded and repeated before a verdict.
+
+At 15% or less on battery, wake any retry wait and start no new job. Pause an active workflow after a durable checkpoint, bug result or publish step, or let a job finish and record its completion. Defer unfinished work without charging a retry. Write an interim summary and local report outside the report job, without publishing or declaring pending gaps abandoned. Running the same command after plugging in reopens the queue and skips completed jobs.
+
 ## 8. Project copies
 
 Every attempt by Breaker, Writer or Referee works in its own git worktree, made from the target's current commit, with `node_modules` linked in. It is removed afterwards. The publish checkout uses the same dependency linker. In a workspace, each tracked package's installed dependencies are linked through a small directory overlay (including scopes and pnpm virtual-store containers). Workspace links resolve to packages inside the copy, never the original checkout; external packages remain shared and read-only by convention. A mutation in one package must therefore be visible to another package's tests. So a Tirion that outlives its crew can't touch current work.
@@ -180,7 +188,7 @@ tirion --cd <copy> --prompt - --access workspace --prompt-permission-mode fail-o
 - A headless run is its own process (checked Dec 18): it doesn't start or use Tirion's background service, its command line holds the copy's path, and `--build-provider-profile chatgpt --build-base-model gpt-6.1-terra` works headless (a one-word answer took 5 seconds, 8,260 input tokens).
 - Tirion and the target's tests never get our tokens: `SONAR_TOKEN`, `GH_TOKEN` and `GITHUB_TOKEN` are removed from their environment.
 - Exit code 143 means the run was cancelled, by SIGTERM or by `--timeout`; `outcome.status` is then `cancelled`.
-- No `--ephemeral` at night: every headless run lands in Tirion's global session list anyway, and an ephemeral one can't be removed afterwards. Runs keep their sessions in `runs/<night>/tirion-sessions` (`--session-storage-dir`), the log records each session id (stderr's first line names it, even for a killed run), and the crew deletes its own sessions with `TIRION_SESSION_STORAGE_DIR` set, so a person's own Tirion list stays clean. The kept conversations can be linked from the report's trail.
+- No `--ephemeral` at night: every headless run lands in Tirion's global session list anyway, and an ephemeral one can't be removed afterwards. Runs keep their sessions in `runs/<night>/tirion-sessions` (`--session-storage-dir`), the log records each session id (stderr's first line names it, even for a killed run), and the crew deletes its own sessions with `TIRION_SESSION_STORAGE_DIR` set, so a person's own Tirion list stays clean. The sessions are local, not GitHub links. On error, keep only the last 50 redacted stderr lines in `tirion-failures/` and name that file in `tirion.failed`. Never save stdin, result JSON or the environment as diagnostics.
 - Exit code 75 means the connection dropped. Try again.
 - `usage_limit_reached` means the plan's limit. Put the job back with the queue's `defer`, which doesn't use up a try, until the reset time in the message, or for 15 minutes if there is none. Always wait at least one minute, even if the reset time has passed. Log the wait and the reason.
 
@@ -190,7 +198,7 @@ The target has its own SonarQube Cloud project. Gate: a custom gate, *Nightproof
 
 Both scan paths disable the scanner engine's optional project analysis cache with `sonar.sensor.cache.project.enable=false`, so a slow remote cache download cannot consume the deadline. This changes only caching, never rules, scope or the quality gate; the five-minute scanner limit stays in place.
 
-On scanner failure or timeout, keep the last 200 lines of combined stdout/stderr in `runs/<night>/scanner-failures/<time>.log` (under the selected state root with explicit settings). Redact token values before retaining the tail, never dump environment variables, and name the saved file in a `sonar.scanner.failed` log event. Timestamped names include a unique suffix so concurrent or repeated failures do not overwrite evidence. Saving the diagnostic or logging its path must never hide the original scan error. Successful scans save no failure log.
+On scanner failure or timeout, keep the last 200 lines of combined stdout/stderr in `runs/<night>/scanner-failures/<time>.log` (under the selected state root with explicit settings). Redact token values before retaining the tail, never dump environment variables, and name the saved file in a `sonar.scanner.failed` log event. Timestamped names include a unique suffix so concurrent or repeated failures do not overwrite evidence. Saving the diagnostic or logging its path must never hide the original scan error. Successful scans save no failure log. Exit 1 or 3 with `QUALITY GATE STATUS: FAILED` when waiting for a pull request gate is a completed scan, not a scanner failure. Check the revision and gate with the API and log `sonar.gate.rejected` for a red gate.
 
 | Need | Call |
 |---|---|
@@ -222,21 +230,21 @@ The report opens with what needs a person, then what was proven, then what went 
 - **The bug it catches,** in plain words: what a user would see.
 - **Why this test:** Writer's own reason, in one or two lines, from its answer.
 - **The proof:** passes 3 times on the real code, fails with the bug, the file's earlier gaps still caught, SonarQube's gate passed.
-- **The trail:** every attempt, each rejection with the Referee's reason, the model used, and the handoff receipts, kept in `runs/<night>/traces/<gap key>.json` and linked from the card.
+- **The trail:** every attempt, each rejection with the Referee's reason, the model used, and the handoff receipts, kept in `runs/<night>/traces/<gap key>.json` and named on the card. These are local paths, not links into the target repository.
 
 **The first screen is short and honest.** A tired person reads it in 30 seconds, without opening anything. At most 25 lines, in this order:
 
-1. **Needs you:** what a person must do, first of all the pull request to approve, then the `might-be-a-bug` list.
-2. **The night in one line:** start, end, time on shift, time working, time lost in failed or timed-out attempts, and SonarQube's quality gate. Shift time is elapsed log time. Working time is completed job attempts, not waits or failed attempts. Lost time is each failed attempt, even when its job later succeeds. Working and lost time exclude heartbeat holes; unmatched interrupted attempts are not counted as completed work. Scanner timeout count and scanner-stage minutes are shown separately. Older logs identify a timeout by the scanner diagnostic and an attempt lasting at least the old ten-minute deadline; their scanner-stage minutes include coverage/setup where an exact scanner start was not logged.
+1. **Needs you:** what a person must do, first the pull request to review, then the `might-be-a-bug` list and files with unresolved empty Breaker answers.
+2. **The night:** unattended duration and local start/end first, then finished work, time lost and why, planted/caught/missed bugs, proven/published tests and SonarQube's gate. Shift time is elapsed log time. Working time is completed job attempts, not waits or failed attempts. Lost time is each failed attempt, even when its job later succeeds. Working and lost time exclude heartbeat holes; unmatched interrupted attempts are not counted as completed work. Scanner timeout count and scanner-stage minutes are shown separately. Older logs identify a timeout by the scanner diagnostic and an attempt lasting at least the old ten-minute deadline; their scanner-stage minutes include coverage/setup where an exact scanner start was not logged.
 3. **Best catches:** at most three, each one sentence in plain words from the bug's `userSees` ("A wrong password would have let anyone in"), with file and line.
 4. **What went wrong:** restarts, waits, gaps given up, tests rejected, files not reached, holes in the log. This part is always there and never folded. If nothing broke, it says what wasn't finished.
 
-Below it, folded with `<details>`: the cards, then the night hour by hour.
+Name skipped test projects and excluded test files and say “missed by the tests that ran” when scope is limited. Below the first screen, fold the cards by file, then the night hour by hour in local time. Treat bug and Writer prose as untrusted: redact credentials and neutralize markup and mentions. `shift.summary` records the planned files, proof and publication flags, failed jobs and rejected tests. Count only through that snapshot, so the report job and later publication attempts never lengthen a replay. Unknown fields in older logs stay unknown.
 
-- **Best catches are picked by plain code:** files in the folders the team marked as sensitive in the config (`report.sensitive`, for hono: basic-auth, bearer-auth, jwt, csrf, cors, cookie), then the highest risk score.
-- **GitHub refuses a pull request description over 65,536 characters.** The report stops at 60,000. Cards that don't fit stay whole in `runs/<night>/report.md`, and the description says how many and links to it. A card is never cut in half.
+- **Best catches are picked by plain code:** files in the folders the team marked as sensitive in the config (`report.sensitive`, for hono: basic-auth, bearer-auth, jwk, jwt, csrf, cors, cookie), then the highest risk score.
+- **GitHub refuses a pull request description over 65,536 characters.** The description (`pull-request.md`) stops at 60,000. Cards that don't fit stay whole in `runs/<night>/report.md`, and the description says how many. Never link to a local file on GitHub. A card is never cut in half.
 - The tone is plain and a little dry ("Nobody was woken up."), from fixed sentences in the code. No model writes the report.
-- `runs/<night>/report.md` always has everything. `node src/cli.ts report --night <name>` makes it again from the log, with the same numbers.
+- `runs/<night>/report.md` always has everything. `node src/cli.ts report --night <name> [--output <folder>] [--publish]` makes it again from the log, with the same numbers. `--output` redirects every artifact, including traces. Only the shift or explicit `--publish` edits the logged PR in `target.repository`, with `gh pr edit --body-file` and `--repo`. Keep the report on GitHub failure and log the failure. Without a matching PR the report stays local.
 
 ## 12. Omega notes
 

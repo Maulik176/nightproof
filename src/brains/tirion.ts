@@ -1,5 +1,7 @@
 import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
+import { safeWriteFile } from "../files.ts";
 import { dirname, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { JsonObject, ModelProvider, ModelRequest, ModelResponse, ModelUsage, Sandbox, SandboxCommandResult, SandboxRunCommand } from "@future-agi/omega-core";
@@ -82,9 +84,27 @@ function usage(turn: Record<string, unknown>): ModelUsage {
     totalTokens: input === undefined || output === undefined ? undefined : input + output };
 }
 
+function resultPayload(run: SubagentRunResult) {
+  try { return record(JSON.parse(run.stdout)); } catch { return {}; }
+}
+
+async function saveDiagnostics(run: SubagentRunResult, plan: PreparedTirionRun, night: string) {
+  const folder = resolve(night, "tirion-failures");
+  const path = resolve(folder, `${randomUUID()}.log`);
+  const answer = resultPayload(run).final_text;
+  let text = run.stderr;
+  for (const secret of [plan.prompt, answer]) {
+    if (typeof secret === "string" && secret) text = text.replaceAll(secret, "[REDACTED]");
+  }
+  const lines = errorDetails(text).message.trimEnd().split(/\r?\n/).slice(-50)
+    .map(line => /^\s*(?:export )?\w+=/.test(line) || /\b(?:prompt|final_text|env|environment)\b["']?\s*[:=]/i.test(line) ? "[REDACTED]" : line);
+  await mkdir(folder, { recursive: true });
+  await safeWriteFile(path, lines.join("\n"));
+  return path;
+}
+
 function answer(run: SubagentRunResult): ModelResponse {
-  let payload: Record<string, unknown> = {};
-  try { payload = record(JSON.parse(run.stdout)); } catch { /* A killed command may write no result. */ }
+  const payload = resultPayload(run);
   const outcome = record(payload.outcome);
   const detail = payload.error ? `: ${errorDetails(payload.error).message}` : "";
   if (run.cancelled || run.timedOut || (run.exitCode === 143 && outcome.status === "cancelled")) throw new DOMException(`Tirion run cancelled${detail}`, "AbortError");
@@ -215,9 +235,14 @@ export function createTirionBrain(id: string, prepare: Prepare, command = "tirio
       running.add(run);
       const handle = { stop: async () => { shutdown.abort(); await waitForGrace([run]); } };
       activeBrains.add(handle);
-      try { return answer(await run); }
-      catch (error) {
-        await plan.log.append({ event: "tirion.failed", agent: request.agent.id, workItem: item, message: errorDetails(error).message });
+      let result: SubagentRunResult | undefined;
+      try {
+        result = await run;
+        return answer(result);
+      } catch (error) {
+        const path = result && await saveDiagnostics(result, plan, dirname(storage)).catch(() => undefined);
+        await plan.log.append({ event: "tirion.failed", agent: request.agent.id, workItem: item,
+          message: errorDetails(error).message + (path ? `; diagnostics saved to ${path}` : ""), data: { path } });
         throw error;
       } finally { running.delete(run); activeBrains.delete(handle); }
     },

@@ -290,6 +290,15 @@ async function savedPullRequest() {
   wait.mockImplementation(async ms => { vi.setSystemTime(Date.now() + ms); });
   return { api, scan, receipt, answers };
 }
+it("verifies a CLI exit 3 red gate without recording a scanner failure", async () => {
+  const { api, scan, receipt } = await savedPullRequest();
+  await rm(receipt);
+  vi.stubEnv("FAKE_SCANNER", "red-gate");
+  api.gate = vi.fn(async () => ({ projectStatus: { status: "ERROR" } }));
+  expect(await scan()).toMatchObject({ status: "ERROR" });
+  expect(f.events.map(e => e.event)).toContain("sonar.gate.rejected");
+  expect(f.events.map(e => e.event)).not.toContain("sonar.scanner.failed");
+});
 it.each(["missing", "older commit"])("waits at most two minutes for a PR row with %s and preserves its scan receipt", async mode => {
   const { api, scan, receipt, answers } = await savedPullRequest();
   api.pullRequests = vi.fn(async () => mode === "missing" ? [] : [{ ...answers.pullRequests[0], commit: { sha: "older" } }]);

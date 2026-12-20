@@ -6,8 +6,9 @@ import { checkOutputSchema } from './schema.mjs';
 
 const args = process.argv.slice(2);
 if (basename(process.argv[1]) === 'pmset') {
-  // A regression that applies the production power guard to the fixture must fail on AC hosts too.
-  console.log("Now drawing from 'Battery Power'");
+  console.log(`Now drawing from 'Battery Power'\n ${process.env.PLUG_BATTERY}%; discharging`);
+} else if (['caffeinate', 'systemd-inhibit'].includes(basename(process.argv[1]))) {
+  process.stdin.resume();
 } else if (basename(process.argv[1]) === 'gh' && args[0] === 'auth') {
   console.log('Signed in to the fixture');
 } else if (basename(process.argv[1]) === 'tirion') {

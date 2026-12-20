@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createWorkQueue, type WorkQueueItem } from "@future-agi/omega-core";
 import { expect, it, vi } from "vitest";
@@ -21,6 +21,8 @@ vi.mock("../src/flows/publish.ts", () => ({ publish: vi.fn() }));
 vi.mock("../src/sonar/scan.ts", () => ({ scanMain: vi.fn() }));
 vi.mock("../src/sonar/rank.ts", () => ({ rankFiles: vi.fn() }));
 import { fixture, suggestions } from "./hunt-fixture.ts";
+import { watchPower } from "../src/power.ts";
+vi.mock("../src/power.ts", () => ({ watchPower: vi.fn(async () => ({ signal: new AbortController().signal, stop: async () => {} })) }));
 
 it("reopens a real disk queue and reports the same verified gap once across restarts", async () => {
   const f = await fixture(), root = join(f.directory, "runs"), dir = join(root, "night"), file = "price.js";
@@ -42,7 +44,14 @@ it("reopens a real disk queue and reports the same verified gap once across rest
     });
     vi.mocked(scanMain).mockImplementation(async () => { const rows = await readGaps(dir); rows[0].sonarIssue = "issue-1"; await saveGaps(dir, rows); return rows; });
     vi.mocked(close).mockImplementation(async () => { const rows = await readGaps(dir); rows[0].state = "proven"; await saveGaps(dir, rows); return rows[0]; });
-    vi.mocked(publish).mockResolvedValue("proven");
+    const gh = join(f.directory, "gh"), edited = join(f.directory, "edited");
+    await writeFile(gh, `#!/bin/sh\necho "$*" >> "${edited}"\n`);
+    await chmod(gh, 0o700);
+    vi.stubEnv("PATH", `${f.directory}:${process.env.PATH}`);
+    vi.mocked(publish).mockImplementation(async o => {
+      await o.log.append({ event: "publish.pull-request", message: `pull request: https://github.com/${f.config.target.repository}/pull/7` });
+      return "proven";
+    });
     const print = vi.fn(); await startShift(f.config, dir, "08:30", [file], print);
     expect(await status(root)).toContain("1 planted, 0 caught, 1 missed");
     expect(await readFile(join(dir, "report.md"), "utf8")).toContain("1 proven");
@@ -52,7 +61,8 @@ it("reopens a real disk queue and reports the same verified gap once across rest
     vi.mocked(preflight).mockReset();
     expect(publish).toHaveBeenCalledOnce(); expect(hunt).toHaveBeenCalledOnce();
     expect(await readFile(join(dir, "night.log"), "utf8")).toContain("Resumed with 5 jobs already finished");
-  } finally { scannerSweep.mockRestore(); await rm(f.directory, { recursive: true, force: true }); }
+    expect(await readFile(edited, "utf8")).toBe(`pr edit 7 --body-file ${join(dir, "pull-request.md")} --repo ${f.config.target.repository}\n`);
+  } finally { vi.unstubAllEnvs(); scannerSweep.mockRestore(); await rm(f.directory, { recursive: true, force: true }); }
 });
 it("does not start tests or new scan jobs if leftover scanner cleanup fails", async () => {
   const f = await fixture(), dir = join(f.directory, "night");
@@ -75,6 +85,43 @@ it("refuses failed preflight before creating a new night folder", async () => {
     const { stat } = await import("node:fs/promises");
     await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
   } finally { vi.mocked(preflight).mockReset(); await rm(f.directory, { recursive: true, force: true }); }
+});
+
+it("pauses at the next saved step, writes an interim report and resumes the same disk queue", async () => {
+  const f = await fixture(), print = vi.fn(), low = new AbortController(), stop = vi.fn(async () => {});
+  const message = "Battery low (15%). Everything is saved. Plug in and run the same command to continue.";
+  const args = [f.config, f.nightDir, "08:30", ["price.js", "other.js"], print] as const;
+  try {
+    f.config.maxRounds = 1;
+    vi.mocked(rankFiles).mockResolvedValue([]);
+    vi.mocked(watchPower).mockResolvedValueOnce({ signal: low.signal, stop });
+    const jobs: string[] = [];
+    vi.mocked(scanMain).mockImplementation(async () => { jobs.push("list"); return []; });
+    vi.mocked(hunt).mockImplementation(async o => {
+      jobs.push(o.file);
+      if (jobs.length === 3) {
+        low.abort(new Error(message));
+        await o.log.append({ event: "hunt.checkpoint", message: "saved" });
+        jobs.push("past checkpoint");
+      }
+      return { file: o.file, bugs: [], results: [], skipped: false, baseline: { state: "passed", ms: 1, output: "" } };
+    });
+    const resume = () => startShift(args[0], args[1], args[2], [...args[3]], args[4]);
+    await resume();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(jobs).toEqual(["price.js", "list", "other.js"]);
+    expect(print).toHaveBeenLastCalledWith(message);
+    expect(await readFile(join(f.nightDir, "report.md"), "utf8")).toMatch(/Interim.*Battery low \(15%\)/s);
+    expect(await readFile(join(f.nightDir, "queue.jsonl"), "utf8")).not.toContain("report:night");
+    await resume();
+    expect(jobs).toEqual(["price.js", "list", "other.js", "other.js", "list"]);
+    const queue = createWorkQueue({ filePath: join(f.nightDir, "queue.jsonl") });
+    try {
+      expect(queue.list({ state: "done" })).toHaveLength(5);
+      expect(queue.list().every(j => !j.attempts)).toBe(true);
+    } finally { queue.close?.(); }
+    expect(await readFile(join(f.nightDir, "report.md"), "utf8")).not.toContain("Interim");
+  } finally { await rm(f.directory, { recursive: true, force: true }); }
 });
 
 function night(rounds = 1) {

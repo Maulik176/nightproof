@@ -159,7 +159,10 @@ export async function runScanner(folder: string, args: string[], nightDir: strin
       const result = await closed;
       if (failure || stopping) throw failure ?? cancelled();
       if (result.error) throw result.error;
-      if (result.code !== 0) throw Object.assign(new Error("Scanner failed"), { code: result.code, stdout: output });
+      // The wrapper and CLI use different exits for a red gate. The caller still
+      // verifies the task, revision and actual verdict via the API.
+      if ((result.code === 1 || result.code === 3) && args.includes("-Dsonar.qualitygate.wait=true") && output.includes("QUALITY GATE STATUS: FAILED")) return;
+      if (result.code !== 0) throw new Error("Scanner failed");
     } finally {
       clearTimeout(timer);
       stop();

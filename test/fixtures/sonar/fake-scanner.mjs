@@ -23,4 +23,8 @@ if (process.env.FAKE_SCANNER === "fail") process.exit(2);
 if (process.env.FAKE_SCANNER !== "no-task") {
   const receipt = process.argv.find(arg => arg.startsWith("-Dsonar.scanner.metadataFilePath="))?.split("=").slice(1).join("=");
   await writeFile(receipt ?? ".scannerwork/report-task.txt", "projectKey=fixture\nceTaskId=task-fixture\n");
+  if (process.env.FAKE_SCANNER === "red-gate") {
+    console.error("ERROR QUALITY GATE STATUS: FAILED");
+    process.exitCode = 3;
+  }
 }

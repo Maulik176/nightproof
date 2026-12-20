@@ -15,6 +15,7 @@ import { close } from "./flows/close.ts";
 import { publish } from "./flows/publish.ts";
 import { humanEvent, openLog, readLog, readable } from "./log.ts";
 import { openMemory } from "./memory.ts";
+import { watchPower } from "./power.ts";
 import { hasConnection, lockNight, preflight, prepareNight, publishedGaps, ShiftError, sweepTemps, type Plan } from "./night.ts";
 import { collectGaps, readGaps, saveGaps, type Gap } from "./sonar/gap-report.ts";
 import { scanMain } from "./sonar/scan.ts";
@@ -27,6 +28,7 @@ export async function startShift(config: NightproofConfig, nightDir: string, unt
   const lock = await lockNight(nightDir);
   let log: Awaited<ReturnType<typeof openLog>> | undefined, memory: Awaited<ReturnType<typeof openMemory>> | undefined;
   let queue: WorkQueue | undefined, dispose: (() => void) | undefined;
+  let power: Awaited<ReturnType<typeof watchPower>> | undefined;
   try {
     const { events } = await readLog(nightDir), counts = bugCounter();
     events.forEach(counts);
@@ -50,12 +52,20 @@ export async function startShift(config: NightproofConfig, nightDir: string, unt
     queue = createWorkQueue({ filePath: join(nightDir, "queue.jsonl"), leaseVisibilityMs: 120_000 });
     const finished = queue.list({ state: "done" }).map(j => j.idempotencyKey);
     await log.append({ event: events.length ? "resumed" : "started", message: events.length ? `Resumed with ${finished.length} jobs already finished.` : "Started the night shift.", data: { finished, stopped } });
+    power = await watchPower(log);
+    const { signal } = power;
     const plan = await prepareNight(config, nightDir, until, files, log);
     for (const key of plan.carried) if (!events.some(e => e.event === "gap.carried" && e.workItem === key)) {
       await log.append({ event: "gap.carried", workItem: key, message: `Kept ${key} from an earlier night.` });
     }
     memory = await openMemory(join(dirname(nightDir), "memory.sqlite"), log);
-    const shared = { config, nightDir, memory, log };
+    const journal = log;
+    // These receipts follow durable writes. Never interrupt a write or a running test.
+    const steps: HuntLog = { async append(event) {
+      await journal.append(event);
+      if (["hunt.checkpoint", "close.checkpoint", "bug.checked"].includes(event.event) || event.event.startsWith("publish.")) signal.throwIfAborted();
+    } };
+    const shared = { config, nightDir, memory, log: steps };
     const run = async (job: WorkQueueItem) => {
       file = String(job.payload.file ?? "");
       const round = Number(job.payload.round);
@@ -65,25 +75,38 @@ export async function startShift(config: NightproofConfig, nightDir: string, unt
       } else if (job.kind === "list") await scanMain(config, nightDir, shared.log, undefined, file);
       else if (job.kind === "close") await close({ ...shared, key: String(job.payload.gap) });
       else if (job.kind === "publish") await publish({ ...shared, file, batch: { key: job.idempotencyKey, round, gaps: job.payload.gaps as string[] } });
-      else {
-        const gaps = await collectGaps(nightDir), failed = queue!.list().filter(j => j.state === "failed" || j.state === "dead");
-        for (const j of failed) {
-          const gap = gaps.find(g => g.key === j.payload.gap);
-          if (gap?.state === "not-reached") gap.state = "gave-up";
-        }
-        await saveGaps(nightDir, gaps);
-        const rejected = gaps.filter(g => !g.carriedProof).flatMap(g => (g.evidence ?? []).filter(e => e.verdict === "REJECTED").map(e => `${g.key}, pass ${e.pass}: ${e.reason}`));
-        const published = await publishedGaps(nightDir);
-        await shared.log.append({ event: "shift.summary", agent: "reporter", message: "Counted the final gap states and failures.", data: {
-          gaps: gaps.map(({ key, state, carriedProof, evidence }) => ({ key, state, proven: state === "proven" || evidence?.some(e => e.verdict === "CLOSED"), published: !!carriedProof || published.has(key) })), rejected, failed: failed.map(j => `${j.idempotencyKey}: ${j.lastError}`) } });
-        await report(nightDir);
-      }
+      else await writeReport(config, nightDir, plan, queue!, journal, false);
     };
-    await testClock.run(clock, () => workNight(queue!, plan, basename(nightDir), () => readGaps(nightDir), run, shared.log, Date.now, sleep, ms => hasConnection(config.sonarqube.url, ms)));
+    const wait = (ms: number) => sleep(ms, undefined, { signal }).catch(error => { if (!signal.aborted) throw error; });
+    const paused = await testClock.run(clock, () => workNight(queue!, plan, basename(nightDir), () => readGaps(nightDir), run, journal, Date.now, wait, ms => hasConnection(config.sonarqube.url, ms), signal));
+    if (paused) {
+      const message = signal.reason.message;
+      await log.append({ event: "power.low", message });
+      await writeReport(config, nightDir, plan, queue, log, true);
+      print(message);
+    }
   } finally {
     dispose?.(); queue?.close?.(); memory?.close();
-    try { await log?.close(); } finally { await lock.release(); }
+    try { await power?.stop(); } finally {
+      try { await log?.close(); } finally { await lock.release(); }
+    }
   }
+}
+
+async function writeReport(config: NightproofConfig, nightDir: string, plan: Plan, queue: WorkQueue, log: HuntLog, interim: boolean) {
+  const gaps = await collectGaps(nightDir), failed = queue.list().filter(j => j.state === "failed" || j.state === "dead");
+  if (!interim) {
+    for (const j of failed) {
+      const gap = gaps.find(g => g.key === j.payload.gap);
+      if (gap?.state === "not-reached") gap.state = "gave-up";
+    }
+    await saveGaps(nightDir, gaps);
+  }
+  const rejected = gaps.filter(g => !g.carriedProof).flatMap(g => (g.evidence ?? []).filter(e => e.verdict === "REJECTED").map(e => `${g.key}, pass ${e.pass}: ${e.reason}`));
+  const published = await publishedGaps(nightDir);
+  await log.append({ event: "shift.summary", agent: "reporter", message: interim ? "Saving an interim report." : "Counted the final gap states and failures.", data: {
+    interim, files: plan.files, gaps: gaps.map(({ key, state, carriedProof, evidence }) => ({ key, state, proven: state === "proven" || evidence?.some(e => e.verdict === "CLOSED"), published: !!carriedProof || published.has(key) })), rejected, failed: failed.map(j => `${j.idempotencyKey}: ${j.lastError}`) } });
+  await report(nightDir, { config, publish: !interim, log });
 }
 
 type Job = { kind: string; idempotencyKey: string; payload: { file: string; round: number; gap?: string; gaps?: string[] } };
@@ -129,7 +152,7 @@ function nextJob(items: readonly WorkQueueItem[], plan: Plan, gaps: Gap[], now: 
 /** Single worker. The queue is the retry ledger; only eligibility is recomputed on restart. */
 export async function workNight(queue: WorkQueue, plan: Plan, night: string, gaps: () => Promise<Gap[]>,
   run: (j: WorkQueueItem) => Promise<void>, log: HuntLog, now = Date.now, wait: (ms: number) => Promise<unknown> = sleep,
-  online: (timeoutMs: number) => Promise<boolean> = ms => hasConnection(undefined, ms)) {
+  online: (timeoutMs: number) => Promise<boolean> = ms => hasConnection(undefined, ms), pause?: AbortSignal) {
   const reportKey = `report:${night}`, planLimit = "Waiting for the plan to reset";
   const offline = "The computer is offline; waiting for a connection.", tirion = "Tirion lost its connection; waiting before trying again.";
   let offlineDelay = 60_000, tirionDelay = 60_000;
@@ -140,6 +163,7 @@ export async function workNight(queue: WorkQueue, plan: Plan, night: string, gap
     if (isShuttingDown()) return;
     const items = queue.list(), reporter = items.find(j => j.idempotencyKey === reportKey);
     if (reporter?.state === "done") return;
+    if (pause?.aborted) return true;
     if (terminal(reporter)) throw new ShiftError("Reporter failed; see the night log.");
     const connection = items.find(j => j.state === "queued" && [offline, tirion].includes(j.lastError ?? ""));
     if (!reporter && connection && now() < plan.end) {
@@ -161,6 +185,7 @@ export async function workNight(queue: WorkQueue, plan: Plan, night: string, gap
       job = { kind: "report", idempotencyKey: reportKey, payload: { file: "", round: 0 } };
       if (reporter?.notBefore && reporter.notBefore > now()) { await wait(reporter.notBefore - now()); continue; }
     }
+    if (pause?.aborted) return true;
     queue.enqueue(job);
     if (job.kind !== "report" && now() >= plan.end) continue;
     const lease = queue.lease("shift", { idempotencyKey: job.idempotencyKey });
@@ -171,9 +196,14 @@ export async function workNight(queue: WorkQueue, plan: Plan, night: string, gap
     let renewalError: unknown;
     const timer = setInterval(() => { try { queue.renewLease(leaseId); } catch (e) { renewalError = e; } }, 20_000);
     try {
+      pause?.throwIfAborted();
       await run(item);
     } catch (error) {
       if (isShuttingDown()) return;
+      if (pause?.aborted) {
+        queue.defer(leaseId, "Paused at low battery");
+        return true;
+      }
       if (queue.get(item.id)?.leaseExpiresAt! <= now()) { queue.expireLeases(); continue; }
       const connected = item.kind === "report" || now() >= plan.end || await online(Math.min(10_000, plan.end - now()));
       if (!connected || error instanceof ConnectionLostError) {
