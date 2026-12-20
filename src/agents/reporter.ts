@@ -29,11 +29,22 @@ export function summarize(events: LogEvent[]) {
   const ms = events.length ? Date.parse(events.at(-1)!.time) - Date.parse(events[0].time) : 0;
   const hours = Math.max(0, ms - holes.reduce((n, h) => n + h.durationMs, 0)) / 3_600_000;
   const byKind = (name: string) => events.filter(e => e.event === name);
+  const emptyHunts = new Map<string, string>();
+  for (const event of events) {
+    if (event.event === "breaker.empty") emptyHunts.set(event.workItem, String((event.data as { file: string }).file));
+    // Older nights logged this only as a failed hunt; do not rewrite their journal.
+    if (event.event === "hunt.failed" && (event.data as { message?: string })?.message === "Breaker returned no structurally valid bugs") {
+      const file = /^hunt:(.+):r\d+$/.exec(event.workItem)?.[1];
+      if (file) emptyHunts.set(event.workItem, file);
+    }
+    if (event.event === "handoff" && event.agent === "breaker") emptyHunts.delete(event.workItem);
+  }
+  const needsPerson = [...new Set(emptyHunts.values())].map(file => `Needs a person: Breaker returned no usable bugs for ${file}.`);
   const snapshot = byKind("shift.summary").at(-1)?.data as { gaps: { state: GapState; proven?: boolean; published?: boolean }[]; failed: string[]; rejected: string[] } | undefined;
   const proven = snapshot?.gaps.filter(g => g.proven ?? g.state === "proven") ?? [];
   const states = [`${proven.filter(g => g.published).length} proven and published`, `${proven.filter(g => !g.published).length} proven, not published yet`,
     ...["might-be-a-bug", "could-not-tell", "gave-up", "not-reached"].map(s => `${snapshot?.gaps.filter(g => g.state === s && !proven.includes(g)).length ?? 0} ${s}`)];
-  return ["# Night report", "", `${hours.toFixed(2)} hours worked. ${count()}.`, `Gaps: ${states.join(", ")}.`,
+  return ["# Night report", "", ...needsPerson, `${hours.toFixed(2)} hours worked. ${count()}.`, `Gaps: ${states.join(", ")}.`,
     `Restarts: ${byKind("resumed").length}. Waits: ${byKind("job.wait").length}. Log holes: ${holes.length}.`,
     ...holes.map(h => `- Heartbeat overdue by ${Math.round(h.durationMs / 1000)} seconds.`),
     `Jobs that failed: ${snapshot?.failed.length ?? 0}.`, ...(snapshot?.failed ?? []).map(s => `- ${s}`),
