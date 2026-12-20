@@ -1,0 +1,1024 @@
+{
+  "projectKey": "Maulik176_nightproof-hono",
+  "folder": "/Users/maulikranadive176/dev/nightproof-hono",
+  "head": "b7c89e3a57be0b98d68a87012553b217567cb134",
+  "files": [
+    {
+      "file": "src/jsx/dom/render.ts",
+      "ncloc": 886,
+      "complexity": 461,
+      "uncovered": 3,
+      "hotspots": 0,
+      "score": 464,
+      "changed": false
+    },
+    {
+      "file": "src/router/linear-router/router.ts",
+      "ncloc": 166,
+      "complexity": 199,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 199,
+      "changed": false
+    },
+    {
+      "file": "src/router/trie-router/node.ts",
+      "ncloc": 185,
+      "complexity": 143,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 143,
+      "changed": false
+    },
+    {
+      "file": "src/jsx/dom/intrinsic-element/components.ts",
+      "ncloc": 394,
+      "complexity": 138,
+      "uncovered": 3,
+      "hotspots": 0,
+      "score": 141,
+      "changed": false
+    },
+    {
+      "file": "src/utils/ipaddr.ts",
+      "ncloc": 284,
+      "complexity": 125,
+      "uncovered": 11,
+      "hotspots": 0,
+      "score": 136,
+      "changed": false
+    },
+    {
+      "file": "src/jsx/base.ts",
+      "ncloc": 496,
+      "complexity": 125,
+      "uncovered": 4,
+      "hotspots": 0,
+      "score": 129,
+      "changed": false
+    },
+    {
+      "file": "src/helper/ssg/ssg.ts",
+      "ncloc": 373,
+      "complexity": 118,
+      "uncovered": 6,
+      "hotspots": 0,
+      "score": 124,
+      "changed": false
+    },
+    {
+      "file": "src/utils/url.ts",
+      "ncloc": 231,
+      "complexity": 122,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 122,
+      "changed": false
+    },
+    {
+      "file": "src/router/reg-exp-router/node.ts",
+      "ncloc": 151,
+      "complexity": 114,
+      "uncovered": 7,
+      "hotspots": 0,
+      "score": 121,
+      "changed": false
+    },
+    {
+      "file": "src/jsx/components.ts",
+      "ncloc": 228,
+      "complexity": 107,
+      "uncovered": 4,
+      "hotspots": 0,
+      "score": 111,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/ip-restriction/index.ts",
+      "ncloc": 194,
+      "complexity": 103,
+      "uncovered": 5,
+      "hotspots": 0,
+      "score": 108,
+      "changed": false
+    },
+    {
+      "file": "src/utils/accept.ts",
+      "ncloc": 226,
+      "complexity": 94,
+      "uncovered": 4,
+      "hotspots": 0,
+      "score": 98,
+      "changed": false
+    },
+    {
+      "file": "src/client/client.ts",
+      "ncloc": 217,
+      "complexity": 90,
+      "uncovered": 1,
+      "hotspots": 0,
+      "score": 91,
+      "changed": false
+    },
+    {
+      "file": "src/helper/handler/define-handler.ts",
+      "ncloc": 311,
+      "complexity": 86,
+      "uncovered": 3,
+      "hotspots": 0,
+      "score": 89,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/cache/index.ts",
+      "ncloc": 239,
+      "complexity": 81,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 81,
+      "changed": false
+    },
+    {
+      "file": "src/jsx/utils.ts",
+      "ncloc": 185,
+      "complexity": 75,
+      "uncovered": 5,
+      "hotspots": 0,
+      "score": 80,
+      "changed": false
+    },
+    {
+      "file": "src/jsx/hooks/index.ts",
+      "ncloc": 375,
+      "complexity": 71,
+      "uncovered": 6,
+      "hotspots": 0,
+      "score": 77,
+      "changed": false
+    },
+    {
+      "file": "src/utils/jwt/jwt.ts",
+      "ncloc": 256,
+      "complexity": 74,
+      "uncovered": 2,
+      "hotspots": 0,
+      "score": 76,
+      "changed": false
+    },
+    {
+      "file": "src/jsx/signal/index.ts",
+      "ncloc": 362,
+      "complexity": 73,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 73,
+      "changed": false
+    },
+    {
+      "file": "src/context.ts",
+      "ncloc": 451,
+      "complexity": 69,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 69,
+      "changed": false
+    },
+    {
+      "file": "src/router/reg-exp-router/prepared-router.ts",
+      "ncloc": 147,
+      "complexity": 68,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 68,
+      "changed": false
+    },
+    {
+      "file": "src/utils/cookie.ts",
+      "ncloc": 221,
+      "complexity": 67,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 67,
+      "changed": false
+    },
+    {
+      "file": "src/helper/css/common.ts",
+      "ncloc": 262,
+      "complexity": 61,
+      "uncovered": 1,
+      "hotspots": 0,
+      "score": 62,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/bearer-auth/index.ts",
+      "ncloc": 153,
+      "complexity": 55,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 55,
+      "changed": false
+    },
+    {
+      "file": "src/jsx/dom/css.ts",
+      "ncloc": 187,
+      "complexity": 37,
+      "uncovered": 17,
+      "hotspots": 0,
+      "score": 54,
+      "changed": false
+    },
+    {
+      "file": "src/jsx/intrinsic-element/components.ts",
+      "ncloc": 192,
+      "complexity": 53,
+      "uncovered": 1,
+      "hotspots": 0,
+      "score": 54,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/cors/index.ts",
+      "ncloc": 102,
+      "complexity": 52,
+      "uncovered": 1,
+      "hotspots": 0,
+      "score": 53,
+      "changed": false
+    },
+    {
+      "file": "src/jsx/streaming.ts",
+      "ncloc": 181,
+      "complexity": 51,
+      "uncovered": 1,
+      "hotspots": 0,
+      "score": 52,
+      "changed": false
+    },
+    {
+      "file": "src/jsx/context.ts",
+      "ncloc": 203,
+      "complexity": 47,
+      "uncovered": 4,
+      "hotspots": 0,
+      "score": 51,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/secure-headers/secure-headers.ts",
+      "ncloc": 269,
+      "complexity": 48,
+      "uncovered": 1,
+      "hotspots": 0,
+      "score": 49,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/basic-auth/index.ts",
+      "ncloc": 96,
+      "complexity": 43,
+      "uncovered": 1,
+      "hotspots": 0,
+      "score": 44,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/jwk/jwk.ts",
+      "ncloc": 140,
+      "complexity": 41,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 41,
+      "changed": false
+    },
+    {
+      "file": "src/hono-base.ts",
+      "ncloc": 274,
+      "complexity": 40,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 40,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/language/language.ts",
+      "ncloc": 200,
+      "complexity": 39,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 39,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/method-override/index.ts",
+      "ncloc": 126,
+      "complexity": 38,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 38,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/serve-static/index.ts",
+      "ncloc": 106,
+      "complexity": 36,
+      "uncovered": 2,
+      "hotspots": 0,
+      "score": 38,
+      "changed": false
+    },
+    {
+      "file": "src/utils/mount.ts",
+      "ncloc": 94,
+      "complexity": 38,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 38,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/etag/digest.ts",
+      "ncloc": 83,
+      "complexity": 34,
+      "uncovered": 1,
+      "hotspots": 0,
+      "score": 35,
+      "changed": false
+    },
+    {
+      "file": "src/router/reg-exp-router/router.ts",
+      "ncloc": 123,
+      "complexity": 34,
+      "uncovered": 1,
+      "hotspots": 0,
+      "score": 35,
+      "changed": false
+    },
+    {
+      "file": "src/utils/body.ts",
+      "ncloc": 166,
+      "complexity": 34,
+      "uncovered": 1,
+      "hotspots": 0,
+      "score": 35,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/jwt/jwt.ts",
+      "ncloc": 135,
+      "complexity": 31,
+      "uncovered": 2,
+      "hotspots": 0,
+      "score": 33,
+      "changed": false
+    },
+    {
+      "file": "src/utils/html.ts",
+      "ncloc": 145,
+      "complexity": 32,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 32,
+      "changed": false
+    },
+    {
+      "file": "src/utils/jwt/types.ts",
+      "ncloc": 115,
+      "complexity": 2,
+      "uncovered": 30,
+      "hotspots": 0,
+      "score": 32,
+      "changed": false
+    },
+    {
+      "file": "src/client/utils.ts",
+      "ncloc": 107,
+      "complexity": 30,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 30,
+      "changed": false
+    },
+    {
+      "file": "src/helper/adapter/index.ts",
+      "ncloc": 69,
+      "complexity": 10,
+      "uncovered": 20,
+      "hotspots": 0,
+      "score": 30,
+      "changed": false
+    },
+    {
+      "file": "src/helper/html/index.ts",
+      "ncloc": 49,
+      "complexity": 29,
+      "uncovered": 1,
+      "hotspots": 0,
+      "score": 30,
+      "changed": false
+    },
+    {
+      "file": "src/helper/css/index.ts",
+      "ncloc": 183,
+      "complexity": 28,
+      "uncovered": 1,
+      "hotspots": 0,
+      "score": 29,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/compress/index.ts",
+      "ncloc": 87,
+      "complexity": 29,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 29,
+      "changed": false
+    },
+    {
+      "file": "src/router/pattern-router/router.ts",
+      "ncloc": 67,
+      "complexity": 29,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 29,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/combine/index.ts",
+      "ncloc": 89,
+      "complexity": 28,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 28,
+      "changed": false
+    },
+    {
+      "file": "src/compose.ts",
+      "ncloc": 54,
+      "complexity": 27,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 27,
+      "changed": false
+    },
+    {
+      "file": "src/utils/jwt/jws.ts",
+      "ncloc": 205,
+      "complexity": 20,
+      "uncovered": 6,
+      "hotspots": 0,
+      "score": 26,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/timing/timing.ts",
+      "ncloc": 134,
+      "complexity": 24,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 24,
+      "changed": false
+    },
+    {
+      "file": "src/validator/validator.ts",
+      "ncloc": 170,
+      "complexity": 24,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 24,
+      "changed": false
+    },
+    {
+      "file": "src/helper/cookie/index.ts",
+      "ncloc": 125,
+      "complexity": 20,
+      "uncovered": 2,
+      "hotspots": 0,
+      "score": 22,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/method-not-allowed/index.ts",
+      "ncloc": 79,
+      "complexity": 22,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 22,
+      "changed": false
+    },
+    {
+      "file": "src/helper/ssg/utils.ts",
+      "ncloc": 91,
+      "complexity": 20,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 20,
+      "changed": false
+    },
+    {
+      "file": "src/request.ts",
+      "ncloc": 204,
+      "complexity": 20,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 20,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/etag/index.ts",
+      "ncloc": 86,
+      "complexity": 19,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 19,
+      "changed": false
+    },
+    {
+      "file": "src/router/utils.ts",
+      "ncloc": 33,
+      "complexity": 19,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 19,
+      "changed": false
+    },
+    {
+      "file": "src/helper/route/index.ts",
+      "ncloc": 43,
+      "complexity": 17,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 17,
+      "changed": false
+    },
+    {
+      "file": "src/helper/streaming/sse.ts",
+      "ncloc": 84,
+      "complexity": 16,
+      "uncovered": 1,
+      "hotspots": 0,
+      "score": 17,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/mount/index.ts",
+      "ncloc": 58,
+      "complexity": 17,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 17,
+      "changed": false
+    },
+    {
+      "file": "src/helper/proxy/index.ts",
+      "ncloc": 116,
+      "complexity": 16,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 16,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/jsx-renderer/index.ts",
+      "ncloc": 88,
+      "complexity": 15,
+      "uncovered": 1,
+      "hotspots": 0,
+      "score": 16,
+      "changed": false
+    },
+    {
+      "file": "src/router/reg-exp-router/trie.ts",
+      "ncloc": 67,
+      "complexity": 15,
+      "uncovered": 1,
+      "hotspots": 0,
+      "score": 16,
+      "changed": false
+    },
+    {
+      "file": "src/router/smart-router/router.ts",
+      "ncloc": 55,
+      "complexity": 12,
+      "uncovered": 3,
+      "hotspots": 0,
+      "score": 15,
+      "changed": false
+    },
+    {
+      "file": "src/utils/buffer.ts",
+      "ncloc": 65,
+      "complexity": 14,
+      "uncovered": 1,
+      "hotspots": 0,
+      "score": 15,
+      "changed": false
+    },
+    {
+      "file": "src/helper/handler/compose-handlers.ts",
+      "ncloc": 66,
+      "complexity": 14,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 14,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/trailing-slash/index.ts",
+      "ncloc": 62,
+      "complexity": 14,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 14,
+      "changed": false
+    },
+    {
+      "file": "src/helper/streaming/stream.ts",
+      "ncloc": 35,
+      "complexity": 12,
+      "uncovered": 1,
+      "hotspots": 0,
+      "score": 13,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/csrf/index.ts",
+      "ncloc": 70,
+      "complexity": 13,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 13,
+      "changed": false
+    },
+    {
+      "file": "src/helper/accepts/accepts.ts",
+      "ncloc": 77,
+      "complexity": 12,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 12,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/body-limit/index.ts",
+      "ncloc": 53,
+      "complexity": 12,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 12,
+      "changed": false
+    },
+    {
+      "file": "src/jsx/jsx-runtime.ts",
+      "ncloc": 38,
+      "complexity": 10,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 10,
+      "changed": false
+    },
+    {
+      "file": "src/utils/crypto.ts",
+      "ncloc": 45,
+      "complexity": 6,
+      "uncovered": 4,
+      "hotspots": 0,
+      "score": 10,
+      "changed": false
+    },
+    {
+      "file": "src/helper/websocket/index.ts",
+      "ncloc": 104,
+      "complexity": 9,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 9,
+      "changed": false
+    },
+    {
+      "file": "src/utils/concurrent.ts",
+      "ncloc": 45,
+      "complexity": 9,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 9,
+      "changed": false
+    },
+    {
+      "file": "src/utils/stream.ts",
+      "ncloc": 75,
+      "complexity": 9,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 9,
+      "changed": false
+    },
+    {
+      "file": "src/utils/filepath.ts",
+      "ncloc": 37,
+      "complexity": 6,
+      "uncovered": 2,
+      "hotspots": 0,
+      "score": 8,
+      "changed": false
+    },
+    {
+      "file": "src/jsx/dom/client.ts",
+      "ncloc": 61,
+      "complexity": 6,
+      "uncovered": 1,
+      "hotspots": 0,
+      "score": 7,
+      "changed": false
+    },
+    {
+      "file": "src/helper/ssg/middleware.ts",
+      "ncloc": 41,
+      "complexity": 5,
+      "uncovered": 1,
+      "hotspots": 0,
+      "score": 6,
+      "changed": false
+    },
+    {
+      "file": "src/jsx/dom/index.ts",
+      "ncloc": 154,
+      "complexity": 6,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 6,
+      "changed": false
+    },
+    {
+      "file": "src/jsx/dom/server.ts",
+      "ncloc": 51,
+      "complexity": 6,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 6,
+      "changed": false
+    },
+    {
+      "file": "src/client/fetch-result-please.ts",
+      "ncloc": 52,
+      "complexity": 5,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 5,
+      "changed": false
+    },
+    {
+      "file": "src/helper/dev/index.ts",
+      "ncloc": 64,
+      "complexity": 5,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 5,
+      "changed": false
+    },
+    {
+      "file": "src/utils/mime.ts",
+      "ncloc": 82,
+      "complexity": 5,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 5,
+      "changed": false
+    },
+    {
+      "file": "src/helper/ssg/plugins.ts",
+      "ncloc": 43,
+      "complexity": 4,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 4,
+      "changed": false
+    },
+    {
+      "file": "src/jsx/dom/context.ts",
+      "ncloc": 47,
+      "complexity": 3,
+      "uncovered": 1,
+      "hotspots": 0,
+      "score": 4,
+      "changed": false
+    },
+    {
+      "file": "src/jsx/jsx-dev-runtime.ts",
+      "ncloc": 20,
+      "complexity": 4,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 4,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/logger/index.ts",
+      "ncloc": 44,
+      "complexity": 4,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 4,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/pretty-json/index.ts",
+      "ncloc": 26,
+      "complexity": 4,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 4,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/timeout/index.ts",
+      "ncloc": 27,
+      "complexity": 4,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 4,
+      "changed": false
+    },
+    {
+      "file": "src/helper/factory/index.ts",
+      "ncloc": 339,
+      "complexity": 3,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 3,
+      "changed": false
+    },
+    {
+      "file": "src/jsx/dom/components.ts",
+      "ncloc": 35,
+      "complexity": 2,
+      "uncovered": 1,
+      "hotspots": 0,
+      "score": 3,
+      "changed": false
+    },
+    {
+      "file": "src/jsx/dom/hooks/index.ts",
+      "ncloc": 80,
+      "complexity": 3,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 3,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/request-id/request-id.ts",
+      "ncloc": 27,
+      "complexity": 3,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 3,
+      "changed": false
+    },
+    {
+      "file": "src/router/reg-exp-router/matcher.ts",
+      "ncloc": 25,
+      "complexity": 2,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 2,
+      "changed": false
+    },
+    {
+      "file": "src/utils/encode.ts",
+      "ncloc": 23,
+      "complexity": 2,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 2,
+      "changed": false
+    },
+    {
+      "file": "src/http-exception.ts",
+      "ncloc": 27,
+      "complexity": 1,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 1,
+      "changed": false
+    },
+    {
+      "file": "src/client/types.ts",
+      "ncloc": 307,
+      "complexity": 0,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 0,
+      "changed": false
+    },
+    {
+      "file": "src/hono.ts",
+      "ncloc": 20,
+      "complexity": 0,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 0,
+      "changed": false
+    },
+    {
+      "file": "src/index.ts",
+      "ncloc": 20,
+      "complexity": 0,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 0,
+      "changed": false
+    },
+    {
+      "file": "src/jsx/index.ts",
+      "ncloc": 105,
+      "complexity": 0,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 0,
+      "changed": false
+    },
+    {
+      "file": "src/jsx/intrinsic-elements.ts",
+      "ncloc": 819,
+      "complexity": 0,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 0,
+      "changed": false
+    },
+    {
+      "file": "src/jsx/types.ts",
+      "ncloc": 27,
+      "complexity": 0,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 0,
+      "changed": false
+    },
+    {
+      "file": "src/middleware/secure-headers/permissions-policy.ts",
+      "ncloc": 87,
+      "complexity": 0,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 0,
+      "changed": false
+    },
+    {
+      "file": "src/types.ts",
+      "ncloc": 2478,
+      "complexity": 0,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 0,
+      "changed": false
+    },
+    {
+      "file": "src/utils/headers.ts",
+      "ncloc": 344,
+      "complexity": 0,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 0,
+      "changed": false
+    },
+    {
+      "file": "src/utils/http-status.ts",
+      "ncloc": 45,
+      "complexity": 0,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 0,
+      "changed": false
+    },
+    {
+      "file": "src/utils/jwt/jwa.ts",
+      "ncloc": 28,
+      "complexity": 0,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 0,
+      "changed": false
+    },
+    {
+      "file": "src/utils/types.ts",
+      "ncloc": 88,
+      "complexity": 0,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 0,
+      "changed": false
+    },
+    {
+      "file": "src/validator/utils.ts",
+      "ncloc": 45,
+      "complexity": 0,
+      "uncovered": 0,
+      "hotspots": 0,
+      "score": 0,
+      "changed": false
+    }
+  ]
+}
