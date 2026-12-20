@@ -2,7 +2,7 @@ import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { fixture, suggestions } from "./hunt-fixture.ts";
-import { hasConnection, preflight, lockNight, nextClosing, prepareNight, requirePower, sweepTemps } from "../src/night.ts";
+import { hasConnection, preflight, lockNight, nextClosing, prepareNight, sweepTemps } from "../src/night.ts";
 import { readGaps, saveGaps, type Gap } from "../src/sonar/gap-report.ts";
 import { rankFiles } from "../src/sonar/rank.ts";
 import { projectStateRoot } from "../src/config.ts";
@@ -71,12 +71,6 @@ afterEach(async () => { if (dir) await rm(dir, { recursive: true, force: true })
 it("uses tomorrow morning at night, and today's closing time before dawn", () => {
   for (const [hour, day] of [[23, 20], [4, 19]]) expect(new Date(nextClosing("08:30", new Date(2026, 11, 19, hour)))).toEqual(new Date(2026, 11, day, 8, 30));
   expect(() => nextClosing("24:00")).toThrow("HH:MM");
-});
-it("requires AC on macOS, never invokes pmset elsewhere", async () => {
-  const batt = vi.fn(async () => ({ stdout: "Now drawing from 'Battery Power'", stderr: "" }));
-  await requirePower("linux", batt); expect(batt).not.toHaveBeenCalled();
-  await expect(requirePower("darwin", batt)).rejects.toThrow("AC power");
-  await requirePower("darwin", async () => ({ stdout: "Now drawing from 'AC Power'", stderr: "" }));
 });
 it("excludes live writers, takes over a stale PID, and only removes abandoned temp directories", async () => {
   const f = await fixture(); dir = f.directory;

@@ -71,9 +71,6 @@ export function nextClosing(time: string, now = new Date()) {
   if (+end <= +now) end.setDate(end.getDate() + 1);
   return +end;
 }
-export async function requirePower(platform = process.platform, check: () => Promise<{ stdout: string }> = () => exec("pmset", ["-g", "batt"], { timeout: 120_000, killSignal: "SIGKILL" })) {
-  if (platform === "darwin" && !/drawing from 'AC Power'/i.test((await check()).stdout)) throw new ShiftError("Connect AC power before starting a night shift.");
-}
 
 /** The OS releases this guard on death, including during stale PID takeover. */
 export async function lockNight(dir: string) {

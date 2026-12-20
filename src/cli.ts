@@ -19,7 +19,7 @@ import { scanMain } from "./sonar/scan.ts";
 import { openIssues } from "./sonar/next-gap.ts";
 
 import { startShift, status } from "./shift.ts";
-import { requirePower, ShiftError } from "./night.ts";
+import { ShiftError } from "./night.ts";
 
 const usage = "Usage: node src/cli.ts start --night <name> [--until HH:MM] [--files a,b] | status | hunt <file> [--bugs <positive integer>] | close <gap key> [--night <name>] | publish <file> [--night <name>] | rank [--top 10] | list | report --night <name> [--output <folder>] [--publish] | check | init --target <folder> (all commands accept --config <file>)";
 export function parseHuntArgs(args: string[]): { file: string; count?: number } {
@@ -123,7 +123,6 @@ export async function runCli(args: string[]): Promise<void> {
     const night = flags.get("--night"), files = flags.get("--files")?.split(",");
     if (!night || !/^[a-z\d][\w.-]*$/i.test(night) || files?.some(f => !f.trim() || f.startsWith("/") || f.split(/[\\/]/).includes(".."))) throw new Error(usage);
     const config = await loadConfig(settings);
-    await requirePower();
     await startShift(config, resolve(projectStateRoot(config, settings), night), flags.get("--until") ?? config.closingTime, files);
     return;
   }
