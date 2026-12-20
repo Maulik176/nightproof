@@ -100,12 +100,12 @@ export async function waitForAnalysis(client: SonarClient, id: string, options: 
 export async function scanMain(config: NightproofConfig, nightDir: string, log: HuntLog,
   client: SonarClient = sonarClient(config.sonarqube, { branch: config.target.defaultBranch }), file?: string) {
   if (!process.env.SONAR_TOKEN) throw new SonarError("Set SONAR_TOKEN before scanning SonarQube.");
-  const folder = config.target.folder;
+  const folder = config.target.folder, base = config.target.defaultBranch ?? "main";
   const head = await assertCleanMain(folder, config.target.defaultBranch);
   const { gaps, path } = await writeGapReport(nightDir);
   const coveragePath = join(folder, "coverage", "lcov.info");
   await rm(coveragePath, { force: true });
-  await log.append({ event: "sonar.coverage", message: "Running the full suite with coverage before scanning main" });
+  await log.append({ event: "sonar.coverage", message: `Running the full suite with coverage before scanning ${base}` });
   const tests = await runTests(folder, { ...config.tests, full: config.tests.coverage }, "full", "");
   if (tests.state !== "passed") throw new SonarError("Refusing scan: the full suite with coverage failed.");
   let coverage: string;
@@ -114,7 +114,7 @@ export async function scanMain(config: NightproofConfig, nightDir: string, log: 
   if (!/^SF:.+/m.test(coverage) || !/^DA:\d+,\d+/m.test(coverage) || !/^end_of_record$/m.test(coverage)) {
     throw new SonarError("Refusing scan: coverage/lcov.info is empty or invalid.");
   }
-  if (await assertCleanMain(folder, config.target.defaultBranch) !== head) throw new SonarError("Refusing scan: main changed during coverage.");
+  if (await assertCleanMain(folder, config.target.defaultBranch) !== head) throw new SonarError(`Refusing scan: ${base} changed during coverage.`);
   const taskPath = join(folder, ".scannerwork", "report-task.txt");
   await rm(taskPath, { force: true });
   try {
@@ -131,7 +131,7 @@ export async function scanMain(config: NightproofConfig, nightDir: string, log: 
   try { taskId = /^ceTaskId=(.+)$/m.exec(await readFile(taskPath, "utf8"))?.[1].trim(); }
   catch { /* Missing task receipt is not a completed analysis. */ }
   if (!taskId) throw new SonarError("Scanner did not write a processing task id.");
-  await log.append({ event: "sonar.processing", message: "Waiting for SonarQube to process the main scan" });
+  await log.append({ event: "sonar.processing", message: `Waiting for SonarQube to process the ${base} scan` });
   await waitForAnalysis(client, taskId);
   const issues = await client.issues();
   for (const gap of gaps) {
@@ -143,6 +143,6 @@ export async function scanMain(config: NightproofConfig, nightDir: string, log: 
     await saveGaps(nightDir, gaps);
     if (gap.state !== "not-reached") await client.setTags(issue.key, [...new Set([...(issue.tags ?? []), gap.state])]);
   }
-  await log.append({ event: "sonar.listed", message: `Listed ${gaps.length} gaps on SonarQube main`, data: { count: gaps.length } });
+  await log.append({ event: "sonar.listed", message: `Listed ${gaps.length} gaps on SonarQube ${base}`, data: { count: gaps.length } });
   return gaps;
 }

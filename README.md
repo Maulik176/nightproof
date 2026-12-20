@@ -26,6 +26,9 @@ A person reviews and approves one pull request in the morning.
 - A failed or unsupported setup gets an actionable diagnostic, not a promise that
   Nightproof can adapt any build system. The smoke mutation is a readiness check,
   not a claim about the strength of the entire test suite.
+- Nightproof's process-group and worker cleanup currently support macOS and Linux,
+  not Windows. Source files and dependencies must not rely on links outside the
+  checkout for first-party workspace code.
 
 ## Configuration
 

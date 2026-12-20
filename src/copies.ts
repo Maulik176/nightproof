@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readdir, readlink, realpath, rm, symlink } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readlink, realpath, rm, stat, symlink } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -61,8 +61,8 @@ export async function linkDependencies(target: string, copy: string, settings: {
       // Descend only through dependency containers, not the installed package source.
       const next = level === "store" ? "virtual" : level === "virtual" && entry.name === "node_modules" ? "modules"
         : level === "modules" && entry.name === ".pnpm" ? "store"
-        : level === "modules" && entry.name.startsWith("@") ? "scope" : undefined;
-      if (entry.isDirectory() && next) await overlay(original, destination, next);
+        : level === "modules" && (entry.name.startsWith("@") || entry.name === ".bin") ? "scope" : undefined;
+      if (next && (entry.isDirectory() || (entry.isSymbolicLink() && (await stat(original)).isDirectory()))) await overlay(original, destination, next);
       else {
         const resolved = await realpath(original);
         const local = roots.find(root => root !== "." && within(resolved, join(source, root)));

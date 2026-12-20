@@ -103,6 +103,21 @@ it("keeps hoisted and pnpm workspace links inside each copy so another package c
   expect(await readFile(join(target, a, "index.js"), "utf8")).toContain("value = 1");
   await removeCopy(target, night, copy);
 }, 30_000);
+it("remaps workspace bins and links inside symlinked dependency scopes", async () => {
+  await mkdir(join(target, "packages/a"), { recursive: true });
+  await writeFile(join(target, "packages/a/package.json"), '{"name":"@fixture/a"}');
+  await writeFile(join(target, "packages/a/cli.js"), "console.log('workspace');\n");
+  await git("add", "packages"); await git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Workspace binary");
+  const scope = join(directory, "shared-scope"); await mkdir(scope);
+  await symlink(join(target, "packages/a"), join(scope, "a"));
+  await symlink(scope, join(target, "node_modules/@fixture"));
+  await mkdir(join(target, "node_modules/.bin"));
+  await symlink(join(target, "packages/a/cli.js"), join(target, "node_modules/.bin/a"));
+  const copy = await createCopy(target, night, "referee");
+  expect(await realpath(join(copy, "node_modules/@fixture/a"))).toBe(join(copy, "packages/a"));
+  expect(await realpath(join(copy, "node_modules/.bin/a"))).toBe(join(copy, "packages/a/cli.js"));
+  await removeCopy(target, night, copy);
+});
 it("sweeps publish worktree workers but keeps their checkout and outside neighbours", async () => {
   const folder = join(night, "worktree"), neighbour = `${folder}-other`;
   await mkdir(night, { recursive: true });

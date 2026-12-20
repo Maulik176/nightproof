@@ -54,7 +54,7 @@ async function runSonarCommand(args: string[], settings?: string): Promise<void>
       }
       if (!ranked.length) console.log("No source files with at least 20 lines of code.");
     } else {
-      console.log("Listing gaps: checking main, coverage, then SonarQube.");
+      console.log(`Listing gaps: checking ${config.target.defaultBranch ?? "main"}, coverage, then SonarQube.`);
       await scanMain(config, nightDir, log, client);
       const issues = await openIssues(client);
       for (const issue of issues) {

@@ -19,11 +19,12 @@ it("reads a GitHub workspace and creates a copy without registering a worktree o
   });
   await expect(readFile(join(copyPath, f.source))).rejects.toMatchObject({ code: "ENOENT" });
 });
-it.each(["missing", "manifest", "pnp", "not-root"])("gives a plain fix for unsupported project shape %s", async kind => {
+it.each(["missing", "manifest", "metadata", "pnp", "not-root"])("gives a plain fix for unsupported project shape %s", async kind => {
   const f = await projectFixture(); directory = f.directory;
   let path = f.target;
   if (kind === "missing") path = join(directory, "missing");
   if (kind === "manifest") await writeFile(join(f.target, "package.json"), "null");
+  if (kind === "metadata") await writeFile(join(f.target, "package.json"), '{"packageManager":3,"scripts":{"test":null}}');
   if (kind === "pnp") await writeFile(join(f.target, ".pnp.cjs"), "");
   if (kind === "not-root") { path = join(f.target, "nested"); await mkdir(path); }
   await expect(inspectProject(path)).rejects.toThrow(/; .+\.$/);

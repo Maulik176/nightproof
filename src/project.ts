@@ -35,6 +35,12 @@ export async function inspectProject(target: string): Promise<Project> {
     try {
       const value = JSON.parse(await readFile(join(folder, file), "utf8"));
       if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Not an object");
+      if (value.packageManager !== undefined && typeof value.packageManager !== "string") throw new Error("Invalid manager");
+      for (const key of ["scripts", "dependencies", "devDependencies"]) {
+        const group = value[key];
+        if (group !== undefined && (!group || typeof group !== "object" || Array.isArray(group)
+          || !Object.values(group).every(item => typeof item === "string"))) throw new Error("Invalid package metadata");
+      }
       return value;
     } catch { throw new ProjectError("A package manifest cannot be read; fix package.json before trying again."); }
   };

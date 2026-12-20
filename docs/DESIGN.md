@@ -13,7 +13,9 @@ Bun/Deno, non-GitHub publishing and provisioning browsers/external services are
 out of scope. Coverage is LCOV at coverage/lcov.info. Commands are argument lists,
 not shell scripts. Init detects conventional root tsconfigs; complex builds and
 per-package type-check orchestration are settings, not source-code extensions.
-Generated test files must be included by the target runner config. Unsupported
+Generated test files must be included by the target runner config. Worker/process
+cleanup supports macOS and Linux, not Windows; first-party workspace source must
+live inside the checkout. Unsupported
 shapes produce a plain sentence and a fix, never a stack trace.
 
 A new project gets a settings file, not a Nightproof source change. `init --target
