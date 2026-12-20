@@ -1,9 +1,10 @@
-import { readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { checkProject, chooseBug } from "../src/check.ts";
 import { projectFixture } from "./project-fixture.ts";
 import * as targetTests from "../src/tests/vitest.ts";
+import { testName } from "../src/agents/writer.ts";
 
 let directory: string;
 afterEach(async () => { vi.unstubAllEnvs(); vi.restoreAllMocks(); if (directory) await rm(directory, { recursive: true, force: true }); });
@@ -22,6 +23,85 @@ it.each([
   expect(await f.git("worktree", "list", "--porcelain")).toBe(worktrees);
   expect(await readdir(f.target)).not.toContain("coverage");
 }, 30_000);
+it("runs and removes a passing Writer-location test in every configured source folder", async () => {
+  const f = await projectFixture(); directory = f.directory;
+  vi.stubEnv("SONAR_TOKEN", "offline-test");
+  await mkdir(join(f.target, "other/src"), { recursive: true });
+  await writeFile(join(f.target, "other/src/another.js"), "export const another = true;\n");
+  await f.git("add", "."); await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Second source root");
+  f.config.target.sources!.push("other/src");
+  const files: string[] = [], actualRun = targetTests.runTests;
+  vi.spyOn(targetTests, "runTests").mockImplementation(async (copy, commands, kind, file, options) => {
+    if (kind === "file") {
+      files.push(file);
+      expect(await readFile(join(copy, file), "utf8")).toContain("import { it, expect } from 'vitest'");
+      expect(commands.file).toContain("--reporter=json");
+    } else {
+      for (const path of files) await expect(readFile(join(copy, path))).rejects.toMatchObject({ code: "ENOENT" });
+    }
+    return actualRun(copy, commands, kind, file, options);
+  });
+  expect((await checkProject(f.config, services())).ok).toBe(true);
+  expect(files).toEqual([testName(f.source), testName("other/src/another.js")]);
+  expect(await f.git("status", "--porcelain", "--untracked-files=all")).toBe("");
+}, 30_000);
+it.each([false, true])("rejects a runner that ignores Writer's test even with passWithNoTests=%s, naming its include pattern", async passWithNoTests => {
+  const f = await projectFixture(); directory = f.directory;
+  vi.stubEnv("SONAR_TOKEN", "offline-test");
+  await writeFile(join(f.target, "vitest.config.js"), `export default {test:{include:['src/*.test.js'],passWithNoTests:${passWithNoTests}}};\n`);
+  await f.git("add", "."); await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Only existing test extensions");
+  const result = await checkProject(f.config, services());
+  expect(result.ok).toBe(false);
+  expect(result.proof.mutation).toBe(false);
+  expect(result.problems.join("\n")).toMatch(/only runs tests from other folders.*src\/\*\.test\.js.*not supported yet/i);
+  expect(await f.git("status", "--porcelain", "--untracked-files=all")).toBe("");
+});
+it.each(["missing", "wrong-file", "empty", "skipped", "failed", "suite-error"])("requires exact passing JSON test evidence, not a zero exit: %s", async mode => {
+  const f = await projectFixture(); directory = f.directory;
+  vi.stubEnv("SONAR_TOKEN", "offline-test");
+  const actualRun = targetTests.runTests;
+  vi.spyOn(targetTests, "runTests").mockImplementation(async (copy, commands, kind, file, options) => {
+    if (kind !== "file") return actualRun(copy, commands, kind, file, options);
+    if (mode !== "missing") {
+      const report = /--outputFile=(\S+)/.exec(commands.file)![1];
+      await writeFile(join(copy, report), JSON.stringify({ testResults: [{ name: join(copy, mode === "wrong-file" ? "src/unrelated.test.ts" : file),
+        status: "passed", message: mode === "suite-error" ? "setup failed" : "",
+        assertionResults: mode === "empty" ? [] : [{ title: "smoke", status: ["skipped", "failed"].includes(mode) ? mode : "passed", failureMessages: [] }] }] }));
+    }
+    return { state: "passed", ms: 1, output: "No tests selected" };
+  });
+  const result = await checkProject(f.config, services());
+  expect(result.ok).toBe(false);
+  expect(result.proof.mutation).toBe(false);
+  expect(result.problems.join("\n")).toMatch(/only runs tests from other folders.*not supported yet/i);
+});
+it("restores an existing colocated test after its location probe", async () => {
+  const f = await projectFixture(); directory = f.directory;
+  vi.stubEnv("SONAR_TOKEN", "offline-test");
+  const file = testName(f.source), previous = "import { it } from 'vitest'; it('existing test', () => {});\n";
+  await writeFile(join(f.target, file), previous);
+  await f.git("add", "."); await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Existing Nightproof test");
+  const actualRun = targetTests.runTests;
+  let probed = false, restored = false;
+  vi.spyOn(targetTests, "runTests").mockImplementation(async (copy, commands, kind, path, options) => {
+    if (kind === "file") probed = true;
+    if (kind === "full" && probed) { expect(await readFile(join(copy, file), "utf8")).toBe(previous); restored = true; }
+    return actualRun(copy, commands, kind, path, options);
+  });
+  expect((await checkProject(f.config, services())).ok).toBe(true);
+  expect(restored).toBe(true);
+  expect(await f.git("status", "--porcelain", "--untracked-files=all")).toBe("");
+});
+it.each(["no-source", "file-command"])("explains an unprovable source location: %s", async mode => {
+  const f = await projectFixture(); directory = f.directory;
+  vi.stubEnv("SONAR_TOKEN", "offline-test");
+  if (mode === "no-source") f.config.target.sources = ["absent"];
+  else f.config.tests.file = "missing-test-runner {file}";
+  const result = await checkProject(f.config, services());
+  expect(result.ok).toBe(false);
+  expect(result.proof.mutation).toBe(false);
+  expect(result.problems.join("\n")).toContain(mode === "no-source" ? "No real source file" : "only runs tests from other folders");
+});
 it("still proves a planted bug when no coverage provider is installed", async () => {
   const f = await projectFixture(); directory = f.directory;
   vi.stubEnv("SONAR_TOKEN", "offline-test");

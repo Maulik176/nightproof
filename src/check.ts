@@ -9,6 +9,7 @@ import { inspectProject, ProjectError, sourceFiles, withProjectCopy } from "./pr
 import { sonarClient, type SonarClient } from "./sonar/client.ts";
 import { runTests } from "./tests/vitest.ts";
 import { testTool } from "./tests/tool.ts";
+import { testName } from "./agents/writer.ts";
 
 export interface SmokeBug { file: string; line: number; start: number; end: number; replacement: string }
 /** Deterministic syntax walk over covered executable expressions, not text or a model. */
@@ -34,6 +35,29 @@ export function chooseBug(file: string, source: string, covered?: Set<number>): 
   }
   visit(tree);
   return found;
+}
+
+async function proveTestLocations(copy: string, files: string[], config: NightproofConfig): Promise<void> {
+  const adapter = testTool(config.tests.tool);
+  for (const folder of config.target.sources ?? ["."]) {
+    const source = sourceFiles(files, [folder])[0];
+    if (!source) throw new ProjectError(`No real source file was found in ${folder}; set target.sources to product code before running check.`);
+    const file = testName(source, config.tests.tool), path = join(copy, file), report = ".nightproof-location.json";
+    const previous = files.includes(file) ? await readFile(path, "utf8") : undefined;
+    try {
+      await writeFile(path, `import { it, expect } from '${adapter.imports}';\nit('Nightproof colocated test', () => expect(1).toBe(1));\n`, { flag: previous === undefined ? "wx" : "w" });
+      const command = adapter.reportCommand(config.tests.file, report) + (adapter.name === "vitest" ? " --reporter=default" : "");
+      const run = await runTests(copy, { ...config.tests, file: command }, "file", file).catch(() => undefined);
+      const suite = adapter.readReport(await readFile(join(copy, report), "utf8").catch(() => undefined), copy, file);
+      if (run?.state !== "passed" || suite?.message !== "" || !suite.assertionResults.length || suite.assertionResults.some(row => row.status !== "passed")) {
+        const include = /(?:^|\n)\s*include:\s*([^\n]+)/i.exec(run?.output.replace(/\x1b\[[0-9;]*m/g, "") ?? "")?.[1]?.trim();
+        throw new ProjectError(`This project only runs tests from other folders${include ? ` (include: ${include})` : ""}; Writer's colocated test ${file} did not run and pass, so it is not supported yet.`);
+      }
+    } finally {
+      if (previous === undefined) await rm(path, { force: true }); else await writeFile(path, previous);
+      await rm(join(copy, report), { force: true });
+    }
+  }
 }
 
 type Probe = (command: string, args: string[], options: ExecFileOptions) => Promise<unknown>;
@@ -72,6 +96,7 @@ export async function checkProject(config: NightproofConfig, options: { probe?: 
         problem("Clean tests failed or timed out; run init with new settings to identify failed or unstable files before starting a night."); return;
       }
       result.proof.tests = true;
+      await proveTestLocations(copy, info.files, config);
       const coveragePath = join(copy, "coverage/lcov.info");
       let coverage = "";
       if (config.tests.coverageAvailable === false) {
