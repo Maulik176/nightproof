@@ -63,7 +63,7 @@ export async function checkProject(config: NightproofConfig, options: { probe?: 
         const file = path.startsWith("/") ? relative(copy, path) : path.replace(/^\.\//, "");
         hits.set(file, new Set([...record.matchAll(/^DA:(\d+),(\d+)/gm)].filter(m => Number(m[2]) > 0).map(m => Number(m[1]))));
       }
-      for (const file of sourceFiles(info.files, config.target.sources).sort()) {
+      for (const file of sourceFiles(info.files, config.target.sources).sort((a, b) => a.localeCompare(b, "en"))) {
         const path = join(copy, file), source = await readFile(path, "utf8"), bug = chooseBug(file, source, hits.get(file) ?? new Set());
         if (!bug) continue;
         await writeFile(path, source.slice(0, bug.start) + bug.replacement + source.slice(bug.end));

@@ -70,7 +70,14 @@ export async function initProject(target: string, settings = "nightproof.config.
   const roots = folders.includes(".") ? ["."] : folders;
   if (!roots.length) roots.push(await missing("target.sources", undefined, "Relative source folder", validLocal));
   const properties = await readFile(join(info.folder, "sonar-project.properties"), "utf8").catch(() => "");
-  const property = (name: string) => properties.split(/\r?\n/).map(line => /^\s*([^#!\s=]+)\s*=\s*(.*?)\s*$/.exec(line)).find(row => row?.[1] === name)?.[2];
+  const property = (name: string) => {
+    for (const line of properties.split("\n")) {
+      const text = line.trim();
+      if (text.startsWith("#") || text.startsWith("!")) continue;
+      const equals = text.indexOf("=");
+      if (equals >= 0 && text.slice(0, equals).trim() === name) return text.slice(equals + 1).trim();
+    }
+  };
   const projectKey = await missing("sonarqube.projectKey", property("sonar.projectKey"), "SonarQube project key (not a token)", v => /^[\w.:-]+$/.test(v));
   const organisation = await missing("sonarqube.organisation", property("sonar.organization"), "SonarQube organisation key (not a token)", v => /^[\w.-]+$/.test(v));
   const url = property("sonar.host.url") ?? "https://sonarcloud.io";

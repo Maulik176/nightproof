@@ -27,7 +27,7 @@ it.each([{ typescript: true }, {}, { workspace: true, manager: "pnpm" as const, 
 it("detects named test projects and SonarQube properties without asking for secrets", async () => {
   const f = await projectFixture(); directory = f.directory;
   await writeFile(join(f.target, "vitest.config.js"), "export default {test:{projects:[{test:{name:'unit',include:['src/*.test.js']}}]}};");
-  await writeFile(join(f.target, "sonar-project.properties"), "sonar.projectKey=found\nsonar.organization=found-org\nsonar.host.url=https://sonarcloud.io\nsonar.token=never-copy-this\n");
+  await writeFile(join(f.target, "sonar-project.properties"), "  # sonar.projectKey=ignored\r\n! sonar.organization=ignored\nno equals here\n  sonar.projectKey = found  \r\n\tsonar.organization=found-org\t\nsonar.host.url=https://sonarcloud.io\nsonar.token=never-copy-this\n");
   await f.git("add", "."); await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Configuration");
   const prompt = vi.fn(async () => "must not ask"), path = join(directory, "settings.json");
   await initProject(f.target, path, { ask: prompt, check: async () => checked });
