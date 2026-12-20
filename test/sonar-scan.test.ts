@@ -2,7 +2,6 @@ import { execFile, spawn } from "node:child_process";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { setTimeout as realDelay } from "node:timers";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { sonarClient } from "../src/sonar/client.ts";
 import { assertCleanMain, scanMain, scanPullRequest, scannerScope, waitForAnalysis } from "../src/sonar/scan.ts";
@@ -33,7 +32,6 @@ vi.mock("node:child_process", async importOriginal => {
   });
   return { ...actual, execFile: mocked, spawn: scannerSpawn };
 });
-const pause = realDelay;
 let f: Awaited<ReturnType<typeof fixture>>;
 const fetcher = vi.fn<typeof fetch>();
 const client = () => sonarClient(f.config.sonarqube, { fetch: fetcher });
@@ -141,23 +139,31 @@ it.each(["main", "pull request"])("stops a hanging %s scanner and its child at f
   const { scan, receipt } = await savedPullRequest();
   await rm(receipt);
   const timeout = globalThis.setTimeout;
-  const timer = vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms: number) => timeout(callback, ms === 300_000 ? 500 : ms)) as typeof setTimeout);
+  let expire = () => {};
+  const timer = vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms: number) => {
+    if (ms === 300_000) expire = callback;
+    return timeout(callback, ms === 300_000 ? 20_000 : ms);
+  }) as typeof setTimeout);
   const kills = vi.spyOn(process, "kill");
   const scanning = kind === "main" ? scanMain(f.config, f.nightDir, f.log, client()) : scan();
-  const rejected = expect(scanning).rejects.toThrow("SonarQube scanner timed out after five minutes");
+  const completed = scanning.then(() => undefined, error => error);
   const pidsPath = kind === "main" ? join(f.nightDir, "sonar-main/pids.json") : `${receipt}.work/pids.json`;
   let pids: number[] | undefined;
-  for (let i = 0; i < 200 && !pids; i++) {
-    pids = await readFile(pidsPath, "utf8").then(JSON.parse).catch(() => undefined);
-    if (!pids) await new Promise(done => pause(done, 10));
+  try {
+    await vi.waitFor(async () => {
+      pids = await readFile(pidsPath, "utf8").then(JSON.parse);
+      expect(pids).toHaveLength(2);
+    }, { timeout: 15_000 });
+    for (const pid of pids!) expect(() => process.kill(pid, 0)).not.toThrow();
+    expire();
+    expect(await completed).toMatchObject({ message: "SonarQube scanner timed out after five minutes" });
+    expect(kills).toHaveBeenCalledWith(-pids![0], "SIGKILL");
+    expect(timer).toHaveBeenCalledWith(expect.any(Function), 300_000);
+  } finally {
+    expire();
+    await completed;
+    kills.mockRestore(); timer.mockRestore();
   }
-  expect(pids).toHaveLength(2);
-  for (const pid of pids!) expect(() => process.kill(pid, 0)).not.toThrow();
-  await rejected;
-  expect(kills).toHaveBeenCalledWith(-pids![0], "SIGKILL");
-  kills.mockRestore();
-  expect(timer).toHaveBeenCalledWith(expect.any(Function), 300_000);
-  timer.mockRestore();
   for (const pid of pids!) {
     const { stdout } = await new Promise<{ stdout: string }>((resolve, reject) => execFile("ps", ["-o", "stat=", "-p", String(pid)], (error, stdout) => {
       if (error && error.code !== 1) reject(error); else resolve({ stdout });
@@ -165,7 +171,7 @@ it.each(["main", "pull request"])("stops a hanging %s scanner and its child at f
     expect(stdout.trim() === "" || stdout.trim().startsWith("Z")).toBe(true);
   }
   expect(fetcher).not.toHaveBeenCalled();
-});
+}, 30_000);
 it.each(["feature", "detached", "dirty", "untracked"])("refuses a %s target before coverage or scanner execution", async mode => {
   if (mode === "feature") await f.git("switch", "-c", "feature");
   if (mode === "detached") await f.git("checkout", "--detach");

@@ -121,7 +121,7 @@ export async function scanMain(config: NightproofConfig, nightDir: string, log: 
   await log.append({ event: "sonar.coverage", message: `Running the full suite with coverage before scanning ${base}` });
   let tests: Awaited<ReturnType<typeof coverageSuite>>;
   try { tests = await coverageSuite(config, folder, coveragePath); }
-  catch { throw new SonarError("Refusing scan: fresh coverage failed, was invalid, or changed clean source."); }
+  catch (cause) { throw new SonarError("Refusing scan: fresh coverage failed, was invalid, or changed clean source.", { cause }); }
   if (tests.state !== "passed") throw new SonarError("Refusing scan: the full suite with coverage failed.");
   if (await assertCleanMain(folder, config.target.defaultBranch) !== head) throw new SonarError(`Refusing scan: ${base} changed during coverage.`);
   const work = join(nightDir, "sonar-main"), taskPath = join(work, "report-task.txt");

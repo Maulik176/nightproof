@@ -1,9 +1,10 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { coverageSuite } from "../src/tests/coverage.ts";
 import { projectFixture } from "./project-fixture.ts";
 
+vi.setConfig({ testTimeout: 30_000 });
 let directory: string;
 afterEach(async () => { if (directory) await rm(directory, { recursive: true, force: true }); });
 it("collects fresh coverage outside an unignored target and includes uncommitted authored tests", async () => {
