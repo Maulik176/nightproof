@@ -59,6 +59,6 @@ export async function selectBaseline(copy: string, tool: TestTool, options: Tool
     }
   }
   if (excluded.size > files.size * 0.05) throw new ProjectError(`Stopping: ${excluded.size} of ${files.size} test files would be left out, more than 5%; fix the clean test failures before running init.`);
-  selected.excludedFiles = [...excluded].sort();
+  selected.excludedFiles = [...excluded].sort((a, b) => a.localeCompare(b, "en"));
   return selected;
 }

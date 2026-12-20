@@ -19,9 +19,9 @@ function run(passed: string[], failed: string[], state: "passed" | "failed" = fa
   });
 }
 it("remembers a clean-code failure even when the retry passes, with the five-percent boundary allowed", async () => {
-  const passing = Array.from({ length: 19 }, (_, n) => `src/${n}.test.ts`);
-  run(passing, ["src/flaky.test.ts"]); run([...passing, "src/flaky.test.ts"], []);
-  expect(await selectBaseline(copy, "vitest", {}, ["unit"])).toEqual({ projects: ["unit"], excludedFiles: ["src/flaky.test.ts"], skippedProjects: [] });
+  const passing = Array.from({ length: 38 }, (_, n) => `src/${n}.test.ts`);
+  run(passing, ["src/Z.test.ts", "src/a.test.ts"]); run([...passing, "src/Z.test.ts", "src/a.test.ts"], []);
+  expect(await selectBaseline(copy, "vitest", {}, ["unit"])).toEqual({ projects: ["unit"], excludedFiles: ["src/a.test.ts", "src/Z.test.ts"], skippedProjects: [] });
   expect(runTests).toHaveBeenCalledTimes(2);
 });
 it("retries unavailable projects once, keeps a passing project and refuses an entirely unavailable selection", async () => {

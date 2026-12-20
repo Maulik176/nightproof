@@ -91,13 +91,16 @@ it("stops rather than dropping more than five percent of clean test files", asyn
 it("updates its own new settings if the final check finds another clean-only failure", async () => {
   const f = await projectFixture(); directory = f.directory;
   const path = join(directory, "settings.json");
-  const check = vi.fn().mockResolvedValueOnce({ ...checked, ok: false, cleanFailures: ["src/flaky.test.js"], testFileCount: 21,
+  const check = vi.fn().mockResolvedValueOnce({ ...checked, ok: false, cleanFailures: ["src/Z.test.js", "src/a.test.js"], testFileCount: 41,
     proof: { tests: true, coverage: false, mutation: false } }).mockResolvedValueOnce(checked);
   const result = await initProject(f.target, path, { ask, check });
   expect(result.check).toEqual(checked);
   const config = JSON.parse(await readFile(path, "utf8"));
-  expect(config.tests.excludedFiles).toEqual(["src/flaky.test.js"]);
-  for (const kind of ["full", "related", "file", "coverage"]) expect(config.tests[kind]).toContain('--exclude "src/flaky.test.js"');
+  expect(config.tests.excludedFiles).toEqual(["src/a.test.js", "src/Z.test.js"]);
+  for (const kind of ["full", "related", "file", "coverage"]) {
+    expect(config.tests[kind]).toContain('--exclude "src/a.test.js"');
+    expect(config.tests[kind]).toContain('--exclude "src/Z.test.js"');
+  }
   expect(check).toHaveBeenCalledTimes(2);
 });
 it("keeps the five-percent limit when a later smoke check finds new clean failures", async () => {

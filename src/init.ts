@@ -128,7 +128,7 @@ export async function initProject(target: string, settings = "nightproof.config.
       await file.truncate(0);
       await file.write(JSON.stringify(config, null, 2) + "\n", 0, "utf8");
       const check = await (options.check ?? checkProject)(await loadConfig(path));
-      const excluded = [...new Set([...config.tests.excludedFiles ?? [], ...check.cleanFailures ?? []])].sort();
+      const excluded = [...new Set([...config.tests.excludedFiles ?? [], ...check.cleanFailures ?? []])].sort((a, b) => a.localeCompare(b, "en"));
       if (excluded.length === config.tests.excludedFiles?.length || !check.cleanFailures?.length) return { path, check };
       if (!check.testFileCount || excluded.length > check.testFileCount * 0.05) throw new ProjectError(`Stopping: ${excluded.length} of ${check.testFileCount ?? 0} test files would be left out, more than 5%; fix the clean test failures before running init.`);
       config.tests.excludedFiles = excluded;

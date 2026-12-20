@@ -59,7 +59,7 @@ export async function checkProject(config: NightproofConfig, options: { probe?: 
           await rm(join(copy, report), { force: true });
           if (rows) {
             result.testFileCount = Math.max(result.testFileCount ?? 0, new Set([...rows.passed, ...rows.failed, ...config.tests.excludedFiles ?? []]).size);
-            if (rows.failed.length) result.cleanFailures = [...new Set([...result.cleanFailures ?? [], ...rows.failed])].sort();
+            if (rows.failed.length) result.cleanFailures = [...new Set([...result.cleanFailures ?? [], ...rows.failed])].sort((a, b) => a.localeCompare(b, "en"));
           }
           return run;
         };
