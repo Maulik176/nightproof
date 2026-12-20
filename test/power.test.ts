@@ -67,6 +67,17 @@ it("continues with unknown levels and warns once if the wake guard is unavailabl
   } finally { await power.stop(); }
 });
 
+it("records unknown power once and detects a later switch to AC without treating a charging battery as low", async () => {
+  const power = await watchPower(log, "darwin");
+  try {
+    expect(events.map(e => e.message)).toEqual(["Power source unknown."]);
+    await tick();
+    await supply(ac); await tick();
+    await vi.waitFor(() => expect(events.map(e => e.message)).toEqual(["Power source unknown.", "Running on AC power."]));
+    expect(power.signal.aborted).toBe(false);
+  } finally { await power.stop(); }
+});
+
 it("uses a pipe-bound Linux inhibitor and reads a discharging battery from sysfs", async () => {
   await fake("systemd-inhibit", `echo "$*" > '${root}/args'\nexec /bin/cat`);
   const bat = join(root, "BAT0");

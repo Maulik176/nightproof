@@ -65,7 +65,10 @@ export async function watchPower(log: Log, platform = process.platform, root = "
     }
   }
   const release = inhibit(log, platform);
-  try { await sample(); } catch (error) { await release(); throw error; }
+  try {
+    await sample();
+    if (!previous) await log.append({ event: "power.source", message: "Power source unknown." });
+  } catch (error) { await release(); throw error; }
   let pending = Promise.resolve();
   const timer = setInterval(() => {
     pending = pending.then(sample);
