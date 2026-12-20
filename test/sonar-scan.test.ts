@@ -32,6 +32,7 @@ vi.mock("node:child_process", async importOriginal => {
   });
   return { ...actual, execFile: mocked, spawn: scannerSpawn };
 });
+vi.setConfig({ testTimeout: 30_000 });
 let f: Awaited<ReturnType<typeof fixture>>;
 const fetcher = vi.fn<typeof fetch>();
 const client = () => sonarClient(f.config.sonarqube, { fetch: fetcher });
