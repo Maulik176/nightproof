@@ -1,10 +1,11 @@
 import { readFile, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
+import { supportedTestTools, type TestTool } from "./tests/tool.ts";
 
 export interface NightproofConfig {
   target: { folder: string; repository: string; defaultBranch?: string; sources?: string[] };
-  tests: { related: string; full: string; file: string; coverage: string; types?: string };
+  tests: { related: string; full: string; file: string; coverage: string; types?: string; tool?: TestTool };
   closingTime: string;
   bugsPerFile: number;
   maxRounds: number;
@@ -124,11 +125,14 @@ export async function loadConfig(path = "nightproof.config.json"): Promise<Night
   if (sources !== undefined && (!Array.isArray(sources) || !sources.length || !sources.every(localPath))) problems.push("target.sources: use a non-empty list of relative source folders without parent traversal.");
   const tsconfigPath = valueAt("sonarqube.tsconfigPath");
   if (tsconfigPath !== undefined && !localPath(tsconfigPath)) problems.push("sonarqube.tsconfigPath: use a relative tsconfig path without parent traversal, or omit it for JavaScript.");
+  const tool = valueAt("tests.tool");
+  if (tool !== undefined && !supportedTestTools.includes(tool as TestTool)) problems.push(`tests.tool: use ${supportedTestTools.join(" or ")}; other test tools are not supported.`);
   const config: NightproofConfig = {
     target: { folder: resolve(dirname(absolutePath), folder), repository,
       ...(defaultBranch !== undefined && { defaultBranch: defaultBranch as string }),
       ...(sources !== undefined && { sources: sources as string[] }) },
     tests: {
+      ...(tool !== undefined && { tool: tool as TestTool }),
       related: command("tests.related", true),
       full: command("tests.full", false),
       coverage: command("tests.coverage", false),

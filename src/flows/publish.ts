@@ -40,7 +40,7 @@ export async function publish(o: Options) {
   await sourcePath(config.target.folder, file);
   const night = basename(resolve(nightDir));
   if (!/^[a-z\d][\w.-]*$/i.test(night)) throw new Error("Invalid night name");
-  const branch = `nightproof/${night}`, test = testName(file), client = o.client ?? sonarClient(config.sonarqube, { branch: config.target.defaultBranch });
+  const branch = `nightproof/${night}`, test = testName(file, config.tests.tool), client = o.client ?? sonarClient(config.sonarqube, { branch: config.target.defaultBranch });
   const gaps = await readGaps(nightDir), proven = gaps.filter(g => g.file === file && g.state === "proven" && !g.carriedProof);
   const round = o.batch?.round ?? Math.max(...gaps.filter(g => g.file === file).map(g => g.round));
   const root = join(nightDir, "publish", createHash("sha256").update(file).digest("hex").slice(0, 16));
@@ -87,7 +87,7 @@ export async function publish(o: Options) {
       ...(await git("ls-tree", "-r", "--name-only", "-z", "HEAD")).split("\0"),
       ...(await git("ls-files", "-z")).split("\0"),
     ]);
-    for (const path of new Set(gaps.map(g => testName(g.file)))) {
+    for (const path of new Set(gaps.map(g => testName(g.file, config.tests.tool)))) {
       if (tracked.has(path)) await git("restore", "--source=HEAD", "--staged", "--worktree", "--", path);
       else await rm(join(folder, path), { force: true });
     }
@@ -114,7 +114,7 @@ export async function publish(o: Options) {
       ...(await git("diff", "--name-only", "--no-renames", "-z", base)).split("\0"),
       ...(await git("ls-files", "--others", "--exclude-standard", "-z")).split("\0"),
     ].filter(Boolean));
-    const forbidden = [...paths].filter(path => !/\.nightproof\.test\.tsx?$/.test(path));
+    const forbidden = [...paths].filter(path => !/\.nightproof\.test\.[cm]?[jt]sx?$/.test(path));
     if (forbidden.length) {
       await step("guard", `refused forbidden files: ${forbidden.join(", ")}`);
       throw new Error("Publish guard refused files outside the Nightproof test patterns");

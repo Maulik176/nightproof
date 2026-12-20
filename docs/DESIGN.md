@@ -229,7 +229,7 @@ src/
   flows/          hunt.ts, close.ts, publish.ts
   shift.ts        the queue and the main loop
   sonar/          client.ts, scan.ts, gap-report.ts, rank.ts
-  tests/          vitest runner for the target
+  tests/          tool.ts: runner commands, reports, imports and accepted helpers; vitest.ts: tool-independent process runner (historical name)
 test/             one file per source file
 runs/             logs and reports of real nights (memory.sqlite stays local)
 demo/             a small sample project

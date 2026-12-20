@@ -65,7 +65,7 @@ export async function scanPullRequest(config: NightproofConfig, folder: string, 
   if (!["OK", "ERROR"].includes(projectStatus?.status)) throw new SonarError("SonarQube gate is not computed; retry publishing.");
   const rows = await client.testIssues(pullRequest);
   if (rows.some(issue => typeof issue?.component !== "string" || typeof issue.message !== "string" || typeof issue.key !== "string")) throw new SonarError("SonarQube returned invalid test issues; retry publishing.");
-  const issues = rows.filter(issue => /\.nightproof\.test\.tsx?$/.test(issue.component));
+  const issues = rows.filter(issue => /\.nightproof\.test\.[cm]?[jt]sx?$/.test(issue.component));
   const current = (await client.pullRequests()).find(row => row.key === pullRequest);
   if (current?.commit?.sha !== head) throw new SonarError("SonarQube PR commit changed during the read; retry publishing.");
   const result = { status: projectStatus.status, issues };

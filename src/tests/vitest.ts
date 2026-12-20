@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import type { NightproofConfig } from "../config.ts";
 import { cleanEnvironment } from "../environment.ts";
+import { testTool } from "./tool.ts";
 
 type Kind = "related" | "full" | "file" | "types";
 type Result = { state: "passed" | "failed"; ms: number; output: string; reason?: string; compileError?: boolean; fileDiagnostic?: string };
@@ -79,15 +80,8 @@ function tail(text: string): string {
   return lines.slice(-count).join("\n");
 }
 
-// Vitest's failed-suite framing plus compiler diagnostics, not a test's assertion text.
-// This is evidence from the runner, not a substitute for validating the changed source.
-function compilationFailure(output: string): boolean {
-  return /(?:^|\n)[^\n]*Failed Suites\s+\d+/.test(output)
-    && /(?:^|\n)(?:Error: Transform failed with \d+ errors?:|(?:SyntaxError|RollupError): (?:Unexpected|Parse failure|Expected|Invalid))/.test(output);
-}
-
 /** Run the target's configured command in its own process group; only a zero exit passes. */
-export async function runTests(copy: string, commands: Pick<NightproofConfig["tests"], Kind>, kind: Kind, file: string,
+export async function runTests(copy: string, commands: Pick<NightproofConfig["tests"], Kind | "tool">, kind: Kind, file: string,
   options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Result> {
   const clock = testClock.getStore();
   for (;;) {
@@ -100,7 +94,7 @@ export async function runTests(copy: string, commands: Pick<NightproofConfig["te
 }
 
 export const testClock = new AsyncLocalStorage<{ beat: number; holes: number; discard(file: string): Promise<void> }>();
-async function runOnce(copy: string, commands: Pick<NightproofConfig["tests"], Kind>, kind: Kind, file: string,
+async function runOnce(copy: string, commands: Pick<NightproofConfig["tests"], Kind | "tool">, kind: Kind, file: string,
   options: { timeoutMs?: number; signal?: AbortSignal }): Promise<Result> {
   if (options.signal?.aborted) throw cancelled();
   const timeoutMs = options.timeoutMs ?? INITIAL_TEST_TIMEOUT_MS;
@@ -136,7 +130,7 @@ async function runOnce(copy: string, commands: Pick<NightproofConfig["tests"], K
     output = tail(combined);
     // Retain diagnostic recognition across chunks, without growing the output buffer.
     compilerOutput = tail(compilerOutput + text).replace(/\x1b\[[0-9;]*m/g, "");
-    compileError ||= compilationFailure(compilerOutput);
+    compileError ||= testTool(commands.tool).compilationFailure(compilerOutput);
   };
   const groupExists = () => {
     if (!child.pid) return false;

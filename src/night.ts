@@ -133,11 +133,11 @@ export async function prepareNight(config: NightproofConfig, dir: string, until:
           if (!gaps.has(gap.key)) gaps.set(gap.key, gap);
           continue;
         }
-        const file = testName(gap.file), title = gap.evidence?.findLast(e => e.verdict === "CLOSED")?.title;
+        const file = testName(gap.file, config.tests.tool), title = gap.evidence?.findLast(e => e.verdict === "CLOSED")?.title;
         if (title && (await git("ls-tree", "--name-only", config.target.defaultBranch ?? "main", "--", file)).trim()) {
           const authored = await readOptional(join(dirname(dir), origin, "tests", file));
-          const body = authored && declarations(file, authored).tests.find(t => t.title === title)?.body;
-          if (body && declarations(file, await git("show", `${config.target.defaultBranch ?? "main"}:${file}`)).tests.some(t => t.body === body)) continue;
+          const body = authored && declarations(file, authored, config.tests.tool).tests.find(t => t.title === title)?.body;
+          if (body && declarations(file, await git("show", `${config.target.defaultBranch ?? "main"}:${file}`), config.tests.tool).tests.some(t => t.body === body)) continue;
         }
         gap.carriedProof = origin;
       } else if (index || gap.state !== "not-reached") continue;

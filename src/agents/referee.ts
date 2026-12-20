@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, extname, join, resolve } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { promisify } from "node:util";
 import ts from "typescript";
 import type { AgentSpec, ModelProvider } from "@future-agi/omega-core";
@@ -10,6 +10,7 @@ import { createCopy, removeCopy } from "../copies.ts";
 import { errorDetails } from "../errors.ts";
 import { readOptional, safeWriteFile } from "../files.ts";
 import { runTests, TestCommandError } from "../tests/vitest.ts";
+import { testTool, type Assertion, type TestTool } from "../tests/tool.ts";
 import { sourcePath, type Bug, type HuntLog } from "./breaker.ts";
 
 import { testName, type Draft } from "./writer.ts";
@@ -192,7 +193,8 @@ function readsSource(node: ts.Node, imported: Set<string>): boolean {
 }
 
 // Recognize declarations from syntax, never from comments, strings or the model's answer.
-export function declarations(file: string, content: string) {
+export function declarations(file: string, content: string, tool?: TestTool) {
+  const adapter = testTool(tool);
   const tree = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
   const imports = new Map<string, string>(), imported = new Set<string>();
   for (const stmt of tree.statements) {
@@ -202,7 +204,7 @@ export function declarations(file: string, content: string) {
       if (bindings && ts.isNamespaceImport(bindings)) imported.add(bindings.name.text);
       if (bindings && ts.isNamedImports(bindings)) for (const b of bindings.elements) imported.add(b.name.text);
     }
-    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier) || stmt.moduleSpecifier.text !== "vitest" || stmt.importClause?.isTypeOnly) continue;
+    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier) || stmt.moduleSpecifier.text !== adapter.imports || stmt.importClause?.isTypeOnly) continue;
     const bindings = stmt.importClause?.namedBindings;
     if (bindings && ts.isNamedImports(bindings)) for (const b of bindings.elements) if (!b.isTypeOnly) imports.set(b.name.text, (b.propertyName ?? b.name).text);
   }
@@ -216,7 +218,7 @@ export function declarations(file: string, content: string) {
       while (ts.isPropertyAccessExpression(base)) base = base.expression;
       if (ts.isIdentifier(base)) {
         const name = imports.get(base.text) ?? base.text;
-        if (["it", "test", "describe", "expect", "vi", "beforeEach", "afterEach", "beforeAll", "afterAll"].includes(name) && !imports.has(base.text)) problem = `Import ${name} explicitly from 'vitest'`;
+        if (adapter.helpers.includes(name) && !imports.has(base.text)) problem = `Import ${name} explicitly from '${adapter.imports}'`;
         if (name === "it" || name === "test") {
           const title = node.arguments[0];
           if (base !== node.expression || !title || !ts.isStringLiteralLike(title)) problem = "Use a single directly named test";
@@ -230,9 +232,9 @@ export function declarations(file: string, content: string) {
   return { problem, tests };
 }
 
-export function inspectTest(file: string, before: string, after: string) {
-  const old = declarations(file, before).tests;
-  const { problem, tests } = declarations(file, after);
+export function inspectTest(file: string, before: string, after: string, tool?: TestTool) {
+  const old = declarations(file, before, tool).tests;
+  const { problem, tests } = declarations(file, after, tool);
   if (problem) return { problem };
   const remaining = [...tests];
   for (const previous of old) {
@@ -244,11 +246,9 @@ export function inspectTest(file: string, before: string, after: string) {
   return { title: remaining[0].title, count: tests.length };
 }
 
-interface Assertion { title: string; status: string; failureMessages: string[] }
-interface Suite { name: string; assertionResults: Assertion[]; message: string }
 // A beforeEach failure can mark a case failed without ever executing its body.
-function failedInCase(rows: Assertion[], file: string, content: string, title?: string): boolean {
-  const test = declarations(file, content).tests.find(t => t.title === title);
+function failedInCase(rows: Assertion[], file: string, content: string, title: string | undefined, tool?: TestTool): boolean {
+  const test = declarations(file, content, tool).tests.find(t => t.title === title);
   if (!test) return false;
   return rows.some(row => row.title === title && row.status === "failed" && row.failureMessages.some(message => message.split("\n").some(frame => {
     const tail = frame.split(`${file}:`);
@@ -269,10 +269,10 @@ async function proofRun(config: NightproofConfig, nightDir: string, gap: Gap, fi
     }
     await safeWriteFile(join(copy, file), content);
     const report = `.nightproof-${crypto.randomUUID()}.json`;
-    const run = await runTests(copy, { ...config.tests, file: `${config.tests.file} --reporter=json --outputFile=${report}` }, "file", file, { timeoutMs: testTimeLimit(cleanMs), signal });
+    const adapter = testTool(config.tests.tool);
+    const run = await runTests(copy, { ...config.tests, file: adapter.reportCommand(config.tests.file, report) }, "file", file, { timeoutMs: testTimeLimit(cleanMs), signal });
     const json = await readOptional(join(copy, report));
-    const suites: Suite[] = json ? JSON.parse(json).testResults : [];
-    const suite = suites.length === 1 && suites[0].name === resolve(copy, file) ? suites[0] : undefined;
+    const suite = adapter.readReport(json, copy, file);
     const assertions = !run.reason && !run.compileError && suite && !suite.message ? suite.assertionResults : [];
     const output = [suite?.message, ...assertions.flatMap(t => t.failureMessages), run.reason, run.output].filter(Boolean).join("\n");
     return { run, assertions, output };
@@ -291,7 +291,7 @@ async function quoteExists(config: NightproofConfig, nightDir: string, gap: Gap,
 }
 
 export async function prove(config: NightproofConfig, nightDir: string, gap: Gap, pass: number, draft: Draft, earlier: Gap[], log: HuntLog, signal?: AbortSignal, revision = false): Promise<CloseEvidence> {
-  const file = testName(gap.file);
+  const file = testName(gap.file, config.tests.tool);
   const evidence: CloseEvidence = { gapKey: gap.key, pass, testFile: file, verdict: "REJECTED", reason: "", output: "", realRuns: [], failsOnBug: false, earlierCaught: false };
   const reject = (reason: string, output = reason): CloseEvidence => ({ ...evidence, reason, output });
   const a = draft.answer;
@@ -301,13 +301,13 @@ export async function prove(config: NightproofConfig, nightDir: string, gap: Gap
   if (a.kind === "looks-like-a-bug") return await quoteExists(config, nightDir, gap, a.quote)
     ? { ...evidence, verdict: "might-be-a-bug", reason: a.reason, output: a.quote } : reject("Quote not found in the source or project documents", a.quote);
   if (typeof draft.test !== "string") return reject("Missing test file");
-  const revised = declarations(file, draft.test);
-  const previous = declarations(file, draft.before ?? "").tests;
+  const revised = declarations(file, draft.test, config.tests.tool);
+  const previous = declarations(file, draft.before ?? "", config.tests.tool).tests;
   const sameTitles = previous.length === revised.tests.length && previous.every(t => revised.tests.filter(r => r.title === t.title).length === 1);
   const { problem, title, count } = revision
     ? { problem: revised.problem ?? (!sameTitles ? "Preserve every proven test title" : undefined),
       title: gap.evidence?.findLast(e => e.verdict === "CLOSED")?.title, count: revised.tests.length }
-    : inspectTest(file, draft.before ?? "", draft.test);
+    : inspectTest(file, draft.before ?? "", draft.test, config.tests.tool);
   if (problem || !title) return reject(problem ?? "Missing test title");
   evidence.title = title;
   let cleanMs = 0;
@@ -321,7 +321,7 @@ export async function prove(config: NightproofConfig, nightDir: string, gap: Gap
   for (const bug of [gap, ...earlier]) {
     const result = await proofRun(config, nightDir, gap, file, draft.test, cleanMs, bug, signal);
     const expected = bug === gap ? title : bug.evidence?.find(e => e.verdict === "CLOSED")?.title;
-    const caught = result.run?.state === "failed" && failedInCase(result.assertions, file, draft.test, expected);
+    const caught = result.run?.state === "failed" && failedInCase(result.assertions, file, draft.test, expected, config.tests.tool);
     if (!caught) return reject(bug === gap ? "The new test did not fail with the bug" : `Earlier gap ${bug.key} is no longer caught`, result.output);
     if (bug === gap) { evidence.failsOnBug = true; evidence.output = result.output; }
   }
