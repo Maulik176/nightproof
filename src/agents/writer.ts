@@ -103,6 +103,9 @@ export async function writeDraft(o: WriteOptions, request: ModelRequest): Promis
     const original = await readOptional(path);
     const context = [writerAgent.instructions, `Edit only ${file}. ${o.revision ? "Repair the existing tests; preserve their literal titles and do not add or remove cases." : "Preserve earlier tests. Add one uniquely named it/test with a literal title."}`,
       "Stay inside this folder; never read files outside it, copy the project or run inline code. Do not simulate the bug; the Referee does that. Compare the original and the bug line by line, and test an input where they give different results.",
+      `Run only this command from the root of your copy (${copy}) to check your test:\n${o.config.tests.file.replace("{file}", () => JSON.stringify(file))}`,
+      "Never use pnpm, npm, npx or yarn, and never install anything.",
+      "If this command cannot run because of the environment, explain why in your answer's reason and finish; do not try another command. Referee still decides.",
       `Follow nearby test style. Test visible behaviour through exports. Explicitly import every ${testTool(o.config.tests.tool).title} helper you use from '${testTool(o.config.tests.tool).imports}', even if nearby tests use globals.`,
       "Test exported behaviour, not source text. No fs, fs/promises or child_process (including node:, require or dynamic import), import queries such as ?raw, or import.meta.glob.",
       "Return kind, a short reason, and quote. Use an empty quote unless looks-like-a-bug; then quote the source or project documents exactly (at least 20 characters after collapsing whitespace). Do not put code in the answer.",
