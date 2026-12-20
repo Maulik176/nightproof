@@ -19,6 +19,11 @@ it.each([{ typescript: true }, {}, { workspace: true, manager: "pnpm" as const, 
     await mkdir(join(f.target, "adapters/demo/src"), { recursive: true });
     await writeFile(join(f.target, "adapters/demo/src/index.js"), "export const adapter = true;\n");
     await f.git("add", "."); await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Adapter support package");
+  } else {
+    await mkdir(join(f.target, "packages/runtime-test/src"), { recursive: true });
+    await writeFile(join(f.target, "packages/runtime-test/package.json"), JSON.stringify({ name: "@sample/runtime-test", private: true }));
+    await writeFile(join(f.target, "packages/runtime-test/src/index.js"), "export const helper = true;\n");
+    await f.git("add", "."); await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Private test package");
   }
   const path = join(directory, "settings.json"), check = vi.fn(async () => checked);
   const result = await initProject(f.target, path, { ask, check });

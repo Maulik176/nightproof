@@ -78,7 +78,11 @@ export async function initProject(target: string, settings = "nightproof.config.
     try { require.resolve(name); return true; } catch { return false; }
   });
   const selection = await withProjectCopy(info.folder, copy => selectBaseline(copy, tool, { config: testConfig, clean: true, coverageAvailable }, projects));
-  const sources = sourceFiles(info.files);
+  const privateTests = info.packages.filter((folder, index) => {
+    const pkg = info.manifests[index + 1];
+    return pkg.private === true && /(?:^|[-/])(?:tests?|fixtures?)(?:$|[-/])/.test(pkg.name ?? folder);
+  });
+  const sources = sourceFiles(info.files).filter(file => !privateTests.some(folder => file.startsWith(folder + "/")));
   const folders = [...new Set(sources.map(file => /^(.*?(?:src|lib|app|source))(?:\/|$)/.exec(dirname(file))?.[1] ?? dirname(file)))];
   const product = folders.filter(folder => /(?:^|\/)(?:src|lib|app|source)$/.test(folder));
   const topLevel = product.filter(folder => !folder.includes("/"));

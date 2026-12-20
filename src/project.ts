@@ -9,7 +9,7 @@ import { cleanEnvironment } from "./environment.ts";
 const execute = promisify(execFile);
 export class ProjectError extends Error {}
 export type PackageManager = "npm" | "pnpm" | "yarn";
-export interface Package { name?: string; packageManager?: string; scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> }
+export interface Package { name?: string; private?: boolean; packageManager?: string; scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> }
 export interface Project { folder: string; files: string[]; package: Package; manifests: Package[]; packages: string[]; manager?: PackageManager; branch?: string; repository?: string }
 const git = async (folder: string, ...args: string[]) => (await execute("git", ["-C", folder, ...args], {
   timeout: 120_000, killSignal: "SIGKILL", maxBuffer: 32 * 1024 * 1024, env: cleanEnvironment(),
