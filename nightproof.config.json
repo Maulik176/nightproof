@@ -22,6 +22,7 @@
   "sonarqube": {
     "projectKey": "Maulik176_nightproof-hono",
     "organisation": "maulik176",
-    "url": "https://sonarcloud.io"
+    "url": "https://sonarcloud.io",
+    "tsconfigPath": "tsconfig.spec.json"
   }
 }

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, rm, symlink } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { createHandoffReceipt, makeVerifiedHandoff } from "@future-agi/omega-core";
@@ -10,12 +10,14 @@ import { prove } from "../agents/referee.ts";
 import { readDraft, testName, writeDraft, writerAgent } from "../agents/writer.ts";
 import { installTirionShutdown } from "../brains/tirion.ts";
 import type { NightproofConfig } from "../config.ts";
+import { linkDependencies } from "../copies.ts";
 import { errorDetails } from "../errors.ts";
 import { readOptional, safeWriteFile } from "../files.ts";
 import { sonarClient, SonarError, type SonarClient } from "../sonar/client.ts";
 import { readGaps, saveGaps } from "../sonar/gap-report.ts";
 import { scanPullRequest } from "../sonar/scan.ts";
-import { runTests, stopRunningTests } from "../tests/vitest.ts";
+import { stopRunningTests } from "../tests/vitest.ts";
+import { coverageSuite } from "../tests/coverage.ts";
 
 const execute = promisify(execFile);
 interface Version { head?: string; scanHead?: string; suite?: boolean; failures?: number; rejected?: boolean; reason?: string; proof?: boolean }
@@ -34,11 +36,12 @@ export function requirePublish(config: NightproofConfig) {
 /** One durable job per file/round; Git, gh and scanner receipts reconcile outside effects. */
 export async function publish(o: Options) {
   const { config, nightDir, file, log } = o;
+  const base = config.target.defaultBranch ?? "main";
   requirePublish(config);
   await sourcePath(config.target.folder, file);
   const night = basename(resolve(nightDir));
   if (!/^[a-z\d][\w.-]*$/i.test(night)) throw new Error("Invalid night name");
-  const branch = `nightproof/${night}`, test = testName(file), client = o.client ?? sonarClient(config.sonarqube);
+  const branch = `nightproof/${night}`, test = testName(file, config.tests.tool), client = o.client ?? sonarClient(config.sonarqube, { branch: config.target.defaultBranch });
   const gaps = await readGaps(nightDir), proven = gaps.filter(g => g.file === file && g.state === "proven" && !g.carriedProof);
   const round = o.batch?.round ?? Math.max(...gaps.filter(g => g.file === file).map(g => g.round));
   const root = join(nightDir, "publish", createHash("sha256").update(file).digest("hex").slice(0, 16));
@@ -72,10 +75,9 @@ export async function publish(o: Options) {
   const git = (...args: string[]) => gitAt(folder, ...args);
   if (await readOptional(join(folder, ".git")) === undefined) {
     const exists = await gitAt(config.target.folder, "branch", "--list", branch);
-    await gitAt(config.target.folder, "worktree", "add", ...(exists ? [] : ["-b", branch]), folder, exists ? branch : "main");
+    await gitAt(config.target.folder, "worktree", "add", ...(exists ? [] : ["-b", branch]), folder, exists ? branch : base);
   }
-  try { await symlink(resolve(config.target.folder, "node_modules"), join(folder, "node_modules"), "dir"); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+  await linkDependencies(config.target.folder, folder);
   const assertBranch = async () => {
     if (await git("branch", "--show-current") !== branch) throw new Error("Refusing to publish outside the night's branch");
   };
@@ -86,7 +88,7 @@ export async function publish(o: Options) {
       ...(await git("ls-tree", "-r", "--name-only", "-z", "HEAD")).split("\0"),
       ...(await git("ls-files", "-z")).split("\0"),
     ]);
-    for (const path of new Set(gaps.map(g => testName(g.file)))) {
+    for (const path of new Set(gaps.map(g => testName(g.file, config.tests.tool)))) {
       if (tracked.has(path)) await git("restore", "--source=HEAD", "--staged", "--worktree", "--", path);
       else await rm(join(folder, path), { force: true });
     }
@@ -110,17 +112,17 @@ export async function publish(o: Options) {
   const guard = async () => {
     await assertBranch();
     const paths = new Set([
-      ...(await git("diff", "--name-only", "--no-renames", "-z", "main")).split("\0"),
+      ...(await git("diff", "--name-only", "--no-renames", "-z", base)).split("\0"),
       ...(await git("ls-files", "--others", "--exclude-standard", "-z")).split("\0"),
     ].filter(Boolean));
-    const forbidden = [...paths].filter(path => !/\.nightproof\.test\.tsx?$/.test(path));
+    const forbidden = [...paths].filter(path => !/\.nightproof\.test\.[cm]?[jt]sx?$/.test(path));
     if (forbidden.length) {
       await step("guard", `refused forbidden files: ${forbidden.join(", ")}`);
       throw new Error("Publish guard refused files outside the Nightproof test patterns");
     }
   };
   const findCommit = async (key: string) => {
-    const commits = (await git("log", "--format=%H", "main..HEAD")).split("\n").filter(Boolean);
+    const commits = (await git("log", "--format=%H", `${base}..HEAD`)).split("\n").filter(Boolean);
     for (const head of commits) if ((await git("show", "-s", "--format=%B", head)).split("\n").includes(`Nightproof-Job: ${key}`)) return head;
   };
   const push = async () => {
@@ -136,15 +138,7 @@ export async function publish(o: Options) {
     catch { throw new Error("GitHub command failed; retry publishing"); }
   };
   const shutdown = new AbortController();
-  const suite = async () => {
-    await rm(join(folder, "coverage", "lcov.info"), { force: true });
-    const run = await runTests(folder, { ...config.tests, full: config.tests.coverage }, "full", "", { signal: shutdown.signal });
-    if (run.state === "passed") {
-      const coverage = await readOptional(join(folder, "coverage", "lcov.info"));
-      if (!coverage || !/^SF:.+/m.test(coverage) || !/^DA:\d+,\d+/m.test(coverage) || !/^end_of_record$/m.test(coverage)) throw new Error("Publish suite did not produce fresh coverage");
-    }
-    return run;
-  };
+  const suite = () => coverageSuite(config, folder, join(nightDir, "coverage", "lcov.info"), { files: [test], signal: shutdown.signal });
   const scan = async () => {
     const head = await git("rev-parse", "HEAD");
     return scanPullRequest(config, folder, String(state.pr!.number), branch, head, join(dir, `${head}.scan`), client, nightDir);
@@ -229,10 +223,10 @@ export async function publish(o: Options) {
         await save();
         await push();
         if (!state.pr) {
-          const lookup = async () => JSON.parse(await gh("pr", "list", "--head", branch, "--base", "main", "--state", "open", "--json", "number,url"));
+          const lookup = async () => JSON.parse(await gh("pr", "list", "--head", branch, "--base", base, "--state", "open", "--json", "number,url"));
           let prs = await lookup();
           if (!prs.length) {
-            await gh("pr", "create", "--head", branch, "--base", "main", "--title", `Nightproof ${night}`, "--body", "Proven regression tests. A person reviews and merges this pull request.");
+            await gh("pr", "create", "--head", branch, "--base", base, "--title", `Nightproof ${night}`, "--body", "Proven regression tests. A person reviews and merges this pull request.");
             prs = await lookup();
           }
           if (prs.length !== 1 || !Number.isSafeInteger(prs[0].number) || typeof prs[0].url !== "string") throw new Error("Cannot identify the night's pull request");

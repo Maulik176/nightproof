@@ -1,13 +1,14 @@
 import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
-await mkdir(".scannerwork", { recursive: true });
-await writeFile(".scannerwork/invocation.json", JSON.stringify({
+const work = process.argv.find(arg => arg.startsWith("-Dsonar.working.directory="))?.split("=").slice(1).join("=") ?? ".scannerwork";
+await mkdir(work, { recursive: true });
+await writeFile(`${work}/invocation.json`, JSON.stringify({
   args: process.argv.slice(2), hasSonarToken: Boolean(process.env.SONAR_TOKEN),
   hasGitHubToken: Boolean(process.env.GH_TOKEN || process.env.GITHUB_TOKEN),
 }));
 if (process.env.FAKE_SCANNER === "hang") {
   const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "inherit" });
-  await writeFile(".scannerwork/pids.json", JSON.stringify([process.pid, child.pid]));
+  await writeFile(`${work}/pids.json`, JSON.stringify([process.pid, child.pid]));
   setInterval(() => {}, 1000);
   await new Promise(() => {});
 }

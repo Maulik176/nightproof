@@ -10,6 +10,7 @@ import type { NightproofConfig } from "./config.ts";
 import { readOptional, safeWriteFile } from "./files.ts";
 import { readGaps, saveGaps } from "./sonar/gap-report.ts";
 import { rankFiles } from "./sonar/rank.ts";
+import { sourceFiles } from "./project.ts";
 
 const exec = promisify(execFile);
 export class ShiftError extends Error {}
@@ -44,7 +45,8 @@ export async function preflight(config: NightproofConfig,
   for (const key of ["SONAR_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[key];
   await run("tirion", ["--version"], "Tirion could not run; check its installation before starting.", env);
   const git = (...args: string[]) => run("git", ["-C", config.target.folder, ...args], "Cannot check the target checkout before starting.");
-  if (await git("branch", "--show-current") !== "main") throw new ShiftError("Switch the target checkout to main before starting.");
+  const base = config.target.defaultBranch ?? "main";
+  if (await git("branch", "--show-current") !== base) throw new ShiftError(`Switch the target checkout to ${base} before starting.`);
   if (await git("status", "--porcelain", "--untracked-files=all")) throw new ShiftError("The target checkout must be clean before starting.");
 }
 
@@ -132,11 +134,11 @@ export async function prepareNight(config: NightproofConfig, dir: string, until:
           if (!gaps.has(gap.key)) gaps.set(gap.key, gap);
           continue;
         }
-        const file = testName(gap.file), title = gap.evidence?.findLast(e => e.verdict === "CLOSED")?.title;
-        if (title && (await git("ls-tree", "--name-only", "main", "--", file)).trim()) {
+        const file = testName(gap.file, config.tests.tool), title = gap.evidence?.findLast(e => e.verdict === "CLOSED")?.title;
+        if (title && (await git("ls-tree", "--name-only", config.target.defaultBranch ?? "main", "--", file)).trim()) {
           const authored = await readOptional(join(dirname(dir), origin, "tests", file));
-          const body = authored && declarations(file, authored).tests.find(t => t.title === title)?.body;
-          if (body && declarations(file, await git("show", `main:${file}`)).tests.some(t => t.body === body)) continue;
+          const body = authored && declarations(file, authored, config.tests.tool).tests.find(t => t.title === title)?.body;
+          if (body && declarations(file, await git("show", `${config.target.defaultBranch ?? "main"}:${file}`), config.tests.tool).tests.some(t => t.body === body)) continue;
         }
         gap.carriedProof = origin;
       } else if (index || gap.state !== "not-reached") continue;
@@ -155,6 +157,7 @@ export async function prepareNight(config: NightproofConfig, dir: string, until:
     await log.append({ event: "rank.offline", message: "Ranking unavailable; using the saved or local file order." });
   }
   if (selected) files = [...new Set([...files.filter(f => selected.includes(f)), ...selected])];
+  if (config.target.sources) files = sourceFiles(files, config.target.sources);
   const plan = { end, files, rounds: config.maxRounds, folder, projectKey, carried: [...gaps.keys()] };
   await safeWriteFile(path, JSON.stringify(plan));
   return plan;

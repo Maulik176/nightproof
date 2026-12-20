@@ -5,6 +5,8 @@ import { fixture, suggestions } from "./hunt-fixture.ts";
 import { hasConnection, preflight, lockNight, nextClosing, prepareNight, requirePower, sweepTemps } from "../src/night.ts";
 import { readGaps, saveGaps, type Gap } from "../src/sonar/gap-report.ts";
 import { rankFiles } from "../src/sonar/rank.ts";
+import { projectStateRoot } from "../src/config.ts";
+import { openMemory } from "../src/memory.ts";
 vi.mock("../src/sonar/rank.ts", () => ({ rankFiles: vi.fn() }));
 let dir: string;
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -87,6 +89,26 @@ it("excludes live writers, takes over a stale PID, and only removes abandoned te
   for (const name of [".gaps.json-abc123", ".keep-ABC123", "keep"]) await mkdir(join(f.nightDir, "hunt", name), { recursive: true });
   await writeFile(join(f.nightDir, "hunt/.keep-ABC123/notes"), "keep");
   await sweepTemps(f.nightDir); expect(await readdir(join(f.nightDir, "hunt"))).toEqual([".keep-ABC123", "keep"]);
+});
+it("keeps memory and carried gaps apart even with identical file names, night names and gap keys", async () => {
+  const f = await fixture(); dir = f.directory;
+  const a = projectStateRoot(f.config, join(dir, "a.json")), b = projectStateRoot(f.config, join(dir, "b.json"));
+  const memories = await Promise.all([a, b].map(root => openMemory(join(root, "memory.sqlite"), f.log)));
+  try {
+    await memories[0].rememberWriter("price.js", "same-key", "Project A rejection", "Project A evidence");
+    expect(await memories[1].recallWriter("price.js")).toEqual([]);
+    expect(await memories[0].recallWriter("price.js")).toHaveLength(1);
+  } finally { memories.forEach(memory => memory.close()); }
+  const previous = join(a, "older"); await mkdir(previous);
+  await writeFile(join(previous, "shift.json"), JSON.stringify({ folder: f.target, projectKey: f.config.sonarqube.projectKey }));
+  await saveGaps(previous, [{ ...suggestions[0], id: "same", key: "gap-same", file: "price.js", state: "not-reached", line: 1, round: 1, sonarIssue: null }]);
+  vi.mocked(rankFiles).mockResolvedValue([]);
+  for (const root of [a, b]) {
+    const night = join(root, "tonight"); await mkdir(night);
+    await prepareNight(f.config, night, "08:30", ["price.js"], f.log);
+  }
+  expect(await readGaps(join(a, "tonight"))).toHaveLength(1);
+  expect(await readGaps(join(b, "tonight"))).toEqual([]);
 });
 it.each([undefined, "gave-up"])("re-closes a proof whose publish outcome was %s", async outcome => {
   const f = await fixture(); dir = f.directory; const old = join(dir, "older");

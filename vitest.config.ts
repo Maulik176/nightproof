@@ -3,8 +3,8 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     include: ["test/**/*.test.ts"],
-    // Each integration test starts its own Vitest processes and Git worktrees.
-    maxWorkers: 2,
+    // Integration files spawn their own runners; keep process-group signal proofs isolated.
+    maxWorkers: 1,
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],

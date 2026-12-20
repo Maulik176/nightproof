@@ -9,6 +9,7 @@ import type { NightproofConfig } from "../config.ts";
 import { createCopy, removeCopy } from "../copies.ts";
 import { readOptional, safeWriteFile } from "../files.ts";
 import { writerFeedback } from "../errors.ts";
+import { testTool, type TestTool } from "../tests/tool.ts";
 import { sourcePath, type HuntLog } from "./breaker.ts";
 import type { Gap } from "../sonar/gap-report.ts";
 
@@ -19,9 +20,9 @@ type Answer = { kind: typeof kinds[number]; reason: string; quote: string };
 export const writerSchema: JsonObject = { type: "object", additionalProperties: false, required: ["kind", "reason", "quote"],
   properties: { kind: { type: "string", enum: [...kinds] }, reason: { type: "string" }, quote: { type: "string" } } };
 export interface Draft { answer?: Answer; before?: string; test?: string; problem?: string; model: string }
-export function testName(file: string): string {
+export function testName(file: string, tool?: TestTool): string {
   const ext = extname(file);
-  return file.slice(0, file.length - ext.length) + ".nightproof.test." + (ext.endsWith("x") ? "tsx" : "ts");
+  return file.slice(0, file.length - ext.length) + ".nightproof.test." + testTool(tool).extension(file);
 }
 
 // Snapshot actual checkout contents, not git status codes: an already-untracked file can change too.
@@ -90,7 +91,7 @@ export async function captureReceived(night: string, copy: string) {
 
 export async function writeDraft(o: WriteOptions, request: ModelRequest): Promise<void> {
   const copy = await createCopy(o.config.target.folder, o.nightDir, "writer");
-  const file = testName(o.gap.file), path = join(copy, file);
+  const file = testName(o.gap.file, o.config.tests.tool), path = join(copy, file);
   const model = o.pass === 3 ? o.config.models.stronger : o.config.models.everyday;
   let received = false;
   try {
@@ -102,7 +103,7 @@ export async function writeDraft(o: WriteOptions, request: ModelRequest): Promis
     const original = await readOptional(path);
     const context = [writerAgent.instructions, `Edit only ${file}. ${o.revision ? "Repair the existing tests; preserve their literal titles and do not add or remove cases." : "Preserve earlier tests. Add one uniquely named it/test with a literal title."}`,
       "Stay inside this folder; never read files outside it, copy the project or run inline code. Do not simulate the bug; the Referee does that. Compare the original and the bug line by line, and test an input where they give different results.",
-      "Follow nearby test style. Test visible behaviour through exports. Explicitly import every Vitest helper you use from 'vitest', even if nearby tests use globals.",
+      `Follow nearby test style. Test visible behaviour through exports. Explicitly import every ${testTool(o.config.tests.tool).title} helper you use from '${testTool(o.config.tests.tool).imports}', even if nearby tests use globals.`,
       "Test exported behaviour, not source text. No fs, fs/promises or child_process (including node:, require or dynamic import), import queries such as ?raw, or import.meta.glob.",
       "Return kind, a short reason, and quote. Use an empty quote unless looks-like-a-bug; then quote the source or project documents exactly (at least 20 characters after collapsing whitespace). Do not put code in the answer.",
       `Gap in ${o.gap.file}: ${o.gap.userSees}\nOriginal: ${o.gap.original}\nBug: ${o.gap.replacement}`,

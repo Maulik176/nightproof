@@ -18,9 +18,10 @@ export class SonarError extends Error { override name = "SonarError"; }
 
 /** Credentials stay in the request header, never in diagnostics or child arguments. */
 export function sonarClient(config: NightproofConfig["sonarqube"], options: {
-  fetch?: typeof fetch; wait?: (ms: number) => Promise<unknown>;
+  fetch?: typeof fetch; wait?: (ms: number) => Promise<unknown>; branch?: string;
 } = {}) {
   const token = process.env.SONAR_TOKEN;
+  const branch = options.branch ?? "main";
   const fetcher = options.fetch ?? fetch;
   const wait = options.wait ?? sleep;
   async function request<T>(path: string, params: Record<string, string> = {}, method = "GET", timeoutMs?: number): Promise<T> {
@@ -71,14 +72,14 @@ export function sonarClient(config: NightproofConfig["sonarqube"], options: {
   }
   return {
     components: () => pages<Component>("api/measures/component_tree", "components", {
-      component: config.projectKey, qualifiers: "FIL", strategy: "leaves",
+      component: config.projectKey, branch, qualifiers: "FIL", strategy: "leaves",
       metricKeys: "ncloc,cognitive_complexity,uncovered_lines,security_hotspots",
     }),
     async uncoveredLines(file: string): Promise<number[]> {
       const lines: number[] = [];
       for (let from = 1; ; from += 500) {
         const answer = await request<{ sources: SourceLine[] }>("api/sources/lines", {
-          key: `${config.projectKey}:${file}`, from: String(from), to: String(from + 499),
+          key: `${config.projectKey}:${file}`, branch, from: String(from), to: String(from + 499),
         });
         if (!Array.isArray(answer.sources)) throw new SonarError("SonarQube returned invalid source lines at api/sources/lines");
         lines.push(...answer.sources.filter(line => line.lineHits === 0).map(line => line.line));
@@ -86,14 +87,14 @@ export function sonarClient(config: NightproofConfig["sonarqube"], options: {
       }
     },
     issues: () => pages<SonarIssue>("api/issues/search", "issues", {
-      componentKeys: config.projectKey, rules: gapRule, issueStatuses: "OPEN,CONFIRMED",
+      componentKeys: config.projectKey, branch, rules: gapRule, issueStatuses: "OPEN,CONFIRMED",
     }),
     testIssues: (pullRequest: string) => pages<SonarIssue>("api/issues/search", "issues", {
       componentKeys: config.projectKey, pullRequest, resolved: "false",
     }),
     async comments(issue: string) {
       const answer = await request<{ issues: { key: string; tags?: string[]; comments?: { markdown?: string }[] }[] }>("api/issues/search", {
-        issues: issue, componentKeys: config.projectKey, branch: "main", additionalFields: "comments",
+        issues: issue, componentKeys: config.projectKey, branch, additionalFields: "comments",
       });
       const row = answer.issues?.find(item => item.key === issue);
       if (!row) throw new SonarError("SonarQube did not return the gap issue; retry publishing at api/issues/search");

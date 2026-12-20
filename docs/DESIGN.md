@@ -4,6 +4,34 @@ Nightproof is a night crew for teams that merge AI-written code faster than they
 
 This file is the contract. Read it before changing anything in `src/`.
 
+## Project settings and supported scope
+
+Supported projects are committed JavaScript/TypeScript GitHub repositories with
+an installed root package, either single-package or npm/pnpm/Yarn node_modules
+workspaces. Vitest or Jest uses a root config spanning all packages. The small
+`tests/tool.ts` adapter owns commands, result decoding, imports, accepted helpers,
+discovery and generated extensions. Adding Jest changes no agents or shift code.
+Jest uses explicit `@jest/globals` imports, `.mjs` tests for JavaScript/CommonJS and
+`.ts`/`.tsx` for TypeScript, with VM modules enabled; a TypeScript transformer must
+already be configured in the target. Yarn Plug'n'Play,
+Bun/Deno, non-GitHub publishing and provisioning browsers/external services are
+out of scope. Coverage, when its provider is installed, is LCOV at coverage/lcov.info. Without a provider, coverage is optional and Breaker receives unknown uncovered lines. Commands are argument lists,
+not shell scripts. Init detects conventional root tsconfigs; complex builds and
+per-package type-check orchestration are settings, not source-code extensions.
+Generated test files must be included by the target runner config. Worker/process
+cleanup supports macOS and Linux, not Windows; first-party workspace source must
+live inside the checkout. Unsupported
+shapes produce a plain sentence and a fix, never a stack trace.
+
+A new project gets a settings file, not a Nightproof source change. `init --target
+<folder> [--config <file>]` detects the installed package manager, runner/config,
+runner project names in a throwaway clone, root tsconfig, GitHub origin, default
+branch and source folders. SonarQube names come from project properties or a
+person. Only undetected settings are asked for; tokens are never requested or
+stored. The destination defaults to Nightproof's current folder, must be outside
+the target even through symlinks, and is exclusively created, never overwritten.
+`init` probes every discovered test project on clean code in a disposable copy, including browser and end-to-end projects. It retries a failed clean run once, keeps runnable projects in every command, and records an unavailable project's plain reason. Only individual test files seen failing on clean code, including coverage runs, are excluded; a failure on either attempt is retained even if the retry passes. More than 5% excluded test files stops init. Source defaults select product src/lib folders, not tooling, examples, benchmarks or private test packages, with 15 bugs per file and 3 rounds. `init` runs `check` after saving. If that final clean check finds another failing file, init adds only the clean-run file evidence, enforces the same 5% limit, and updates only the new settings file it owns before checking again. A failure without new clean-file evidence keeps the file for correction.
+
 ## 1. The crew
 
 Four Omega agents. Each has one job and hands its work on in writing.
@@ -35,7 +63,7 @@ Every gap ends in one state: `proven`, `might-be-a-bug`, `could-not-tell`, `gave
 
 ## 3. What Nightproof never does
 
-1. It never changes the project's own code. The only files it may add or change match `*.nightproof.test.ts` or `*.nightproof.test.tsx`. Before every push, plain code checks the list of changed files and refuses anything else.
+1. It never changes the project's own code. The only files it may add or change match `*.nightproof.test.ts`/`tsx` or the JavaScript module variants `js`/`jsx`/`mjs`/`cjs`. Before every push, plain code checks the list of changed files and refuses anything else.
 2. It never floods the reviewer. There is one Nightproof test file per source file, next to it, and each gap adds at most one test.
 3. It never merges into the project's main branch. A person does.
 4. It never writes a test for behaviour that looks wrong. That goes on the `might-be-a-bug` list with a quote from the comment or document it contradicts.
@@ -44,7 +72,7 @@ Every gap ends in one state: `proven`, `might-be-a-bug`, `could-not-tell`, `gave
 
 ## 4. Data
 
-All records are JSON lines or JSON files under `runs/<night>/`. A file that matters for a restart is written to a temporary name first, then renamed.
+All commands accept `--config <file>`. Without it, settings and `runs/<night>/` retain their legacy behavior. With it, the state root is `.nightproof/<identity>/` beside the settings file, where identity hashes the absolute settings path, checkout, GitHub repository and SonarQube URL/project. Nights, memory, carried gaps and scanner/session receipts all use that root; no legacy state is imported. All records are JSON lines or JSON files under the selected state root's `<night>/`. A file that matters for a restart is written to a temporary name first, then renamed.
 
 - **Bug:** `id` (short hash of file, original and replacement), `file`, `line`, `original`, `replacement`, `userSees`, `round`
 - **Bug result:** `bugId`, `state` (`caught`, `gap`, `unusable`), `caughtBy` (`related`, `full`), `ms`
@@ -107,7 +135,7 @@ Jobs live in Omega's work queue (`createWorkQueue` with a `filePath`). Each job 
 
 ## 8. Project copies
 
-Every attempt by Breaker, Writer or Referee works in its own git worktree, made from the target's current commit, with `node_modules` linked in. It is removed afterwards. So a Tirion that outlives its crew can't touch current work.
+Every attempt by Breaker, Writer or Referee works in its own git worktree, made from the target's current commit, with `node_modules` linked in. It is removed afterwards. The publish checkout uses the same dependency linker. In a workspace, each tracked package's installed dependencies are linked through a small directory overlay (including scopes and pnpm virtual-store containers). Workspace links resolve to packages inside the copy, never the original checkout; external packages remain shared and read-only by convention. A mutation in one package must therefore be visible to another package's tests. So a Tirion that outlives its crew can't touch current work.
 
 **Leftover workers** (measured Dec 18 with Tirion 0.4.0.980, headless):
 - Killed with SIGKILL, Tirion dies but the shell command it was running keeps going: the command runs in its own process group, its parent becomes process 1, and its command line doesn't contain the copy's path. In the test it wrote a file into the copy 25 seconds after Tirion died.
@@ -115,6 +143,25 @@ Every attempt by Breaker, Writer or Referee works in its own git worktree, made 
 - Stop each one by process group: SIGTERM, then SIGKILL after 5 seconds if it's still there. Only then remove the copy. Never signal a process whose working directory is outside the copies folder.
 - Stopped with SIGTERM, Tirion cancels cleanly: it stops its own commands, exits with 143, and still writes its result with `outcome.status` `cancelled`. So the crew stops its own Tirion with SIGTERM, never SIGKILL first.
 - **Closing the terminal window** (SIGHUP, the event's own example of pulling the plug) kills Tirion at once, like SIGKILL: no result, and its shell command lives on (measured Dec 18). So each Tirion starts in its own process group, out of reach of the window's hangup, and Nightproof catches SIGHUP, SIGINT (Ctrl+C) and SIGTERM: it logs the stop, sends SIGTERM to its running Tirion, and exits. If Nightproof itself is killed outright, the leftover sweep at the next start still finds everything by working directory.
+
+### Project admission smoke check
+
+`check` uses a standalone temporary clone, not a registered worktree, so neither
+source nor Git metadata is written inside the target. All installed dependency
+containers and writable runner caches are overlaid in the clone. It runs the
+clean full suite and, when a coverage provider is installed, demands fresh
+`coverage/lcov.info`, then uses a syntax walk to choose a covered arithmetic/comparison/boolean
+expression in `target.sources`. Without coverage it tries product-code expressions
+without claiming their uncovered lines are known. A failed clean run is retried once;
+a clean failure never proves a planted bug, and restored clean code must pass before
+a mutation is accepted as caught.
+Before coverage or mutation work, check creates one tiny passing test in each configured source folder at `testName()` for a real source file, runs `tests.file`, and requires a nonempty passing JSON report for that exact file. The probe and report are removed afterwards; an existing Nightproof test is restored. A runner that ignores this colocated test is not supported yet: check says it only runs tests from other folders and includes the runner's printed include pattern when available. No alternative test location is used.
+Check tries at most five planted bugs. Each planted-bug run has a fixed deadline of twice the initial clean full-suite run's time plus 30 seconds, never the coverage run's time or a previous mutation's time. The planted change must fail tests without a compiler error or timeout; a timeout never counts as caught. If none of the attempts proves detection, check gives a plain sentence and stops. There is
+no model call, install or attempt to declare all mutations detectable. Failure
+means an actionable sentence, not a stack trace. The clone is always removed.
+Tirion executable, GitHub login/repository read access and SonarQube project read
+access are checked independently; model quota, scanner and push readiness remain
+unproven. `init` invokes this same check after writing its settings.
 
 ## 9. Tirion
 
@@ -139,7 +186,7 @@ tirion --cd <copy> --prompt - --access workspace --prompt-permission-mode fail-o
 
 ## 10. SonarQube
 
-The target has its own SonarQube Cloud project. Gate: a custom gate, *Nightproof: no new issues*: Sonar way's conditions plus "issues on new code greater than 0". Sonar way alone judges ratings, never issue counts, so on Dec 17 it passed a pull request whose weak test SonarQube had flagged as a blocker; the custom gate failed the same pull request. TypeScript rules: *Sonar way comprehensive*, which checks test code most strictly. Scans run with `@sonar/scan` and pass `sonar.typescript.tsconfigPaths=tsconfig.spec.json`, so the rules that need types also read the test files. The token comes from `SONAR_TOKEN`. Measured on the hono copy: a scan of main takes about 1 min 37 s, a pull request scan about 35 s. Both scans start Nightproof's pinned runtime dependency directly with `process.execPath`, resolved from Nightproof's code, never `npx` or the target's dependencies. Each scanner has a five-minute deadline that stops its process group. SIGHUP, SIGINT and SIGTERM also stop and await every scanner group before Nightproof exits. Scanner identities (PID, process group and OS start time, with boot ID and start ticks on Linux) live in `runs/<night>/scanners/` until the group is gone. A gated Node child cannot evaluate the pinned scanner until its parent has durably saved that identity and acknowledged it over stdin; losing the parent before that acknowledgement exits the child without starting a scan. This closes the spawn-to-record crash window. A SIGKILL leaves the identity for the next start to recover before coverage or other test work. The first failed scan job retries after one minute; subsequent remote-job backoff is unchanged.
+The target has its own SonarQube Cloud project. Gate: a custom gate, *Nightproof: no new issues*: Sonar way's conditions plus "issues on new code greater than 0". Sonar way alone judges ratings, never issue counts, so on Dec 17 it passed a pull request whose weak test SonarQube had flagged as a blocker; the custom gate failed the same pull request. TypeScript rules: *Sonar way comprehensive*, which checks test code most strictly. Scans run with `@sonar/scan`. A target's `sonar-project.properties` stays authoritative; without one, source folders, test folders, test inclusions and exclusions come from Nightproof settings. Init's scanner test roots include both existing test folders and every product source folder, with duplicate and nested roots removed, so Writer's colocated Nightproof tests are indexed. Test inclusions and source exclusions keep each test out of the source scope. Both main and pull-request scans keep scanner working directories outside the checkout. Coverage runs in a disposable clone (including any uncommitted Nightproof test being proved for publication), and its fresh LCOV is saved outside the checkout with relative source paths. No tracked ignore file or target Git metadata is edited to hide generated output. Optional `sonarqube.tsconfigPath` sets `sonar.typescript.tsconfigPaths` to the target's test-inclusive tsconfig; omit it for JavaScript. Optional `tests.types` enables test type checking; JavaScript needs neither setting. All branch-scoped reads, scans, admission checks and publish operations use `target.defaultBranch` (legacy default `main`), never a project-specific branch. The token comes from `SONAR_TOKEN`. Measured on the hono copy: a scan of main takes about 1 min 37 s, a pull request scan about 35 s. Both scans start Nightproof's pinned runtime dependency directly with `process.execPath`, resolved from Nightproof's code, never `npx` or the target's dependencies. Each scanner has a five-minute deadline that stops its process group. SIGHUP, SIGINT and SIGTERM also stop and await every scanner group before Nightproof exits. Scanner identities (PID, process group and OS start time, with boot ID and start ticks on Linux) live in `runs/<night>/scanners/` until the group is gone. A gated Node child cannot evaluate the pinned scanner until its parent has durably saved that identity and acknowledged it over stdin; losing the parent before that acknowledgement exits the child without starting a scan. This closes the spawn-to-record crash window. A SIGKILL leaves the identity for the next start to recover before coverage or other test work. The first failed scan job retries after one minute; subsequent remote-job backoff is unchanged.
 
 | Need | Call |
 |---|---|
@@ -229,7 +276,7 @@ src/
   flows/          hunt.ts, close.ts, publish.ts
   shift.ts        the queue and the main loop
   sonar/          client.ts, scan.ts, gap-report.ts, rank.ts
-  tests/          vitest runner for the target
+  tests/          tool.ts: runner commands, reports, imports and accepted helpers; vitest.ts: tool-independent process runner (historical name)
 test/             one file per source file
 runs/             logs and reports of real nights (memory.sqlite stays local)
 demo/             a small sample project
