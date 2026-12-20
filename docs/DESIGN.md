@@ -116,6 +116,20 @@ Every attempt by Breaker, Writer or Referee works in its own git worktree, made 
 - Stopped with SIGTERM, Tirion cancels cleanly: it stops its own commands, exits with 143, and still writes its result with `outcome.status` `cancelled`. So the crew stops its own Tirion with SIGTERM, never SIGKILL first.
 - **Closing the terminal window** (SIGHUP, the event's own example of pulling the plug) kills Tirion at once, like SIGKILL: no result, and its shell command lives on (measured Dec 18). So each Tirion starts in its own process group, out of reach of the window's hangup, and Nightproof catches SIGHUP, SIGINT (Ctrl+C) and SIGTERM: it logs the stop, sends SIGTERM to its running Tirion, and exits. If Nightproof itself is killed outright, the leftover sweep at the next start still finds everything by working directory.
 
+### Project admission smoke check
+
+`check` uses a standalone temporary clone, not a registered worktree, so neither
+source nor Git metadata is written inside the target. All installed dependency
+containers and writable runner caches are overlaid in the clone. It runs the
+clean full suite, demands fresh `coverage/lcov.info`, then uses a syntax walk to
+choose one covered arithmetic/comparison/boolean expression in `target.sources`.
+The planted change must fail tests without a compiler error or timeout. There is
+no model call, install or attempt to declare all mutations detectable. Failure
+means an actionable sentence, not a stack trace. The clone is always removed.
+Tirion executable, GitHub login/repository read access and SonarQube project read
+access are checked independently; model quota, scanner and push readiness remain
+unproven. `init` invokes this same check after writing its settings.
+
 ## 9. Tirion
 
 Called through Omega's `CommandSubagentRunner`, with the prompt on standard input:

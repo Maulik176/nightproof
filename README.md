@@ -49,6 +49,26 @@ node src/cli.ts status --config projects/example.json
 node src/cli.ts report --night 2026-12-20 --config projects/example.json
 ```
 
+### Check a project before a night
+
+```sh
+node src/cli.ts check --config projects/example.json
+```
+
+`check` makes a temporary standalone clone of the committed project, links its
+installed dependencies through isolated containers, runs clean tests and fresh
+LCOV coverage, then changes one covered arithmetic/comparison/boolean expression.
+Plain code picks the expression; a test failure must catch it without a compile
+error or timeout. A missed mutation is a failed check, not a model's opinion.
+The clone, coverage, caches and mutation are removed afterwards; the target's
+files and Git worktree registrations are left alone. Nothing is installed.
+
+The same command reports Tirion installation (`--version`), GitHub login and
+repository access, and SonarQube token/project read access. It does not spend a
+model turn or prove the provider's quota, scanner availability or push permission.
+Every failed check prints a plain sentence with a fix and exits nonzero.
+Keep credentials in the environment or the tools' own login stores, never settings.
+
 ## Hunt one file
 
 The committed `nightproof.config.json` targets `../nightproof-hono`. Install the

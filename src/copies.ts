@@ -39,7 +39,7 @@ async function discard(target: string, path: string, worktrees: string[]): Promi
 
 /** Link external packages, but resolve every workspace dependency against the copy.
  * node_modules overlays contain links only, never copied third-party source. */
-export async function linkDependencies(target: string, copy: string): Promise<void> {
+export async function linkDependencies(target: string, copy: string, settings: { overlay?: boolean } = {}): Promise<void> {
   const source = await realpath(target);
   const { stdout } = await run("git", ["-C", copy, "ls-files", "-z", "--", "package.json", "**/package.json"], options);
   const packages = stdout.split("\0").filter(Boolean).map(file => dirname(file));
@@ -55,6 +55,9 @@ export async function linkDependencies(target: string, copy: string): Promise<vo
     await mkdir(to, { recursive: true });
     for (const entry of await readdir(from, { withFileTypes: true })) {
       const original = join(from, entry.name), destination = join(to, entry.name);
+      if ([".vite", ".vite-temp", ".vitest", ".vitest-cache", ".cache"].includes(entry.name)) {
+        await mkdir(destination, { recursive: true }); continue;
+      }
       // Descend only through dependency containers, not the installed package source.
       const next = level === "store" ? "virtual" : level === "virtual" && entry.name === "node_modules" ? "modules"
         : level === "modules" && entry.name === ".pnpm" ? "store"
@@ -71,7 +74,7 @@ export async function linkDependencies(target: string, copy: string): Promise<vo
     const from = resolve(source, root, "node_modules"), to = resolve(copy, root, "node_modules");
     try { await lstat(from); }
     catch (error) { if (hasCode(error, "ENOENT")) continue; throw error; }
-    if (workspace) await overlay(from, to, "modules");
+    if (workspace || settings.overlay) await overlay(from, to, "modules");
     else await link(from, to);
   }
 }

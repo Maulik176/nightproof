@@ -2,6 +2,8 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConfigError, loadConfig, projectStateRoot } from "./config.ts";
 import { report } from "./agents/reporter.ts";
+import { checkProject, type CheckResult } from "./check.ts";
+import { ProjectError } from "./project.ts";
 import { sweepCopies } from "./copies.ts";
 import { captureReceived } from "./agents/writer.ts";
 import { close } from "./flows/close.ts";
@@ -18,7 +20,7 @@ import { openIssues } from "./sonar/next-gap.ts";
 import { startShift, status } from "./shift.ts";
 import { requirePower, ShiftError } from "./night.ts";
 
-const usage = "Usage: node src/cli.ts start --night <name> [--until HH:MM] [--files a,b] | status | hunt <file> [--bugs <positive integer>] | close <gap key> [--night <name>] | publish <file> [--night <name>] | rank [--top 10] | list | report --night <name> (all commands accept --config <file>)";
+const usage = "Usage: node src/cli.ts start --night <name> [--until HH:MM] [--files a,b] | status | hunt <file> [--bugs <positive integer>] | close <gap key> [--night <name>] | publish <file> [--night <name>] | rank [--top 10] | list | report --night <name> | check (all commands accept --config <file>)";
 export function parseHuntArgs(args: string[]): { file: string; count?: number } {
   const [command, file, flag, value] = args;
   if (command !== "hunt" || !file || file.startsWith("-") || ![2, 4].includes(args.length)
@@ -67,6 +69,14 @@ async function runSonarCommand(args: string[], settings?: string): Promise<void>
   } finally { await log.close(); }
 }
 
+export function printCheck(result: CheckResult): void {
+  const state = (ready: boolean) => ready ? "ready" : "not ready";
+  console.log(`Clean tests: ${state(result.proof.tests)}; coverage: ${state(result.proof.coverage)}; planted bug caught: ${state(result.proof.mutation)}.`);
+  console.log(`Tirion: ${state(result.ready.tirion)}; GitHub: ${state(result.ready.github)}; SonarQube: ${state(result.ready.sonarqube)}.`);
+  for (const sentence of result.problems) console.log(sentence);
+  if (!result.ok) process.exitCode = 1;
+}
+
 export async function runCli(args: string[]): Promise<void> {
   let settings: string | undefined;
   const selected: string[] = [];
@@ -77,6 +87,10 @@ export async function runCli(args: string[]): Promise<void> {
     settings = value;
   }
   args = selected;
+  if (args[0] === "check") {
+    if (args.length !== 1) throw new Error(usage);
+    printCheck(await checkProject(await loadConfig(settings))); return;
+  }
   if (args[0] === "status" && args.length === 1) {
     const root = settings === undefined ? resolve("runs") : projectStateRoot(await loadConfig(settings), settings);
     console.log(await status(root)); return;
@@ -140,7 +154,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   try { await runCli(args); }
   catch (error) {
     // Only our fixed SonarQube diagnostics are safe to show; dependency output stays private.
-    console.error(error instanceof SonarError || error instanceof ShiftError || error instanceof ConfigError ? errorDetails(error).message
+    console.error(error instanceof SonarError || error instanceof ShiftError || error instanceof ConfigError || error instanceof ProjectError ? errorDetails(error).message
       : "Command could not finish. Check the configuration and the night log. " + usage);
     process.exitCode = 1;
   }

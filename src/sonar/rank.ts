@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { NightproofConfig } from "../config.ts";
 import { safeWriteFile } from "../files.ts";
+import { sourceFiles } from "../project.ts";
 import { sonarClient, type Component, type SonarClient } from "./client.ts";
 
 export function rankComponents(components: Component[], changed = new Set<string>()) {
@@ -37,7 +38,9 @@ export async function rankFiles(config: NightproofConfig, nightDir: string, clie
     for (const file of diff.stdout.split("\0").filter(Boolean)) changed.add(file);
     break;
   }
-  const files = rankComponents(await client.components(), changed);
+  const ranked = rankComponents(await client.components(), changed);
+  const allowed = config.target.sources && new Set(sourceFiles(ranked.map(row => row.file), config.target.sources));
+  const files = allowed ? ranked.filter(row => allowed.has(row.file)) : ranked;
   await safeWriteFile(join(nightDir, "rank.json"), JSON.stringify({ projectKey: config.sonarqube.projectKey, folder: config.target.folder, head, files }, null, 2));
   return files;
 }

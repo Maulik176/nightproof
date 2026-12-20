@@ -10,6 +10,7 @@ import type { NightproofConfig } from "./config.ts";
 import { readOptional, safeWriteFile } from "./files.ts";
 import { readGaps, saveGaps } from "./sonar/gap-report.ts";
 import { rankFiles } from "./sonar/rank.ts";
+import { sourceFiles } from "./project.ts";
 
 const exec = promisify(execFile);
 export class ShiftError extends Error {}
@@ -156,6 +157,7 @@ export async function prepareNight(config: NightproofConfig, dir: string, until:
     await log.append({ event: "rank.offline", message: "Ranking unavailable; using the saved or local file order." });
   }
   if (selected) files = [...new Set([...files.filter(f => selected.includes(f)), ...selected])];
+  if (config.target.sources) files = sourceFiles(files, config.target.sources);
   const plan = { end, files, rounds: config.maxRounds, folder, projectKey, carried: [...gaps.keys()] };
   await safeWriteFile(path, JSON.stringify(plan));
   return plan;

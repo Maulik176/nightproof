@@ -4,6 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { localDateName, main, parseHuntArgs, runCli } from "../src/cli.ts";
 import { loadConfig } from "../src/config.ts";
 import { report } from "../src/agents/reporter.ts";
+import { checkProject } from "../src/check.ts";
+vi.mock("../src/check.ts", () => ({ checkProject: vi.fn() }));
 vi.mock("../src/agents/reporter.ts", () => ({ report: vi.fn() }));
 import { sweepCopies } from "../src/copies.ts";
 import { close } from "../src/flows/close.ts";
@@ -64,6 +66,17 @@ it("starts a named shift and reads status without starting another", async () =>
   expect(startShift).toHaveBeenCalledWith(expect.anything(), resolve("runs/night-1"), "08:30", ["a", "b"]);
   await runCli(["status"]); expect(status).toHaveBeenCalledWith(resolve("runs"));
   for (const args of [["--night", ".."], ["--oops", "1"], ["--files", "a,"], ["--night", "a", "--night", "b"]]) await expect(runCli(["start", ...args])).rejects.toThrow("Usage");
+});
+it("checks a selected project and prints one actionable sentence per problem", async () => {
+  vi.mocked(checkProject).mockResolvedValue({ ok: false, problems: ["Clean tests failed; fix the tests."],
+    proof: { tests: false, coverage: false, mutation: false }, ready: { tirion: true, github: false, sonarqube: false } });
+  await runCli(["check", "--config", "sample.json"]);
+  expect(checkProject).toHaveBeenCalledWith(await loadConfig("sample.json"));
+  expect(console.log).toHaveBeenCalledWith("Clean tests failed; fix the tests.");
+  expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Tirion: ready"));
+  expect(process.exitCode).toBe(1);
+  expect(openLog).not.toHaveBeenCalled();
+  await expect(runCli(["check", "extra"])).rejects.toThrow("Usage");
 });
 it("selects settings for every command and isolates nights, memory and status across projects", async () => {
   await runCli(["hunt", "price.js", "--config", "alpha.json"]);
