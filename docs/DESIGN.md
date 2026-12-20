@@ -190,6 +190,8 @@ The target has its own SonarQube Cloud project. Gate: a custom gate, *Nightproof
 
 Both scan paths disable the scanner engine's optional project analysis cache with `sonar.sensor.cache.project.enable=false`, so a slow remote cache download cannot consume the deadline. This changes only caching, never rules, scope or the quality gate; the five-minute scanner limit stays in place.
 
+On scanner failure or timeout, keep the last 200 lines of combined stdout/stderr in `runs/<night>/scanner-failures/<time>.log` (under the selected state root with explicit settings). Redact token values before retaining the tail, never dump environment variables, and name the saved file in a `sonar.scanner.failed` log event. Timestamped names include a unique suffix so concurrent or repeated failures do not overwrite evidence. Saving the diagnostic or logging its path must never hide the original scan error. Successful scans save no failure log.
+
 | Need | Call |
 |---|---|
 | Rank files | `GET api/measures/component_tree` with `qualifiers=FIL`, `strategy=leaves` and the metrics `ncloc`, `cognitive_complexity`, `uncovered_lines`, `security_hotspots` |
