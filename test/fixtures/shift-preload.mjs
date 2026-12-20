@@ -1,5 +1,9 @@
 // Loaded only in the disposable CLI child, never in production or the target suite.
 import fs from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+const execute = promisify(execFile);
+import './scanner-preload.mjs';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { publishFetch } from './publish-api.mjs';
@@ -25,6 +29,15 @@ const append = fs.appendFile;
 fs.appendFile = async function(path, data, ...rest) {
   if (String(path).endsWith('/log.jsonl') && data.trim()) {
     const e = JSON.parse(data);
+    if (e.event === 'job.started') {
+      for (const pid of JSON.parse(process.env.PLUG_PREVIOUS_PIDS || '[]')) {
+        const { stdout } = await execute('ps', ['-o', 'stat=', '-p', String(pid)]).catch(error => {
+          if (error.code === 1) return { stdout: '' };
+          throw error;
+        });
+        if (stdout.trim() && !stdout.trim().startsWith('Z')) throw Error('New work began before the leftover scanner stopped');
+      }
+    }
     if (process.env.PLUG_RECOVERY && e.event === 'log.recovery') {
       await append(path, data.slice(0, 1 + Math.floor(Math.random() * (data.length - 3))));
       process.send('recovering');

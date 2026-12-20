@@ -32,6 +32,8 @@ export const breakerAgent: AgentSpec = {
   instructions: "Suggest realistic bugs, not verdicts. Return only the requested JSON answer.",
 };
 
+class EmptyBreakerAnswer extends Error {}
+
 /** Refuse absolute paths, traversal and symlinks that leave the disposable checkout. */
 export async function sourcePath(copy: string, file: string): Promise<string> {
   if (!file || isAbsolute(file) || file.split(/[\\/]/).includes("..")) throw new Error("Expected a relative source file inside the copy");
@@ -79,7 +81,7 @@ export function parseBugs(answer: string, file: string, source: string, count: n
     const index = source.indexOf(original);
     bugs.push({ id, file, line: index < 0 ? 0 : source.slice(0, index).split("\n").length, original, replacement, userSees, round });
   }
-  if (!bugs.length) throw new Error("Breaker returned no structurally valid bugs");
+  if (!bugs.length) throw new EmptyBreakerAnswer("Breaker returned no structurally valid bugs");
   return bugs;
 }
 
@@ -117,6 +119,10 @@ export function createBreakerBrain(options: BreakerOptions): TirionBrain {
         let bugs: Bug[];
         try {
           bugs = parseBugs(response.content, file, source, count, round, (reason, index) => dropped.push({ reason, index }));
+        } catch (error) {
+          if (error instanceof EmptyBreakerAnswer) await log.append({ event: "breaker.empty", agent: "breaker", workItem: `hunt:${file}:r${round}`,
+            message: `Breaker returned no usable bugs for ${file}.`, data: { file, round } });
+          throw error;
         } finally {
           for (const { reason, index } of dropped) {
             await log.append({ event: "breaker.bug-dropped", agent: "breaker", workItem: file,

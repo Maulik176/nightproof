@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { SqliteMemoryStore } from "@future-agi/omega-core";
+import { writerFeedback } from "./errors.ts";
 import type { RunLog } from "./log.ts";
 
 interface BreakerBug {
@@ -66,13 +67,13 @@ export async function openMemory(
     async recallWriter(file: string): Promise<string[]> {
       const hits = await store.search({ text: "Rejected", scopes: ["agent"], agentId: "writer", tags: [`file:${file}`], limit: 10 });
       await log.append({ event: "memory.recall", agent: "writer", message: `Recalled ${hits.length} Writer records for ${file}`, data: { file, count: hits.length } });
-      return hits.map(hit => hit.record.content);
+      return hits.map(hit => writerFeedback(hit.record.content));
     },
     async rememberWriter(file: string, recordKey: string, reason: string, evidence: string) {
       const write = pendingWrite.then(async () => {
         const exists = (await store.list("agent")).some(r => r.agentId === "writer" && r.metadata?.recordKey === recordKey);
         if (!exists) await store.put({ scope: "agent", agentId: "writer", tags: [`file:${file}`, "rejected"], importance: 0.5,
-          metadata: { recordKey }, content: `Rejected: ${reason}\nEvidence: ${evidence.replace(/\s+/g, " ").slice(0, 360)}` });
+          metadata: { recordKey }, content: `Rejected: ${writerFeedback(reason)}\nEvidence: ${writerFeedback(evidence).replace(/\s+/g, " ").slice(0, 360)}` });
         const count = exists ? 0 : 1;
         await log.append({ event: "memory.write", agent: "writer", message: `Remembered ${count} Writer rejections for ${file}`, data: { file, count } });
       });

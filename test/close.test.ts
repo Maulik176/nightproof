@@ -81,6 +81,23 @@ it("discards an unanswered copy, then replays an answered Writer before its chec
   expect(calls).toHaveLength(2);
   expect(calls[0].copy).not.toBe(calls[1].copy);
 }, 30_000);
+it("sends useful, copy-free rejection evidence and keeps Writer inside its checkout", async () => {
+  const f = await setup([edit(weak), edit(good)]);
+  expect((await close(f)).state).toBe("proven");
+  const calls = await f.calls(), memory = await f.memory.recallWriter(gap.file);
+  for (const text of [calls[1].prompt, ...memory]) {
+    expect(text).not.toContain("/copies/referee-");
+    expect(text).not.toContain("JSON report written to");
+    expect(text).toContain("All tests passed with the bug in place, so the new test does not detect it.");
+  }
+  for (const { prompt } of calls) {
+    expect(prompt).toContain("Stay inside this folder");
+    expect(prompt).toContain("never read files outside it, copy the project or run inline code");
+    expect(prompt).toContain("Do not simulate the bug; the Referee does that");
+    expect(prompt).toContain("Compare the original and the bug line by line");
+    expect(prompt).toContain("test an input where they give different results");
+  }
+}, 20_000);
 it("ends after three weak tests, using the stronger model only on pass three", async () => {
   const f = await setup([edit(weak), edit(weak), edit(weak)]);
   expect((await close(f)).state).toBe("gave-up");

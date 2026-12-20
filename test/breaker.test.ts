@@ -76,6 +76,18 @@ it.each([false, true])("awaits one safe log per malformed row even when all rows
     expect((await f.git("worktree", "list", "--porcelain")).stdout).not.toContain(f.nightDir);
   } finally { await brain.stop(); memory.close(); }
 });
+it("logs an empty Breaker answer as its own plain sentence", async () => {
+  const f = await fixture(); directory = f.directory;
+  const memory = await openMemory(join(directory, "memory.sqlite"), f.log);
+  const brain = createBreakerBrain({ ...f, memory, file: "price.js", count: 1, round: 1,
+    fakeBreaker: { id: "fake", supports: ["text"], async generate() { return { content: '{"bugs":[]}' }; } } });
+  try {
+    await expect(brain.generate({ agent: breakerAgent, messages: [], modalities: ["text"], tools: [] })).rejects.toThrow("no structurally valid bugs");
+    expect(f.events.find(e => e.event === "breaker.empty")).toMatchObject({
+      agent: "breaker", workItem: "hunt:price.js:r1", message: "Breaker returned no usable bugs for price.js.", data: { file: "price.js", round: 1 },
+    });
+  } finally { await brain.stop(); memory.close(); }
+});
 it("refuses source path escapes including symlinks", async () => {
   const f = await fixture(); directory = f.directory;
   for (const file of ["", "/etc/passwd", "../outside", "."]) await expect(sourcePath(f.target, file)).rejects.toThrow();

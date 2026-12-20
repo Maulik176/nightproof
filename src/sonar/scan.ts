@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import type { NightproofConfig } from "../config.ts";
 import type { HuntLog } from "../agents/breaker.ts";
-import { cleanEnvironment } from "../environment.ts";
+import { runScanner, ScannerTimedOut } from "./scanner.ts";
 import { runTests } from "../tests/vitest.ts";
 import { sonarClient, SonarError, type SonarClient } from "./client.ts";
 import { saveGaps, writeGapReport } from "./gap-report.ts";
@@ -17,24 +17,25 @@ class ProcessingFailed extends SonarError {}
 /** Each version owns a receipt outside the checkout, bound to its explicit SCM revision.
  * A restart polls that task, then binds the PR gate and issues to the scanned commit. */
 export async function scanPullRequest(config: NightproofConfig, folder: string, pullRequest: string, branch: string,
-  head: string, receipt: string, client: SonarClient) {
+  head: string, receipt: string, client: SonarClient, nightDir: string) {
   const resultPath = `${receipt}.result.json`;
   const saved = await readOptional(resultPath);
   if (saved) return JSON.parse(saved) as { status: string; issues: Awaited<ReturnType<SonarClient["testIssues"]>> };
   if (!process.env.SONAR_TOKEN) throw new SonarError("Set SONAR_TOKEN before scanning SonarQube.");
   if (await readOptional(receipt) === undefined) {
     try {
-      await execute("npx", ["-y", "@sonar/scan@5.1.0",
+      await runScanner(folder, [
         `-Dsonar.host.url=${config.sonarqube.url}`, `-Dsonar.projectKey=${config.sonarqube.projectKey}`,
         `-Dsonar.organization=${config.sonarqube.organisation}`, `-Dsonar.pullrequest.key=${pullRequest}`,
         `-Dsonar.pullrequest.branch=${branch}`, "-Dsonar.pullrequest.base=main", `-Dsonar.scm.revision=${head}`,
         "-Dsonar.qualitygate.wait=true", `-Dsonar.scanner.metadataFilePath=${receipt}`,
-        "-Dsonar.javascript.lcov.reportPaths=coverage/lcov.info", "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json"], {
-        cwd: folder, shell: false, timeout: 600_000, maxBuffer: 8 * 1024 * 1024,
-        env: { ...cleanEnvironment(), SONAR_TOKEN: process.env.SONAR_TOKEN },
-      });
+        "-Dsonar.javascript.lcov.reportPaths=coverage/lcov.info", "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json"], nightDir);
     } catch (error) {
       // The scanner exits 1 for a computed red gate too. No other scanner error is a verdict.
+      if (error instanceof ScannerTimedOut) {
+        await rm(receipt, { force: true });
+        throw error;
+      }
       const failure = error as { code?: number; stdout?: string; stderr?: string };
       if (failure.code !== 1 || !/QUALITY GATE STATUS: FAILED/.test(`${failure.stdout ?? ""}\n${failure.stderr ?? ""}`)) {
         await rm(receipt, { force: true });
@@ -117,15 +118,15 @@ export async function scanMain(config: NightproofConfig, nightDir: string, log: 
   const taskPath = join(folder, ".scannerwork", "report-task.txt");
   await rm(taskPath, { force: true });
   try {
-    await execute("npx", ["-y", "@sonar/scan@5.1.0",
+    await runScanner(folder, [
       `-Dsonar.host.url=${config.sonarqube.url}`, `-Dsonar.projectKey=${config.sonarqube.projectKey}`,
       `-Dsonar.organization=${config.sonarqube.organisation}`, "-Dsonar.branch.name=main",
       `-Dsonar.externalIssuesReportPaths=${path}`, "-Dsonar.javascript.lcov.reportPaths=coverage/lcov.info",
-      "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json"], {
-      cwd: folder, shell: false, timeout: 600_000, maxBuffer: 8 * 1024 * 1024,
-      env: { ...cleanEnvironment(), SONAR_TOKEN: process.env.SONAR_TOKEN },
-    });
-  } catch { throw new SonarError("SonarQube scanner failed or timed out; no issue keys were changed."); }
+      "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json"], nightDir);
+  } catch (error) {
+    if (error instanceof ScannerTimedOut) throw error;
+    throw new SonarError("SonarQube scanner failed; no issue keys were changed.");
+  }
   let taskId: string | undefined;
   try { taskId = /^ceTaskId=(.+)$/m.exec(await readFile(taskPath, "utf8"))?.[1].trim(); }
   catch { /* Missing task receipt is not a completed analysis. */ }

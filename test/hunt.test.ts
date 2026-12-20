@@ -9,7 +9,10 @@ import type { LogInput } from "../src/log.ts";
 import { openMemory } from "../src/memory.ts";
 import { fixture, suggestions } from "./hunt-fixture.ts";
 import { sonarClient } from "../src/sonar/client.ts";
-vi.mock("../src/sonar/client.ts", () => ({ sonarClient: vi.fn(() => ({ uncoveredLines: vi.fn(async () => [3]) })) }));
+vi.mock("../src/sonar/client.ts", async original => ({
+  ...await original<typeof import("../src/sonar/client.ts")>(),
+  sonarClient: vi.fn(() => ({ uncoveredLines: vi.fn(async () => [3]) })),
+}));
 beforeEach(() => { vi.stubEnv("SONAR_TOKEN", ""); });
 
 let directory: string;

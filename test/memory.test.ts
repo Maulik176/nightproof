@@ -40,6 +40,18 @@ describe("openMemory", () => {
     expect(await next.recallWriter("a.ts")).toEqual(["Rejected: Missing assertion\nEvidence: suite passed"]);
     expect(await next.recallWriter("b.ts")).toEqual([]);
   });
+  it("stores Writer evidence without deleted Referee paths or report chatter", async () => {
+    const memory = await start();
+    await memory.rememberWriter("a.ts", "sanitized", "Real code failed", "AssertionError: expected 2 to be 1\n at /tmp/night/copies/referee-123-456-abc/src/a.test.ts:9:3\nJSON report written to /tmp/night/copies/referee-123-456-abc/.nightproof.json\n");
+    const store = await SqliteMemoryStore.open(join(directory, "nested", "memory.sqlite"));
+    try {
+      const [record] = await store.list("agent");
+      expect(record.content).not.toContain("/copies/referee-");
+      expect(record.content).not.toContain("JSON report written to");
+      expect(record.content).toContain("AssertionError: expected 2 to be 1");
+      expect(record.content).toContain("src/a.test.ts:9:3");
+    } finally { store.close(); }
+  });
   it("creates parents, persists exact bug text and recalls it after reopening", async () => {
     const first = await start();
     await first.rememberBreaker("src/moon.ts", bug, { state: "gap" });

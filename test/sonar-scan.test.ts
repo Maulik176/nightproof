@@ -1,7 +1,8 @@
-import { execFile } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { setTimeout as realDelay } from "node:timers";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { sonarClient } from "../src/sonar/client.ts";
 import { assertCleanMain, scanMain, scanPullRequest, waitForAnalysis } from "../src/sonar/scan.ts";
@@ -13,7 +14,9 @@ vi.mock("node:timers/promises", () => ({ setTimeout: wait }));
 vi.mock("node:child_process", async importOriginal => {
   const actual = await importOriginal<typeof import("node:child_process")>();
   const mocked = vi.fn((file: string, args: string[], options: object, callback: any) => {
-    if (file === "npx") return actual.execFile(process.execPath, [fileURLToPath(new URL("./fixtures/sonar/fake-scanner.mjs", import.meta.url)), ...args], options, callback);
+    if (file === process.execPath && args[0].endsWith("/@sonar/scan/bin/sonar-scanner.js")) {
+      return actual.execFile(process.execPath, [fileURLToPath(new URL("./fixtures/sonar/fake-scanner.mjs", import.meta.url)), ...args.slice(1)], options, callback);
+    }
     return actual.execFile(file, args, options, callback);
   });
   const { promisify } = await import("node:util");
@@ -21,8 +24,16 @@ vi.mock("node:child_process", async importOriginal => {
     new Promise((resolve, reject) => mocked(file, args, options, (error: Error | null, stdout: string, stderr: string) => {
       if (error) reject(error); else resolve({ stdout, stderr });
     })) });
-  return { ...actual, execFile: mocked };
+  const scannerSpawn = vi.fn((file: string, args: string[], options: object) => {
+    if (file === process.execPath && args[1] === "--scanner-child") {
+      args = [...args];
+      args[2] = fileURLToPath(new URL("./fixtures/sonar/fake-scanner.mjs", import.meta.url));
+    }
+    return actual.spawn(file, args, options);
+  });
+  return { ...actual, execFile: mocked, spawn: scannerSpawn };
 });
+const pause = realDelay;
 let f: Awaited<ReturnType<typeof fixture>>;
 const fetcher = vi.fn<typeof fetch>();
 const client = () => sonarClient(f.config.sonarqube, { fetch: fetcher });
@@ -53,16 +64,62 @@ it("runs fresh full-suite coverage, invokes the pinned scanner without a shell, 
   const gaps = await scanMain(f.config, f.nightDir, f.log, client());
   expect(gaps[0]).toMatchObject({ key: "gap-abc", sonarIssue: "issue-a", state: "not-reached" });
   expect(await readGaps(f.nightDir)).toEqual(gaps);
-  const [scanner] = vi.mocked(execFile).mock.calls.filter(call => call[0] === "npx");
-  expect(scanner[1]).toEqual(expect.arrayContaining(["-y", "@sonar/scan@5.1.0", "-Dsonar.branch.name=main",
+  const [scanner] = vi.mocked(spawn).mock.calls.filter(call => call[0] === process.execPath && call[1]?.[1] === "--scanner-child");
+  expect(scanner[1][2]).toBe(fileURLToPath(new URL("../node_modules/@sonar/scan/bin/sonar-scanner.js", import.meta.url)));
+  expect(scanner[1]).toEqual(expect.arrayContaining(["-Dsonar.branch.name=main",
     "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json", "-Dsonar.javascript.lcov.reportPaths=coverage/lcov.info",
     expect.stringContaining("-Dsonar.externalIssuesReportPaths=")]));
-  expect(scanner[2]).toMatchObject({ cwd: f.target, shell: false, env: { SONAR_TOKEN: "synthetic-private-token" } });
+  expect(scanner[2]).toMatchObject({ cwd: f.target, shell: false, detached: true, env: { SONAR_TOKEN: "synthetic-private-token" } });
+  expect(vi.mocked(execFile).mock.calls.some(call => call[0] === "npx")).toBe(false);
   const invocation = JSON.parse(await readFile(join(f.target, ".scannerwork/invocation.json"), "utf8"));
   expect(invocation).toMatchObject({ hasSonarToken: true, hasGitHubToken: false });
   expect(JSON.stringify(invocation)).not.toContain("synthetic-private-token");
   expect(JSON.stringify(f.events)).not.toContain("synthetic-private-token");
   expect((fetcher.mock.calls[0][0] as URL).searchParams.get("id")).toBe("task-fixture");
+});
+it("ignores a hanging npx on PATH for both main and pull request scans", async () => {
+  const bins = join(f.directory, "bin"), marker = join(f.directory, "npx-called");
+  await mkdir(bins);
+  await writeFile(join(bins, "npx"), `#!${process.execPath}\nimport { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, 'called');\nsetInterval(() => {}, 1000);\n`);
+  await chmod(join(bins, "npx"), 0o700);
+  vi.stubEnv("PATH", `${bins}:${process.env.PATH}`);
+  await scanMain(f.config, f.nightDir, f.log, client());
+  const { api, scan, receipt } = await savedPullRequest();
+  await rm(receipt);
+  expect(await scan()).toMatchObject({ status: "OK" });
+  expect(api.task).toHaveBeenCalled();
+  expect(vi.mocked(spawn).mock.calls.filter(call => call[0] === process.execPath && call[1]?.[1] === "--scanner-child")).toHaveLength(2);
+  await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+});
+it.each(["main", "pull request"])("stops a hanging %s scanner and its child at five minutes", async kind => {
+  vi.stubEnv("FAKE_SCANNER", "hang");
+  const { scan, receipt } = await savedPullRequest();
+  await rm(receipt);
+  const timeout = globalThis.setTimeout;
+  const timer = vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms: number) => timeout(callback, ms === 300_000 ? 500 : ms)) as typeof setTimeout);
+  const kills = vi.spyOn(process, "kill");
+  const scanning = kind === "main" ? scanMain(f.config, f.nightDir, f.log, client()) : scan();
+  const rejected = expect(scanning).rejects.toThrow("SonarQube scanner timed out after five minutes");
+  const pidsPath = join(f.target, ".scannerwork/pids.json");
+  let pids: number[] | undefined;
+  for (let i = 0; i < 200 && !pids; i++) {
+    pids = await readFile(pidsPath, "utf8").then(JSON.parse).catch(() => undefined);
+    if (!pids) await new Promise(done => pause(done, 10));
+  }
+  expect(pids).toHaveLength(2);
+  for (const pid of pids!) expect(() => process.kill(pid, 0)).not.toThrow();
+  await rejected;
+  expect(kills).toHaveBeenCalledWith(-pids![0], "SIGKILL");
+  kills.mockRestore();
+  expect(timer).toHaveBeenCalledWith(expect.any(Function), 300_000);
+  timer.mockRestore();
+  for (const pid of pids!) {
+    const { stdout } = await new Promise<{ stdout: string }>((resolve, reject) => execFile("ps", ["-o", "stat=", "-p", String(pid)], (error, stdout) => {
+      if (error && error.code !== 1) reject(error); else resolve({ stdout });
+    }));
+    expect(stdout.trim() === "" || stdout.trim().startsWith("Z")).toBe(true);
+  }
+  expect(fetcher).not.toHaveBeenCalled();
 });
 it.each(["feature", "detached", "dirty", "untracked"])("refuses a %s target before coverage or scanner execution", async mode => {
   if (mode === "feature") await f.git("switch", "-c", "feature");
@@ -121,7 +178,7 @@ async function savedPullRequest() {
   api.pullRequests = vi.fn(async () => answers.pullRequests);
   api.gate = vi.fn(async () => ({ projectStatus: answers.projectStatus }));
   api.testIssues = vi.fn(async () => answers.issues.issues);
-  const scan = () => scanPullRequest(f.config, f.target, "7", "nightproof/night", "scanned-head", receipt, api);
+  const scan = () => scanPullRequest(f.config, f.target, "7", "nightproof/night", "scanned-head", receipt, api, f.nightDir);
   vi.useFakeTimers({ toFake: ["Date"] });
   wait.mockImplementation(async ms => { vi.setSystemTime(Date.now() + ms); });
   return { api, scan, receipt, answers };

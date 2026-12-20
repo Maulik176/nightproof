@@ -12,6 +12,17 @@ import { readGaps, saveGaps, type Gap } from "../src/sonar/gap-report.ts";
 import { fixture, suggestions } from "./hunt-fixture.ts";
 import * as tests from "../src/tests/vitest.ts";
 
+vi.mock("node:child_process", async original => {
+  const actual = await original<typeof import("node:child_process")>();
+  const mocked = (file: string, args: string[], options: object) => {
+    if (file === process.execPath && args[1] === "--scanner-child") {
+      args = [...args];
+      args[2] = fileURLToPath(new URL("./fixtures/publish-tools.mjs", import.meta.url));
+    }
+    return actual.spawn(file, args, options);
+  };
+  return { ...actual, spawn: mocked };
+});
 const commands = vi.hoisted(() => ({ calls: [] as { command: string; args: string[]; timeout?: number }[], fail: "" }));
 vi.mock("node:util", async original => {
   const util = await original<typeof import("node:util")>();
@@ -59,7 +70,7 @@ async function setup(verdicts = ["OK"], secondGap = false) {
   await mkdir(bins);
   await copyFile(new URL("./fixtures/publish-tools.mjs", import.meta.url), tools);
   await chmod(tools, 0o700);
-  for (const name of ["gh", "npx"]) await symlink(tools, join(bins, name));
+  for (const name of ["gh"]) await symlink(tools, join(bins, name));
   const planPath = join(f.directory, "publish-plan.json");
   await writeFile(planPath, JSON.stringify({ verdicts, gh: [], scans: [], api: [], tags: {}, comments: {} }));
   vi.stubEnv("PUBLISH_PLAN", planPath);

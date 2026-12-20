@@ -18,6 +18,7 @@ import { openMemory } from "./memory.ts";
 import { hasConnection, lockNight, preflight, prepareNight, publishedGaps, ShiftError, sweepTemps, type Plan } from "./night.ts";
 import { collectGaps, readGaps, saveGaps, type Gap } from "./sonar/gap-report.ts";
 import { scanMain } from "./sonar/scan.ts";
+import { sweepScanners } from "./sonar/scanner.ts";
 import { stopRunningTests, testClock } from "./tests/vitest.ts";
 
 export async function startShift(config: NightproofConfig, nightDir: string, until: string, files?: string[], print = console.log) {
@@ -42,6 +43,8 @@ export async function startShift(config: NightproofConfig, nightDir: string, unt
     });
     dispose = installTirionShutdown([], log, stopRunningTests);
     if (lock.stale) await log.append({ event: "lock.stale", message: "Took over the stopped shift's lock." });
+    const scanners = await sweepScanners(nightDir);
+    if (scanners) await log.append({ event: "sonar.swept", message: `Stopped ${scanners} leftover scanner process groups.`, data: { count: scanners } });
     const stopped = await sweepCopies(config.target.folder, nightDir, captureReceived);
     await sweepTemps(nightDir);
     queue = createWorkQueue({ filePath: join(nightDir, "queue.jsonl"), leaseVisibilityMs: 120_000 });
@@ -185,7 +188,7 @@ export async function workNight(queue: WorkQueue, plan: Plan, night: string, gap
         await note("job.wait", delay + now() >= plan.end ? "The plan resets after closing; ending the shift." : `Waiting ${Math.ceil(delay / 60_000)} minutes for the plan to reset.`);
       } else {
         const remote = ["list", "publish"].includes(item.kind);
-        const delay = (remote ? 600_000 : 1000) * 2 ** item.attempts;
+        const delay = remote && item.attempts === 0 ? 60_000 : (remote ? 600_000 : 1000) * 2 ** item.attempts;
         const reason = errorDetails(error).message;
         const next = queue.fail(leaseId, reason, { retryInMs: delay, retryable: item.attempts < 3 });
         await note(terminal(next) ? "job.failed" : "job.wait", `${workItem}: ${reason}. ${terminal(next) ? "Gave up" : `Trying again in ${delay / 1000} seconds`}.`);

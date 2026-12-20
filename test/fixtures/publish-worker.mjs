@@ -1,3 +1,4 @@
+import './scanner-preload.mjs';
 import { appendFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { publish } from '../../src/flows/publish.ts';

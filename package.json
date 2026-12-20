@@ -13,10 +13,10 @@
   },
   "dependencies": {
     "@future-agi/omega-core": "1.4.0",
+    "@sonar/scan": "5.1.0",
     "typescript": "6.0.3"
   },
   "devDependencies": {
-    "@sonar/scan": "5.1.0",
     "@types/node": "22.20.8",
     "@vitest/coverage-v8": "5.1.2",
     "vitest": "5.1.2"
