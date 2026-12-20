@@ -167,6 +167,7 @@ function screen(events: LogEvent[], config?: NightproofConfig, gaps: Gap[] = [],
   const pr = pullRequest(events, config?.target.repository), empty = emptyFiles(events);
   const bugs = summary?.gaps.filter(g => g.state === "might-be-a-bug") ?? [];
   const count = bugCounter(); events.forEach(count);
+  const counted = events.some(e => e.event === "bug.checked" || e.event === "bug.resumed") || summary?.files !== undefined;
   const skips = [...(config?.tests.skippedProjects ?? []).map(p => p.name), ...config?.tests.excludedFiles ?? []];
   const catches = cards.slice(0, 3).map(({ gap }) => {
     const sentence = gap.userSees.split(/(?<=[.!?])\s/)[0];
@@ -180,7 +181,7 @@ function screen(events: LogEvent[], config?: NightproofConfig, gaps: Gap[] = [],
     ...(bugs.length ? [`- Might be a real bug: ${bugs.map(g => review(g, gaps)).join("; ")}`] : []),
     ...(empty.length ? [`- Needs a person: Breaker returned no usable bugs for ${empty.map(plain).join(", ")}.`] : []),
     "", "## The night", ...timeLines(events),
-    `- ${events.length ? count() : "Bug counts unknown"}${skips.length ? " by the tests that ran" : ""}.`,
+    `- ${counted ? count() : "Bug counts unknown"}${skips.length && counted ? " by the tests that ran" : ""}.`,
     `- Tests: ${closed?.length ?? "unknown"} proven, ${published ?? "unknown"} published${extra.length ? ` (${extra.join(", ")})` : ""}. SonarQube gate ${gateStatus(events)}.`,
     "", "## Best catches", ...(catches.length ? catches : ["- No proven catch with recorded details."]),
     "", "## What went wrong", ...setbacks(events, summary),
@@ -226,6 +227,7 @@ async function makeCard(dir: string, output: string, gap: Gap, row: Row, events:
   return { gap, body: [
     `#### ${location(gap)} · ${plain(gap.key)} · SonarQube: ${plain(gap.sonarIssue ?? undefined)}`,
     `- **Bug:** ${plain(gap.userSees)}`,
+    `- **Test:** ${plain(proof?.title)} · ${plain(proof?.testFile)}`,
     `- **Why this test:** ${plain(writer?.answer?.reason ?? proof?.reason)}`,
     `- **Proof:** ${result}. ${row.published ? "Published after the gate passed." : "Publication not confirmed."}`,
     `- **Trail:** ${trail.join("; ") || "unknown"}. Local trace: traces/${name}`, "",

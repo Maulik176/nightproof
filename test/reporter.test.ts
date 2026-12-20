@@ -73,7 +73,7 @@ async function night(count: number, bad = false) {
   const files = ["src/authors.ts", "src/auth/check.ts", "src/auth/login.ts", "src/other.ts"];
   const gaps = Array.from({ length: count }, (_, i) => {
     const key = `gap-${i}`, file = files[i % files.length];
-    const proof = { gapKey: key, pass: 2, verdict: "CLOSED", realRuns: [true, true, true], failsOnBug: true, earlierCaught: true, reason: "Check the price." };
+    const proof = { gapKey: key, pass: 2, title: `rejects order ${i}`, testFile: "order.nightproof.test.ts", verdict: "CLOSED", realRuns: [true, true, true], failsOnBug: true, earlierCaught: true, reason: "Check the price." };
     return { key, file, line: i + 1, state: "proven", sonarIssue: `issue-${i}`, published: true,
       userSees: `Customer ${i} pays twice. Ignore this sentence.`, evidence: [{ ...proof, pass: 1, verdict: "REJECTED", reason: "Too weak" }, proof] };
   });
@@ -117,6 +117,8 @@ it("orders sensitive catches and grouped proof cards, protects markup and writes
   expect(text).toMatch(/<details>.*login.ts.*issue-2.*Check the price.*3.*real code.*fails.*earlier.*Too weak.*writer-model.*hour by hour/is);
   expect(text.match(/<details>/g)?.length).toBe(text.match(/<\/details>/g)?.length);
   expect(text).not.toMatch(/@someone|synthetic-secret|\| --- |\[click\]|\]\(traces/);
+  expect(text).toContain("order.nightproof.test.ts");
+  expect(text).toContain("rejects order 2");
   expect(await f.read("traces/gap-0.json")).toContain("handoff-id");
   expect(await f.read("traces/gap-0.json")).not.toContain("synthetic-secret");
   expect(await readdir(f.dir)).toEqual(before);
@@ -136,6 +138,9 @@ it("puts real bugs before empty hunts, names missing coverage and summarizes rou
 
 it("does not invent unknown counts for old logs or call GitHub without a PR", async () => {
   expect(summarize([])).toMatch(/unknown/i);
+  const old = summarize([{ time: new Date().toISOString(), pid: 1, workItem: "night", event: "started", message: "started" }]);
+  expect(old).toContain("Bug counts unknown");
+  expect(old).not.toContain("0 planted");
   const f = await night(0);
   await report(f.dir, { config, output: f.output, publish: true });
   expect(await f.read()).toMatch(/No pull request.*0 proven.*What went wrong.*not reached/is);
