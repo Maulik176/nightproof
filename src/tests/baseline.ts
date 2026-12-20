@@ -25,7 +25,7 @@ export async function selectBaseline(copy: string, tool: TestTool, options: Tool
       const rows = adapter.readRunReport(await readFile(join(copy, report), "utf8").catch(() => undefined), copy);
       for (const file of rows?.passed ?? []) passing.add(file);
       for (const file of rows?.failed ?? []) failing.add(file);
-      diagnostic += run.output;
+      diagnostic += run.output + (rows?.diagnostic ?? "");
       const brokenRuntime = /(?:error during close|browserType\.launch:|Unhandled Error)/i.test(run.output);
       runtimeBlocked ||= brokenRuntime;
       passed ||= run.state === "passed" && !brokenRuntime;
@@ -33,8 +33,8 @@ export async function selectBaseline(copy: string, tool: TestTool, options: Tool
     }
     if (!passed && (runtimeBlocked || !passing.size)) {
       if (name === undefined) throw new ProjectError("Clean test files could not run; fix the test configuration and dependencies before running init.");
-      let why = "its clean tests or required local runtime could not run here";
-      if (/Executable (?:doesn't|does not) exist|browser.*not installed/i.test(diagnostic)) why = "its browser executable is not installed";
+      let why = failing.size ? "all of its clean test files failed" : "its test command failed before any tests could pass";
+      if (/Executable (?:doesn't|does not) exist|browser.*not installed|Could not find Chrome/i.test(diagnostic)) why = "its browser executable is not installed";
       else if (/Cannot find (?:module|package)|Failed to (?:load|resolve).*dist|ENOENT.*dist/i.test(diagnostic)) why = "a required package or built file is missing";
       else if (/EPERM|EACCES|operation not permitted|permission denied/i.test(diagnostic)) why = "its runtime was refused access to a required local resource";
       else if (/ECONNREFUSED|Failed to start|fetch failed|workerd/i.test(diagnostic)) why = "its required runtime or service could not start";

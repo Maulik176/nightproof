@@ -71,16 +71,20 @@ export function testTool(name: TestTool = "vitest") {
       if (!Array.isArray(rows)) throw new Error("Invalid file discovery report");
       return [...new Set<string>(rows.map(row => relative(copy, resolve(copy, row.file))))];
     },
-    readRunReport(json: string | undefined, copy: string): { passed: string[]; failed: string[] } | undefined {
+    readRunReport(json: string | undefined, copy: string): { passed: string[]; failed: string[]; diagnostic: string } | undefined {
       let rows: unknown;
       try { rows = JSON.parse(json ?? "null")?.testResults; } catch { return; }
       if (!Array.isArray(rows)) return;
-      const result: { passed: string[]; failed: string[] } = { passed: [], failed: [] };
+      const result: { passed: string[]; failed: string[]; diagnostic: string } = { passed: [], failed: [], diagnostic: "" };
       for (const row of rows) {
         if (typeof row?.name !== "string" || !["passed", "failed"].includes(row.status)) continue;
         const file = relative(copy, resolve(copy, row.name));
         if (!file || file.startsWith("../") || file.includes("\\")) return;
         result[row.status as "passed" | "failed"].push(file);
+        if (row.status === "failed") {
+          const messages = Array.isArray(row.assertionResults) ? row.assertionResults.flatMap((test: Assertion) => test.failureMessages ?? []) : [];
+          result.diagnostic = (result.diagnostic + (typeof row.message === "string" ? row.message : "") + messages.filter((message: unknown) => typeof message === "string").join("\n")).slice(-32_768);
+        }
       }
       return result;
     },

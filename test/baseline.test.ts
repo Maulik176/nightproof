@@ -9,11 +9,11 @@ vi.mock("../src/tests/vitest.ts", () => ({ runTests: vi.fn() }));
 let copy: string;
 beforeEach(async () => { copy = await mkdtemp(join(tmpdir(), "nightproof-baseline-test-")); vi.mocked(runTests).mockReset(); });
 afterEach(async () => { await rm(copy, { recursive: true, force: true }); });
-function run(passed: string[], failed: string[], state: "passed" | "failed" = failed.length ? "failed" : "passed", output = "") {
+function run(passed: string[], failed: string[], state: "passed" | "failed" = failed.length ? "failed" : "passed", output = "", message = "") {
   vi.mocked(runTests).mockImplementationOnce(async () => {
     await writeFile(join(copy, ".nightproof-baseline.json"), JSON.stringify({ testResults: [
       ...passed.map(name => ({ name: join(copy, name), status: "passed" })),
-      ...failed.map(name => ({ name: join(copy, name), status: "failed" })),
+      ...failed.map(name => ({ name: join(copy, name), status: "failed", message })),
     ] }));
     return { state, ms: 1, output };
   });
@@ -63,6 +63,13 @@ it("rejects a browser startup error even when Vitest reports passed suites and e
   expect(result.projects).toEqual(["unit"]);
   expect(result.skippedProjects[0].reason).toContain("browser executable is not installed");
   expect(runTests).toHaveBeenCalledTimes(3);
+});
+it("explains a missing build from JSON diagnostics rather than the reporter's silent stdout", async () => {
+  run([], ["e2e.test.ts"], "failed", "JSON report written", "Cannot find module ./dist/product.js");
+  run([], ["e2e.test.ts"], "failed", "JSON report written", "Cannot find module ./dist/product.js");
+  run(["unit.test.ts"], []);
+  const result = await selectBaseline(copy, "vitest", {}, ["e2e", "unit"]);
+  expect(result.skippedProjects[0].reason).toContain("required package or built file is missing");
 });
 it("does not discard unrelated passing files and refuses more than five percent failures", async () => {
   run(["ok.test.ts"], ["bad.test.ts"]); run(["ok.test.ts"], ["bad.test.ts"]);
