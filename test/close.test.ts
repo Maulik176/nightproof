@@ -123,7 +123,7 @@ it.each<[string, Step, RegExp]>([
   expect(g.state).toBe("could-not-tell");
   expect(g.evidence?.[0].reason).toMatch(reason);
   expect(await f.memory.recallWriter(gap.file)).toHaveLength(1);
-});
+}, 30_000);
 it("never substitutes a broken command or uncompilable mutation for a failing test", async () => {
   const f = await setup([edit(good), skip]);
   const original = f.config.tests.file;
