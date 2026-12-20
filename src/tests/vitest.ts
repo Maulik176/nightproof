@@ -82,7 +82,7 @@ function tail(text: string): string {
 
 /** Run the target's configured command in its own process group; only a zero exit passes. */
 export async function runTests(copy: string, commands: Pick<NightproofConfig["tests"], Kind | "tool">, kind: Kind, file: string,
-  options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Result> {
+  options: { timeoutMs?: number; signal?: AbortSignal; captureOutput?: boolean } = {}): Promise<Result> {
   const clock = testClock.getStore();
   for (;;) {
     const start = Date.now(), generation = clock?.holes;
@@ -95,7 +95,7 @@ export async function runTests(copy: string, commands: Pick<NightproofConfig["te
 
 export const testClock = new AsyncLocalStorage<{ beat: number; holes: number; discard(file: string): Promise<void> }>();
 async function runOnce(copy: string, commands: Pick<NightproofConfig["tests"], Kind | "tool">, kind: Kind, file: string,
-  options: { timeoutMs?: number; signal?: AbortSignal }): Promise<Result> {
+  options: { timeoutMs?: number; signal?: AbortSignal; captureOutput?: boolean }): Promise<Result> {
   if (options.signal?.aborted) throw cancelled();
   const timeoutMs = options.timeoutMs ?? INITIAL_TEST_TIMEOUT_MS;
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2**31 - 1) throw new TestCommandError("Invalid test time limit.");
@@ -127,7 +127,7 @@ async function runOnce(copy: string, commands: Pick<NightproofConfig["tests"], K
       // Inspect complete lines before trimming: there may be hundreds of unrelated errors after ours.
       fileDiagnostic = combined.split("\n").slice(0, -1).find(line => named.test(line))?.slice(0, maxCharacters);
     }
-    output = tail(combined);
+    output = options.captureOutput ? combined.slice(-2 * 1024 * 1024) : tail(combined);
     // Retain diagnostic recognition across chunks, without growing the output buffer.
     compilerOutput = tail(compilerOutput + text).replace(/\x1b\[[0-9;]*m/g, "");
     compileError ||= testTool(commands.tool).compilationFailure(compilerOutput);

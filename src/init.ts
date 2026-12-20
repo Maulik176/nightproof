@@ -7,7 +7,7 @@ import { checkProject, type CheckResult } from "./check.ts";
 import { loadConfig, type NightproofConfig } from "./config.ts";
 import { errorDetails } from "./errors.ts";
 import { inspectProject, ProjectError, sourceFiles, withProjectCopy } from "./project.ts";
-import { detectTestTool, supportedTestTools, testTool } from "./tests/tool.ts";
+import { detectTestTool, supportedTestTools, testTool, testToolCandidates, type TestTool } from "./tests/tool.ts";
 import { runTests } from "./tests/vitest.ts";
 
 export type Ask = (field: string, sentence: string) => Promise<string>;
@@ -43,7 +43,11 @@ export async function initProject(target: string, settings = "nightproof.config.
   githubBranch?: (repository: string) => Promise<string | undefined>;
 } = {}): Promise<{ path: string; check: CheckResult }> {
   const info = await inspectProject(target), path = await outputPath(settings, info.folder), ask = options.ask ?? prompt;
-  const tool = detectTestTool(info.manifests, info.files);
+  let tool = detectTestTool(info.manifests, info.files);
+  if (!tool && testToolCandidates(info.manifests, info.files).length > 1) {
+    const selected = await ask("tests.tool", `Test tool (${supportedTestTools.join(" or ")})`);
+    if (supportedTestTools.includes(selected as TestTool)) tool = selected as TestTool;
+  }
   if (!tool) throw new ProjectError(`No supported test tool was detected; configure ${supportedTestTools.join(" or ")} before running init.`);
   const missing = async (field: string, detected: string | undefined, question: string, valid: (value: string) => boolean) => {
     const value = (detected ?? await ask(field, question)).trim();
@@ -60,9 +64,9 @@ export async function initProject(target: string, settings = "nightproof.config.
     projects = await withProjectCopy(info.folder, async copy => {
       const report = ".nightproof-projects.json";
       const commands = adapter.commands({ config: testConfig });
-      const run = await runTests(copy, { ...commands, tool, full: adapter.discoveryCommand({ config: testConfig }, report) }, "full", "");
+      const run = await runTests(copy, { ...commands, tool, full: adapter.discoveryCommand({ config: testConfig }, report) }, "full", "", { captureOutput: adapter.discoveryFromOutput });
       if (run.state !== "passed") throw new Error("Discovery failed");
-      return adapter.readProjects(await readFile(join(copy, report), "utf8"));
+      return adapter.readProjects(adapter.discoveryFromOutput ? run.output : await readFile(join(copy, report), "utf8"));
     });
   } catch { throw new ProjectError("Test projects could not be discovered; install the target dependencies and fix the test configuration before running init."); }
   const sources = sourceFiles(info.files);

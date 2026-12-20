@@ -89,6 +89,11 @@ it("keeps our type diagnostic even when it scrolls out of the output tail", asyn
     expect((await runTests(copy, config, "types", file)).fileDiagnostic).toBeUndefined();
   }
 });
+it("can retain a bounded machine-readable discovery report without trimming its first lines", async () => {
+  const result = await runTests(copy, commands(`${base} lines`), "full", "", { captureOutput: true });
+  expect(result.output).toMatch(/^line-0\n/);
+  expect(result.output).toContain("line-249");
+});
 it("runs the full command without requiring a file and waits for a zero exit", async () => {
   const result = await runTests(copy, { related: "missing", file: "missing", full: `${base} args` }, "full", "");
   expect(result.state).toBe("passed");

@@ -8,7 +8,12 @@ This file is the contract. Read it before changing anything in `src/`.
 
 Supported projects are committed JavaScript/TypeScript GitHub repositories with
 an installed root package, either single-package or npm/pnpm/Yarn node_modules
-workspaces. Vitest uses a root config spanning all packages. Yarn Plug'n'Play,
+workspaces. Vitest or Jest uses a root config spanning all packages. The small
+`tests/tool.ts` adapter owns commands, result decoding, imports, accepted helpers,
+discovery and generated extensions. Adding Jest changes no agents or shift code.
+Jest uses explicit `@jest/globals` imports, `.mjs` tests for JavaScript/CommonJS and
+`.ts`/`.tsx` for TypeScript, with VM modules enabled; a TypeScript transformer must
+already be configured in the target. Yarn Plug'n'Play,
 Bun/Deno, non-GitHub publishing and provisioning browsers/external services are
 out of scope. Coverage is LCOV at coverage/lcov.info. Commands are argument lists,
 not shell scripts. Init detects conventional root tsconfigs; complex builds and
@@ -58,7 +63,7 @@ Every gap ends in one state: `proven`, `might-be-a-bug`, `could-not-tell`, `gave
 
 ## 3. What Nightproof never does
 
-1. It never changes the project's own code. The only files it may add or change match `*.nightproof.test.ts` or `*.nightproof.test.tsx`. Before every push, plain code checks the list of changed files and refuses anything else.
+1. It never changes the project's own code. The only files it may add or change match `*.nightproof.test.ts`/`tsx` or the JavaScript module variants `js`/`jsx`/`mjs`/`cjs`. Before every push, plain code checks the list of changed files and refuses anything else.
 2. It never floods the reviewer. There is one Nightproof test file per source file, next to it, and each gap adds at most one test.
 3. It never merges into the project's main branch. A person does.
 4. It never writes a test for behaviour that looks wrong. That goes on the `might-be-a-bug` list with a quote from the comment or document it contradicts.

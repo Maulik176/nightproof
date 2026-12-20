@@ -13,9 +13,12 @@ A person reviews and approves one pull request in the morning.
 - A single package, or npm, pnpm and Yarn workspaces using **node_modules**.
   Yarn Plug'n'Play, Bun/Deno projects and non-GitHub publishing are unsupported.
   Hoisted, scoped and pnpm virtual-store workspace links stay inside each copy.
-- Vitest runs through one root configuration, which must include the workspace
-  packages and generated `*.nightproof.test.ts`/`tsx` files. Existing Vitest commands
-  and proof rules retain their behavior. Browser mode and external services are
+- Vitest and Jest run through one root configuration, which must include the
+  workspace packages and generated Nightproof tests. Vitest keeps its existing
+  `*.nightproof.test.ts`/`tsx` names and behavior. Jest uses `*.nightproof.test.mjs`
+  for JavaScript (including CommonJS source) and `ts`/`tsx` for TypeScript, with
+  explicit imports from `@jest/globals`. Jest's commands enable Node's VM modules;
+  TypeScript Jest projects must already have a working transformer configured. Browser mode and external services are
   not provisioned by Nightproof; the installed test environment must work locally.
 - Coverage must be LCOV at `coverage/lcov.info`. Type checking is optional.
   Init detects conventional root tsconfigs; complex build scripts and per-package
@@ -50,7 +53,7 @@ available for correction. Missing metadata needs an interactive terminal.
 Alternatively, copy `nightproof.config.example.json` to `nightproof.config.json`
 and fill in the values for the target project. `loadConfig()` in `src/config.ts` reads that file
 (or an explicit path) and reports all field problems in one error.
-`tests.tool` defaults to Vitest for existing settings; detected `tests.config`
+`tests.tool` is `vitest` or `jest` and defaults to Vitest for existing settings; detected `tests.config`
 and `tests.projects` document the runner setup, while the four command settings
 are the executable source of truth. A root runner config must include all desired
 workspace projects. `target.packageManager` records detection; Nightproof uses

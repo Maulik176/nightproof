@@ -1,6 +1,6 @@
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 
-export const supportedTestTools = ["vitest"] as const;
+export const supportedTestTools = ["vitest", "jest"] as const;
 export type TestTool = typeof supportedTestTools[number];
 export interface Assertion { title: string; status: string; failureMessages: string[] }
 export interface Suite { name: string; assertionResults: Assertion[]; message: string }
@@ -8,41 +8,60 @@ export interface ToolOptions { config?: string; projects?: string[] }
 interface Manifest { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> }
 
 export function detectTestTool(manifests: Manifest[], files: string[]): TestTool | undefined {
-  for (const name of supportedTestTools) {
-    if (manifests.some(pkg => Object.values(pkg.scripts ?? {}).some(command => new RegExp(`\\b${name}\\b`).test(command))
-      || pkg.dependencies?.[name] || pkg.devDependencies?.[name]) || files.some(file => file.startsWith(`${name}.config.`))) return name;
-  }
+  const scripted = supportedTestTools.filter(name => new RegExp(`\\b${name}\\b`).test(manifests[0]?.scripts?.test ?? ""));
+  if (scripted.length === 1) return scripted[0];
+  const candidates = testToolCandidates(manifests, files);
+  return candidates.length === 1 ? candidates[0] : undefined;
 }
-const flagsFor = (options: ToolOptions) => (options.config ? ` --config ${JSON.stringify(options.config)}` : "")
-  + (options.projects ?? []).map(name => ` --project ${JSON.stringify(name)}`).join("");
+export function testToolCandidates(manifests: Manifest[], files: string[]): TestTool[] {
+  return supportedTestTools.filter(name => manifests.some(pkg => pkg.dependencies?.[name] || pkg.devDependencies?.[name])
+    || files.some(file => file.startsWith(`${name}.config.`)));
+}
+const flagsFor = (options: ToolOptions, jest = false) => (options.config ? ` --config ${JSON.stringify(options.config)}` : "")
+  + (options.projects ?? []).map(name => ` ${jest ? "--selectProjects" : "--project"} ${JSON.stringify(name)}`).join("");
+
+function projects(json: string, jest: boolean): string[] {
+  const value = JSON.parse(json), rows = jest ? value.configs : value;
+  if (!Array.isArray(rows)) throw new Error("Invalid test discovery report");
+  const names = rows.map(row => {
+    if (!jest) return row.projectName;
+    const name = row.displayName?.name ?? row.displayName;
+    if (typeof name === "string") return name;
+    return rows.length > 1 && typeof row.rootDir === "string" && typeof value.globalConfig?.rootDir === "string"
+      ? relative(value.globalConfig.rootDir, row.rootDir) || "." : undefined;
+  });
+  return [...new Set<string>(names.filter(name => typeof name === "string" && name))];
+}
 
 /** The process runner and agents know this contract, not any runner's flags or JSON. */
-export function testTool(_name: TestTool = "vitest") {
+export function testTool(name: TestTool = "vitest") {
+  const jest = name === "jest";
+  const executable = "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand";
   return {
-    name: "vitest",
-    title: "Vitest",
-    imports: "vitest",
-    helpers: ["it", "test", "describe", "expect", "vi", "beforeEach", "afterEach", "beforeAll", "afterAll"],
-    extension: (file: string) => file.endsWith("x") ? "tsx" : "ts",
+    name,
+    title: jest ? "Jest" : "Vitest",
+    imports: jest ? "@jest/globals" : "vitest",
+    helpers: ["it", "test", "describe", "expect", jest ? "jest" : "vi", "beforeEach", "afterEach", "beforeAll", "afterAll"],
+    // ESM .mjs gives plain JS (including CommonJS targets) explicit imports without a Babel dependency.
+    extension: (file: string) => jest && !/\.[cm]?tsx?$/.test(file) ? "mjs" : file.endsWith("x") ? "tsx" : "ts",
     commands(options: ToolOptions = {}) {
-      const flags = flagsFor(options);
-      const full = `node_modules/.bin/vitest run${flags}`;
-      return { full, related: `node_modules/.bin/vitest related {file} --run${flags}`,
-        file: `${full} {file}`, coverage: `${full} --coverage --coverage.reporter=lcov` };
+      const flags = flagsFor(options, jest), full = `${jest ? executable : "node_modules/.bin/vitest run"}${flags}`;
+      return { full, related: jest ? `${full} --findRelatedTests {file}` : `node_modules/.bin/vitest related {file} --run${flags}`,
+        file: jest ? `${full} --runTestsByPath {file}` : `${full} {file}`,
+        coverage: `${full} --coverage ${jest ? "--coverageReporters=lcov" : "--coverage.reporter=lcov"}` };
     },
     configuration(files: string[], scripts: Record<string, string>): string | undefined {
       const explicit = /(?:--config(?:=|\s+)|-c\s+)(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(scripts.test ?? "");
       if (explicit) return explicit[1] ?? explicit[2] ?? explicit[3];
-      return files.find(file => /^vitest\.config\.[cm]?[jt]s$/.test(file))
-        ?? files.find(file => /^vite\.config\.[cm]?[jt]s$/.test(file));
+      return files.find(file => new RegExp(`^${name}\\.config\\.[cm]?[jt]s$`).test(file))
+        ?? (!jest ? files.find(file => /^vite\.config\.[cm]?[jt]s$/.test(file)) : undefined);
     },
-    discoveryCommand: (options: ToolOptions, report: string) => `node_modules/.bin/vitest list --filesOnly --json=${report}${flagsFor(options)}`,
-    readProjects(json: string): string[] {
-      const rows = JSON.parse(json);
-      if (!Array.isArray(rows)) throw new Error("Invalid test discovery report");
-      return [...new Set<string>(rows.map(row => row.projectName).filter(name => typeof name === "string" && name))];
-    },
-    reportCommand: (command: string, report: string) => `${command} --reporter=json --outputFile=${report}`,
+    discoveryCommand: (options: ToolOptions, report: string) => jest
+      ? `${executable} --showConfig${flagsFor(options, true)}`
+      : `node_modules/.bin/vitest list --filesOnly --json=${report}${flagsFor(options)}`,
+    discoveryFromOutput: jest,
+    readProjects: (json: string) => projects(json, jest),
+    reportCommand: (command: string, report: string) => `${command} ${jest ? "--json" : "--reporter=json"} --outputFile=${report}`,
     readReport(json: string | undefined, copy: string, file: string): Suite | undefined {
       let suites: unknown;
       try { suites = JSON.parse(json ?? "null")?.testResults; } catch { return; }
@@ -51,9 +70,15 @@ export function testTool(_name: TestTool = "vitest") {
       if (suite?.name !== resolve(copy, file) || typeof suite.message !== "string" || !Array.isArray(suite.assertionResults)) return;
       if (!suite.assertionResults.every((row: Assertion) => row && typeof row.title === "string"
         && typeof row.status === "string" && Array.isArray(row.failureMessages) && row.failureMessages.every(m => typeof m === "string"))) return;
-      return suite;
+      // Jest repeats assertion failures in message; only an empty suite represents a suite-level failure.
+      return jest && suite.assertionResults.length ? { ...suite, message: "" } : suite;
     },
     compilationFailure(output: string) {
+      if (jest) {
+        const lines = output.split("\n");
+        return lines.some(line => line.trimStart().startsWith("● Test suite failed to run"))
+          && lines.some(line => line.trimStart().startsWith("SyntaxError:") || line.includes("Transform failed") || /TS\d{4}:/.test(line));
+      }
       // Failed-suite framing plus compiler diagnostics, never assertion text.
       return /(?:^|\n)[^\n]*Failed Suites\s+\d+/.test(output)
         && /(?:^|\n)(?:Error: Transform failed with \d+ errors?:|(?:SyntaxError|RollupError): (?:Unexpected|Parse failure|Expected|Invalid))/.test(output);
