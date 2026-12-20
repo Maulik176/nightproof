@@ -61,14 +61,16 @@ export async function initProject(target: string, settings = "nightproof.config.
   const branch = await missing("target.defaultBranch", info.branch ?? await (options.githubBranch ?? githubBranch)(repository), "Default branch", v => /^[\w][\w./-]*$/.test(v) && !/\.\.|\/\/|\/$|\.lock$/.test(v));
   const adapter = testTool(tool), testConfig = adapter.configuration(info.files, info.package.scripts ?? {});
   if (testConfig && (!validLocal(testConfig) || !info.files.includes(testConfig))) throw new ProjectError("The test configuration is not a committed local file; commit it or fix the test script's config path.");
-  let projects: string[];
+  let projects: string[], testFiles: string[] = [];
   try {
     projects = await withProjectCopy(info.folder, async copy => {
       const report = ".nightproof-projects.json";
       const commands = adapter.commands({ config: testConfig });
       const run = await runTests(copy, { ...commands, tool, full: adapter.discoveryCommand({ config: testConfig }, report) }, "full", "", { captureOutput: adapter.discoveryFromOutput });
       if (run.state !== "passed") throw new Error("Discovery failed");
-      return adapter.readProjects(adapter.discoveryFromOutput ? run.output : await readFile(join(copy, report), "utf8"));
+      const json = adapter.discoveryFromOutput ? run.output : await readFile(join(copy, report), "utf8");
+      if (tool === "vitest") testFiles = adapter.readFiles(json, copy);
+      return adapter.readProjects(json);
     });
   } catch { throw new ProjectError("Test projects could not be discovered; install the target dependencies and fix the test configuration before running init."); }
   const require = createRequire(join(info.folder, "package.json"));
@@ -98,13 +100,18 @@ export async function initProject(target: string, settings = "nightproof.config.
   const tsconfig = ["tsconfig.spec.json", "tsconfig.test.json", "tsconfig.json"].find(file => info.files.includes(file));
   const hasTypes = sources.some(file => /\.[cm]?tsx?$/.test(file));
   const hasCompiler = info.manifests.some(pkg => pkg.devDependencies?.typescript || pkg.dependencies?.typescript);
+  const testFolders = [...new Set(testFiles.filter(file => !selection.excludedFiles.includes(file)).map(file =>
+    /^(.*?(?:__tests__|tests?))(?:\/|$)/.exec(file)?.[1] ?? /^(.*?(?:src|lib))(?:\/|$)/.exec(file)?.[1] ?? dirname(file)))];
+  const testInclusions = ["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"].flatMap(ext => [`**/*.test.${ext}`, `**/*.spec.${ext}`]);
   const config: NightproofConfig = {
     target: { folder: info.folder, repository, defaultBranch: branch, packageManager: manager as "npm" | "pnpm" | "yarn", sources: roots },
     tests: { tool, ...(testConfig && { config: testConfig }), ...selection, coverageAvailable, ...adapter.commands({ config: testConfig, ...selection, clean: true }),
       ...(hasTypes && hasCompiler && tsconfig && { types: `node_modules/.bin/tsc -p ${JSON.stringify(tsconfig)} --noEmit` }) },
     closingTime: "07:00", bugsPerFile: 15, maxRounds: 3, tirionTimeoutSeconds: 600,
     models: { everyday: "gpt-6.1-terra", stronger: "gpt-6.2-astra", providerProfile: "chatgpt" },
-    sonarqube: { projectKey, organisation, url, ...(tsconfig && { tsconfigPath: tsconfig }) },
+    sonarqube: { projectKey, organisation, url, ...(tsconfig && { tsconfigPath: tsconfig }),
+      tests: testFolders.length ? testFolders : roots, testInclusions,
+      exclusions: [...testInclusions, ...selection.excludedFiles] },
   };
   await mkdir(dirname(path), { recursive: true });
   await outputPath(path, info.folder);

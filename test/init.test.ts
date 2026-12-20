@@ -21,6 +21,9 @@ it.each([{ typescript: true }, {}, { workspace: true, manager: "pnpm" as const, 
   expect(config.tests).toMatchObject({ tool: "vitest", config: "vitest.config.js", projects: [] });
   expect(Boolean(config.sonarqube.tsconfigPath)).toBe(Boolean(options.typescript));
   expect(config.tests.types).toBeUndefined();
+  expect(config.sonarqube.tests).toEqual([options.workspace ? "packages/b/src" : "src"]);
+  expect(config.sonarqube.testInclusions).toContain("**/*.test.ts");
+  expect(config.sonarqube.exclusions).toContain("**/*.test.ts");
   expect(config).toMatchObject({ bugsPerFile: 15, maxRounds: 3 });
   expect(ask.mock.calls.map(([field]) => field)).toEqual(["sonarqube.projectKey", "sonarqube.organisation"]);
   expect(check).toHaveBeenCalledWith(expect.objectContaining({ target: expect.objectContaining({ folder: f.target }) }));

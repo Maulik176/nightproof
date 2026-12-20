@@ -11,7 +11,7 @@ export interface NightproofConfig {
   maxRounds: number;
   models: { everyday: string; stronger: string; providerProfile: string };
   tirionTimeoutSeconds: number;
-  sonarqube: { projectKey: string; organisation: string; url: string; tsconfigPath?: string };
+  sonarqube: { projectKey: string; organisation: string; url: string; tsconfigPath?: string; tests?: string[]; testInclusions?: string[]; exclusions?: string[] };
 }
 
 /** Legacy commands retain runs/. Explicit settings get an isolated sibling state tree. */
@@ -123,6 +123,14 @@ export async function loadConfig(path = "nightproof.config.json"): Promise<Night
     || /\.\.|\/\/|\/$|\.lock$/.test(defaultBranch))) problems.push("target.defaultBranch: set a valid Git branch name, for example develop.");
   const sources = valueAt("target.sources");
   if (sources !== undefined && (!Array.isArray(sources) || !sources.length || !sources.every(localPath))) problems.push("target.sources: use a non-empty list of relative source folders without parent traversal.");
+  const scope: Partial<Pick<NightproofConfig["sonarqube"], "tests" | "testInclusions" | "exclusions">> = {};
+  for (const name of ["tests", "testInclusions", "exclusions"] as const) {
+    const value = valueAt(`sonarqube.${name}`);
+    if (value !== undefined) {
+      if (!Array.isArray(value) || !value.length || !value.every(localPath)) problems.push(`sonarqube.${name}: use a non-empty list of relative paths or patterns without parent traversal.`);
+      else scope[name] = value;
+    }
+  }
   const tsconfigPath = valueAt("sonarqube.tsconfigPath");
   if (tsconfigPath !== undefined && !localPath(tsconfigPath)) problems.push("sonarqube.tsconfigPath: use a relative tsconfig path without parent traversal, or omit it for JavaScript.");
   const manager = valueAt("target.packageManager"), testConfig = valueAt("tests.config"), projects = valueAt("tests.projects");
@@ -164,6 +172,7 @@ export async function loadConfig(path = "nightproof.config.json"): Promise<Night
     },
     tirionTimeoutSeconds: positiveInteger("tirionTimeoutSeconds"),
     sonarqube: {
+      ...scope,
       projectKey: string("sonarqube.projectKey", "set the target project's SonarQube project key."),
       organisation: string("sonarqube.organisation", "set the target project's SonarQube organisation key."),
       url,

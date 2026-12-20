@@ -91,6 +91,15 @@ describe("loadConfig", () => {
     expect((await loadConfig(path)).sonarqube.tsconfigPath).toBeUndefined();
   });
 
+  it("preserves scanner scope, clean exclusions and optional coverage settings", async () => {
+    Object.assign(example.tests, { coverageAvailable: false, excludedFiles: ["tests/flaky.test.js"], skippedProjects: [{ name: "browser", reason: "Its browser is not installed." }] });
+    Object.assign(example.sonarqube, { tests: ["tests"], testInclusions: ["tests/**/*.test.js"], exclusions: ["lib/generated/**"] });
+    await save();
+    const config = await loadConfig(path);
+    expect(config.tests).toEqual(example.tests);
+    expect(config.sonarqube).toEqual(example.sonarqube);
+  });
+
   it("reports every missing leaf field together, with a fix for each", async () => {
     await save({});
     const error = await loadConfig(path).catch((error: unknown) => error);
@@ -110,6 +119,7 @@ describe("loadConfig", () => {
   });
 
   it.each([
+    ["sonarqube.tests", []], ["sonarqube.testInclusions", ["../outside"]], ["sonarqube.exclusions", "**/tests/**"],
     ["tests.coverageAvailable", "yes"], ["tests.excludedFiles", ["../outside.test.ts"]], ["tests.skippedProjects", [3]],
     ["tests.tool", "mocha"], ["tests.config", "../outside"], ["tests.projects", "unit"], ["tests.projects", [3]],
     ["target.packageManager", "bun"],
