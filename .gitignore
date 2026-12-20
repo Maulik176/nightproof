@@ -1,6 +1,7 @@
 node_modules/
 coverage/
 .scannerwork/
+.nightproof/
 .env
 runs/*/copies/
 runs/*/tirion-sessions/

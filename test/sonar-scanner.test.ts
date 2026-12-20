@@ -39,7 +39,7 @@ async function scanning() {
   let pids: number[] = [];
   try {
     await vi.waitFor(async () => {
-      pids = JSON.parse(await readFile(join(f.target, ".scannerwork/pids.json"), "utf8"));
+      pids = JSON.parse(await readFile(join(f.nightDir, "head.scan.work/pids.json"), "utf8"));
       expect(pids).toHaveLength(2);
     }, { timeout: 5000 });
     return { ...f, child, closed, pids };

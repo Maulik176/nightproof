@@ -1,18 +1,30 @@
 import { execFile } from "node:child_process";
-import { readFile, rm } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import type { NightproofConfig } from "../config.ts";
 import type { HuntLog } from "../agents/breaker.ts";
 import { runScanner, ScannerTimedOut } from "./scanner.ts";
-import { runTests } from "../tests/vitest.ts";
+import { coverageSuite } from "../tests/coverage.ts";
 import { sonarClient, SonarError, type SonarClient } from "./client.ts";
 import { saveGaps, writeGapReport } from "./gap-report.ts";
 import { readOptional, safeWriteFile } from "../files.ts";
 
 const execute = promisify(execFile);
 class ProcessingFailed extends SonarError {}
+
+/** A target's own scanner properties stay authoritative; otherwise use the saved scope. */
+export async function scannerScope(config: NightproofConfig, folder: string): Promise<string[]> {
+  if (await readOptional(join(folder, "sonar-project.properties")) !== undefined) return [];
+  const patterns = config.sonarqube.testInclusions ?? ["**/*.test.*", "**/*.spec.*"];
+  return [
+    `-Dsonar.sources=${(config.target.sources ?? ["."]).join(",")}`,
+    `-Dsonar.tests=${(config.sonarqube.tests ?? config.target.sources ?? ["."]).join(",")}`,
+    `-Dsonar.test.inclusions=${patterns.join(",")}`,
+    `-Dsonar.exclusions=${(config.sonarqube.exclusions ?? patterns).join(",")}`,
+  ];
+}
 
 /** Each version owns a receipt outside the checkout, bound to its explicit SCM revision.
  * A restart polls that task, then binds the PR gate and issues to the scanned commit. */
@@ -23,13 +35,15 @@ export async function scanPullRequest(config: NightproofConfig, folder: string, 
   if (saved) return JSON.parse(saved) as { status: string; issues: Awaited<ReturnType<SonarClient["testIssues"]>> };
   if (!process.env.SONAR_TOKEN) throw new SonarError("Set SONAR_TOKEN before scanning SonarQube.");
   if (await readOptional(receipt) === undefined) {
+    await mkdir(`${receipt}.work`, { recursive: true });
     try {
       await runScanner(folder, [
+        ...await scannerScope(config, folder), `-Dsonar.working.directory=${receipt}.work`,
         `-Dsonar.host.url=${config.sonarqube.url}`, `-Dsonar.projectKey=${config.sonarqube.projectKey}`,
         `-Dsonar.organization=${config.sonarqube.organisation}`, `-Dsonar.pullrequest.key=${pullRequest}`,
-        `-Dsonar.pullrequest.branch=${branch}`, "-Dsonar.pullrequest.base=main", `-Dsonar.scm.revision=${head}`,
+        `-Dsonar.pullrequest.branch=${branch}`, `-Dsonar.pullrequest.base=${config.target.defaultBranch ?? "main"}`, `-Dsonar.scm.revision=${head}`,
         "-Dsonar.qualitygate.wait=true", `-Dsonar.scanner.metadataFilePath=${receipt}`,
-        "-Dsonar.javascript.lcov.reportPaths=coverage/lcov.info", "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json"], nightDir);
+        ...(config.tests.coverageAvailable === false ? [] : [`-Dsonar.javascript.lcov.reportPaths=${join(nightDir, "coverage", "lcov.info")}`]), ...(config.sonarqube.tsconfigPath ? [`-Dsonar.typescript.tsconfigPaths=${config.sonarqube.tsconfigPath}`] : [])], nightDir);
     } catch (error) {
       // The scanner exits 1 for a computed red gate too. No other scanner error is a verdict.
       if (error instanceof ScannerTimedOut) {
@@ -65,7 +79,7 @@ export async function scanPullRequest(config: NightproofConfig, folder: string, 
   if (!["OK", "ERROR"].includes(projectStatus?.status)) throw new SonarError("SonarQube gate is not computed; retry publishing.");
   const rows = await client.testIssues(pullRequest);
   if (rows.some(issue => typeof issue?.component !== "string" || typeof issue.message !== "string" || typeof issue.key !== "string")) throw new SonarError("SonarQube returned invalid test issues; retry publishing.");
-  const issues = rows.filter(issue => /\.nightproof\.test\.tsx?$/.test(issue.component));
+  const issues = rows.filter(issue => /\.nightproof\.test\.[cm]?[jt]sx?$/.test(issue.component));
   const current = (await client.pullRequests()).find(row => row.key === pullRequest);
   if (current?.commit?.sha !== head) throw new SonarError("SonarQube PR commit changed during the read; retry publishing.");
   const result = { status: projectStatus.status, issues };
@@ -73,10 +87,10 @@ export async function scanPullRequest(config: NightproofConfig, folder: string, 
   return result;
 }
 
-export async function assertCleanMain(folder: string): Promise<string> {
+export async function assertCleanMain(folder: string, defaultBranch = "main"): Promise<string> {
   const git = (...args: string[]) => execute("git", ["-C", folder, ...args]);
   const branch = (await git("branch", "--show-current")).stdout.trim();
-  if (branch !== "main") throw new SonarError("Refusing scan: the target must be on main.");
+  if (branch !== defaultBranch) throw new SonarError(`Refusing scan: the target must be on ${defaultBranch}.`);
   if ((await git("status", "--porcelain", "--untracked-files=all")).stdout) throw new SonarError("Refusing scan: the target must be clean (including untracked files).");
   return (await git("rev-parse", "HEAD")).stdout.trim();
 }
@@ -98,31 +112,29 @@ export async function waitForAnalysis(client: SonarClient, id: string, options: 
 
 /** Scan only main, and only with fresh full-suite coverage; scanner output stays private. */
 export async function scanMain(config: NightproofConfig, nightDir: string, log: HuntLog,
-  client: SonarClient = sonarClient(config.sonarqube), file?: string) {
+  client: SonarClient = sonarClient(config.sonarqube, { branch: config.target.defaultBranch }), file?: string) {
   if (!process.env.SONAR_TOKEN) throw new SonarError("Set SONAR_TOKEN before scanning SonarQube.");
-  const folder = config.target.folder;
-  const head = await assertCleanMain(folder);
+  const folder = config.target.folder, base = config.target.defaultBranch ?? "main";
+  const head = await assertCleanMain(folder, config.target.defaultBranch);
   const { gaps, path } = await writeGapReport(nightDir);
-  const coveragePath = join(folder, "coverage", "lcov.info");
-  await rm(coveragePath, { force: true });
-  await log.append({ event: "sonar.coverage", message: "Running the full suite with coverage before scanning main" });
-  const tests = await runTests(folder, { ...config.tests, full: config.tests.coverage }, "full", "");
+  const coveragePath = join(nightDir, "coverage", "lcov.info");
+  await log.append({ event: "sonar.coverage", message: `Running the full suite with coverage before scanning ${base}` });
+  let tests: Awaited<ReturnType<typeof coverageSuite>>;
+  try { tests = await coverageSuite(config, folder, coveragePath); }
+  catch (cause) { throw new SonarError("Refusing scan: fresh coverage failed, was invalid, or changed clean source.", { cause }); }
   if (tests.state !== "passed") throw new SonarError("Refusing scan: the full suite with coverage failed.");
-  let coverage: string;
-  try { coverage = await readFile(coveragePath, "utf8"); }
-  catch { throw new SonarError("Refusing scan: coverage/lcov.info was not produced by the full suite."); }
-  if (!/^SF:.+/m.test(coverage) || !/^DA:\d+,\d+/m.test(coverage) || !/^end_of_record$/m.test(coverage)) {
-    throw new SonarError("Refusing scan: coverage/lcov.info is empty or invalid.");
-  }
-  if (await assertCleanMain(folder) !== head) throw new SonarError("Refusing scan: main changed during coverage.");
-  const taskPath = join(folder, ".scannerwork", "report-task.txt");
+  if (await assertCleanMain(folder, config.target.defaultBranch) !== head) throw new SonarError(`Refusing scan: ${base} changed during coverage.`);
+  const work = join(nightDir, "sonar-main"), taskPath = join(work, "report-task.txt");
+  await mkdir(work, { recursive: true });
   await rm(taskPath, { force: true });
   try {
     await runScanner(folder, [
+      ...await scannerScope(config, folder), `-Dsonar.working.directory=${work}`, `-Dsonar.scanner.metadataFilePath=${taskPath}`,
       `-Dsonar.host.url=${config.sonarqube.url}`, `-Dsonar.projectKey=${config.sonarqube.projectKey}`,
-      `-Dsonar.organization=${config.sonarqube.organisation}`, "-Dsonar.branch.name=main",
-      `-Dsonar.externalIssuesReportPaths=${path}`, "-Dsonar.javascript.lcov.reportPaths=coverage/lcov.info",
-      "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json"], nightDir);
+      `-Dsonar.organization=${config.sonarqube.organisation}`, `-Dsonar.branch.name=${config.target.defaultBranch ?? "main"}`,
+      `-Dsonar.externalIssuesReportPaths=${path}`,
+      ...(config.tests.coverageAvailable === false ? [] : [`-Dsonar.javascript.lcov.reportPaths=${coveragePath}`]),
+      ...(config.sonarqube.tsconfigPath ? [`-Dsonar.typescript.tsconfigPaths=${config.sonarqube.tsconfigPath}`] : [])], nightDir);
   } catch (error) {
     if (error instanceof ScannerTimedOut) throw error;
     throw new SonarError("SonarQube scanner failed; no issue keys were changed.");
@@ -131,7 +143,7 @@ export async function scanMain(config: NightproofConfig, nightDir: string, log: 
   try { taskId = /^ceTaskId=(.+)$/m.exec(await readFile(taskPath, "utf8"))?.[1].trim(); }
   catch { /* Missing task receipt is not a completed analysis. */ }
   if (!taskId) throw new SonarError("Scanner did not write a processing task id.");
-  await log.append({ event: "sonar.processing", message: "Waiting for SonarQube to process the main scan" });
+  await log.append({ event: "sonar.processing", message: `Waiting for SonarQube to process the ${base} scan` });
   await waitForAnalysis(client, taskId);
   const issues = await client.issues();
   for (const gap of gaps) {
@@ -143,6 +155,6 @@ export async function scanMain(config: NightproofConfig, nightDir: string, log: 
     await saveGaps(nightDir, gaps);
     if (gap.state !== "not-reached") await client.setTags(issue.key, [...new Set([...(issue.tags ?? []), gap.state])]);
   }
-  await log.append({ event: "sonar.listed", message: `Listed ${gaps.length} gaps on SonarQube main`, data: { count: gaps.length } });
+  await log.append({ event: "sonar.listed", message: `Listed ${gaps.length} gaps on SonarQube ${base}`, data: { count: gaps.length } });
   return gaps;
 }

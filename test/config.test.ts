@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ConfigError, loadConfig } from "../src/config.ts";
+import { ConfigError, loadConfig, projectStateRoot } from "../src/config.ts";
 
 let directory: string;
 let path: string;
@@ -31,6 +31,20 @@ function setField(field: string, value: unknown): void {
   for (const part of parts.slice(0, -1)) parent = parent[part];
   parent[parts.at(-1)!] = value;
 }
+
+it("never shares explicit project state when settings, checkout, repository or SonarQube project changes", async () => {
+  await save();
+  const config = await loadConfig(path), root = projectStateRoot(config, path);
+  expect(projectStateRoot(config)).toBe(join(process.cwd(), "runs"));
+  expect(projectStateRoot(config, path)).toBe(root);
+  expect(projectStateRoot(config, join(directory, "other.json"))).not.toBe(root);
+  for (const other of [
+    { ...config, target: { ...config.target, folder: `${config.target.folder}-other` } },
+    { ...config, target: { ...config.target, repository: "other/repo" } },
+    { ...config, sonarqube: { ...config.sonarqube, projectKey: "other" } },
+    { ...config, sonarqube: { ...config.sonarqube, url: "https://other.invalid" } },
+  ]) expect(projectStateRoot(other, path)).not.toBe(root);
+});
 
 describe("loadConfig", () => {
   it("loads the documented example, resolving the folder relative to the config", async () => {
@@ -62,6 +76,30 @@ describe("loadConfig", () => {
     expect((await loadConfig()).closingTime).toBe("23:59");
   });
 
+  it("accepts a JavaScript project without a type check or scanner tsconfig and preserves project settings", async () => {
+    delete example.tests.types;
+    example.target.defaultBranch = "develop";
+    example.target.sources = ["lib", "packages"];
+    example.sonarqube.tsconfigPath = "configs/tests.json";
+    await save();
+    const config = await loadConfig(path);
+    expect(config.tests.types).toBeUndefined();
+    expect(config.target).toMatchObject({ defaultBranch: "develop", sources: ["lib", "packages"] });
+    expect(config.sonarqube.tsconfigPath).toBe("configs/tests.json");
+    delete example.sonarqube.tsconfigPath;
+    await save();
+    expect((await loadConfig(path)).sonarqube.tsconfigPath).toBeUndefined();
+  });
+
+  it("preserves scanner scope, clean exclusions and optional coverage settings", async () => {
+    Object.assign(example.tests, { coverageAvailable: false, excludedFiles: ["tests/flaky.test.js"], skippedProjects: [{ name: "browser", reason: "Its browser is not installed." }] });
+    Object.assign(example.sonarqube, { tests: ["tests"], testInclusions: ["tests/**/*.test.js"], exclusions: ["lib/generated/**"] });
+    await save();
+    const config = await loadConfig(path);
+    expect(config.tests).toEqual(example.tests);
+    expect(config.sonarqube).toEqual(example.sonarqube);
+  });
+
   it("reports every missing leaf field together, with a fix for each", async () => {
     await save({});
     const error = await loadConfig(path).catch((error: unknown) => error);
@@ -81,6 +119,13 @@ describe("loadConfig", () => {
   });
 
   it.each([
+    ["sonarqube.tests", []], ["sonarqube.testInclusions", ["../outside"]], ["sonarqube.exclusions", "**/tests/**"],
+    ["tests.coverageAvailable", "yes"], ["tests.excludedFiles", ["../outside.test.ts"]], ["tests.skippedProjects", [3]],
+    ["tests.tool", "mocha"], ["tests.config", "../outside"], ["tests.projects", "unit"], ["tests.projects", [3]],
+    ["target.packageManager", "bun"],
+    ["target.defaultBranch", "--bad"], ["target.defaultBranch", "a..b"], ["target.defaultBranch", 3],
+    ["target.sources", []], ["target.sources", ["../outside"]], ["sonarqube.tsconfigPath", "/outside"],
+    ["sonarqube.tsconfigPath", false], ["sonarqube.tsconfigPath", ""],
     ["target.repository", "https://github.com/owner/repo"], ["target.repository", "../repo"],
     ["target.repository", "owner/.."], ["target.repository", "owner/repo/extra"],
     ["closingTime", "24:00"], ["closingTime", "12:60"], ["closingTime", "7:00"],

@@ -113,6 +113,15 @@ it("publishes one proven file, pins the scan, preserves tags and comments once",
   expect((await run("git", ["-C", f.target, "branch", "--show-current"])).stdout.trim()).toBe("main");
 }, 30_000);
 
+it("publishes against a default branch other than main", async () => {
+  const f = await setup();
+  await run("git", ["-C", f.target, "branch", "-m", "develop"]);
+  f.config.target.defaultBranch = "develop";
+  expect(await publish(f)).toBe("proven");
+  const plan = await f.plan();
+  expect(plan.scans[0].args).toContain("-Dsonar.pullrequest.base=develop");
+  expect(plan.gh.filter((args: string[]) => args.includes("--base")).every((args: string[]) => args[args.indexOf("--base") + 1] === "develop")).toBe(true);
+}, 30_000);
 it.each(["push", "pr"])("leaves a timed-out %s command retryable", async command => {
   const f = await setup(); commands.fail = command;
   try { await expect(publish(f)).rejects.toThrow(/retry publishing/); }
@@ -244,7 +253,7 @@ it.each(["invalid repair", "unproven repair", "repair suite", "red gate", "new s
   if (reason === "new suite" || reason === "repair suite") {
     const real = tests.runTests;
     vi.spyOn(tests, "runTests").mockImplementation(async (...args) => {
-      if (args[0] === f.folder && (await readFile(join(f.folder, testFile), "utf8").catch(() => "")) === (reason === "new suite" ? authored : repaired)) {
+      if (args[1].full === f.config.tests.coverage && (await readFile(join(args[0], testFile), "utf8").catch(() => "")) === (reason === "new suite" ? authored : repaired)) {
         return { state: "failed", ms: 1, output: "interaction with another suite", reason: "suite conflict" };
       }
       return real(...args);

@@ -27,6 +27,8 @@ if (basename(process.argv[1]) === 'pmset') {
 } else if (args.includes('-Dsonar.branch.name=main')) {
   const path = args.find(a => a.startsWith('-Dsonar.externalIssuesReportPaths=')).split('=')[1];
   await writeFile(join(dirname(process.env.PUBLISH_PLAN), 'imported.json'), await readFile(path));
-  await mkdir('.scannerwork', { recursive: true });
-  await writeFile('.scannerwork/report-task.txt', 'ceTaskId=task-fixture\n');
+  const work = args.find(a => a.startsWith('-Dsonar.working.directory='))?.split('=').slice(1).join('=') ?? '.scannerwork';
+  const receipt = args.find(a => a.startsWith('-Dsonar.scanner.metadataFilePath='))?.split('=').slice(1).join('=') ?? join(work, 'report-task.txt');
+  await mkdir(work, { recursive: true });
+  await writeFile(receipt, 'ceTaskId=task-fixture\n');
 } else await import('./publish-tools.mjs');

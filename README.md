@@ -27,14 +27,64 @@ The crew timed out, carried on, and the cause is [fixed](https://github.com/Maul
 Five proven tests missed closing time. Breaker returned no bugs for two login-token files,
 `jwt.ts` and `jws.ts`, so a person has to look at those. More detail is in [runs](runs/README.md).
 
+## Supported projects and limits
+
+- JavaScript and TypeScript Git repositories hosted on GitHub, with a committed
+  root `package.json` and dependencies already installed.
+- A single package, or npm, pnpm and Yarn workspaces using **node_modules**.
+  Yarn Plug'n'Play, Bun/Deno projects and non-GitHub publishing are unsupported.
+  Hoisted, scoped and pnpm virtual-store workspace links stay inside each copy.
+- Vitest and Jest run through one root configuration, which must include the
+  workspace packages and generated Nightproof tests. Vitest keeps its existing
+  `*.nightproof.test.ts`/`tsx` names and behavior. Jest uses `*.nightproof.test.mjs`
+  for JavaScript (including CommonJS source) and `ts`/`tsx` for TypeScript, with
+  explicit imports from `@jest/globals`. Jest's commands enable Node's VM modules;
+  TypeScript Jest projects must already have a working transformer configured. Browser mode and external services are
+  not provisioned by Nightproof; the installed test environment must work locally.
+- Coverage must be LCOV at `coverage/lcov.info`. Type checking is optional.
+  Init detects conventional root tsconfigs; complex build scripts and per-package
+  compiler orchestration need command settings, not changes to Nightproof.
+- Commands are argument lists, not shell programs: no pipelines, environment
+  assignment or redirection. Use existing project scripts only when they forward
+  runner arguments correctly, or set direct local runner commands.
+- A failed or unsupported setup gets an actionable diagnostic, not a promise that
+  Nightproof can adapt any build system. The smoke mutation is a readiness check,
+  not a claim about the strength of the entire test suite.
+- Nightproof's process-group and worker cleanup currently support macOS and Linux,
+  not Windows. Source files and dependencies must not rely on links outside the
+  checkout for first-party workspace code.
+
 ## Configuration
 
-Copy `nightproof.config.example.json` to `nightproof.config.json` and fill in the
-values for the target project. `loadConfig()` in `src/config.ts` reads that file
+From Nightproof's folder, initialize each project into its own external settings file:
+
+```sh
+node src/cli.ts init --target ../my-project --config projects/my-project.json
+node src/cli.ts check --config projects/my-project.json
+```
+
+Install and commit the target first. `init` detects npm/pnpm/Yarn, the test tool,
+its configuration and named test projects, a root tsconfig, source folders,
+GitHub origin and default branch (origin HEAD, then GitHub metadata). It reads
+SonarQube names from `sonar-project.properties` when present. It asks only for
+missing settings, never a token. It creates the file exclusively outside the
+target, never overwrites it, then runs `check`; a failed check leaves the settings
+available for correction. Missing metadata needs an interactive terminal.
+
+Alternatively, copy `nightproof.config.example.json` to `nightproof.config.json`
+and fill in the values for the target project. `loadConfig()` in `src/config.ts` reads that file
 (or an explicit path) and reports all field problems in one error.
+`tests.tool` is `vitest` or `jest` and defaults to Vitest for existing settings; detected `tests.config`
+and `tests.projects` document the runner setup, while the four command settings
+are the executable source of truth. A root runner config must include all desired
+workspace projects. `target.packageManager` records detection; Nightproof uses
+installed local executables, never an implicit package-manager install.
 
 - `target.folder` must exist; relative paths start at the config file's folder.
   `target.repository` is the only allowed GitHub destination, in `owner/name` form.
+  Optional `target.defaultBranch` selects the base for admission, publishing and
+  SonarQube reads/scans; omitted means `main` for existing settings.
+  Optional `target.sources` lists relative source folders.
 - `tests.related`, `tests.full` and `tests.file` are commands for the target's
   test runner. The two file-specific commands must contain the `{file}` placeholder.
   `tests.coverage` runs the full suite and must produce `coverage/lcov.info` (LCOV).
@@ -46,7 +96,46 @@ values for the target project. `loadConfig()` in `src/config.ts` reads that file
   The example uses `gpt-6.1-terra`, `gpt-6.2-astra` and `chatgpt`.
 - `sonarqube.projectKey`, `sonarqube.organisation` and `sonarqube.url` name the
   target's SonarQube project and HTTP(S) base address. Keep its token in
-  `SONAR_TOKEN`, not in the config.
+  `SONAR_TOKEN`, not in the config. Optional `sonarqube.tsconfigPath` points to
+  the target's test-inclusive tsconfig, relative to its root; omit it for JavaScript.
+  Nightproof never assumes a particular tsconfig filename.
+
+### More than one project
+
+Every command accepts `--config <file>`, before or after its other arguments.
+Without it, Nightproof still reads `nightproof.config.json` and uses `runs/`.
+With it, all nights, copies, scanner receipts, carried gaps and `memory.sqlite`
+live beside that settings file under `.nightproof/<project-identity>/`.
+The identity includes the settings path, checkout, GitHub destination and SonarQube
+project, so changing projects cannot reuse another project's evidence or memory.
+Keep each project's settings at a stable path and use `--config` consistently;
+legacy `runs/` is not imported into a selected project's state.
+
+```sh
+node src/cli.ts hunt src/example.ts --config projects/example.json
+node src/cli.ts status --config projects/example.json
+node src/cli.ts report --night 2026-12-20 --config projects/example.json
+```
+
+### Check a project before a night
+
+```sh
+node src/cli.ts check --config projects/example.json
+```
+
+`check` makes a temporary standalone clone of the committed project, links its
+installed dependencies through isolated containers, runs clean tests and fresh
+LCOV coverage, then changes one covered arithmetic/comparison/boolean expression.
+Plain code picks the expression; a test failure must catch it without a compile
+error or timeout. A missed mutation is a failed check, not a model's opinion.
+The clone, coverage, caches and mutation are removed afterwards; the target's
+files and Git worktree registrations are left alone. Nothing is installed.
+
+The same command reports Tirion installation (`--version`), GitHub login and
+repository access, and SonarQube token/project read access. It does not spend a
+model turn or prove the provider's quota, scanner availability or push permission.
+Every failed check prints a plain sentence with a fix and exits nonzero.
+Keep credentials in the environment or the tools' own login stores, never settings.
 
 ## Hunt one file
 

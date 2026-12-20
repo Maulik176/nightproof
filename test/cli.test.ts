@@ -3,6 +3,12 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { localDateName, main, parseHuntArgs, runCli } from "../src/cli.ts";
 import { loadConfig } from "../src/config.ts";
+import { report } from "../src/agents/reporter.ts";
+import { checkProject } from "../src/check.ts";
+import { initProject } from "../src/init.ts";
+vi.mock("../src/init.ts", () => ({ initProject: vi.fn() }));
+vi.mock("../src/check.ts", () => ({ checkProject: vi.fn() }));
+vi.mock("../src/agents/reporter.ts", () => ({ report: vi.fn() }));
 import { sweepCopies } from "../src/copies.ts";
 import { close } from "../src/flows/close.ts";
 import { hunt } from "../src/flows/hunt.ts";
@@ -21,7 +27,7 @@ vi.mock("../src/sonar/rank.ts", () => ({ rankFiles: vi.fn() }));
 vi.mock("../src/sonar/scan.ts", () => ({ scanMain: vi.fn() }));
 vi.mock("../src/sonar/next-gap.ts", () => ({ openIssues: vi.fn() }));
 
-vi.mock("../src/config.ts", () => ({ loadConfig: vi.fn() }));
+vi.mock("../src/config.ts", async original => ({ ...await original<typeof import("../src/config.ts")>(), loadConfig: vi.fn() }));
 vi.mock("../src/copies.ts", () => ({ sweepCopies: vi.fn() }));
 vi.mock("../src/flows/close.ts", () => ({ close: vi.fn() }));
 vi.mock("../src/flows/publish.ts", async importOriginal => ({ ...await importOriginal<typeof import("../src/flows/publish.ts")>(), publish: vi.fn() }));
@@ -62,6 +68,50 @@ it("starts a named shift and reads status without starting another", async () =>
   expect(startShift).toHaveBeenCalledWith(expect.anything(), resolve("runs/night-1"), "08:30", ["a", "b"]);
   await runCli(["status"]); expect(status).toHaveBeenCalledWith(resolve("runs"));
   for (const args of [["--night", ".."], ["--oops", "1"], ["--files", "a,"], ["--night", "a", "--night", "b"]]) await expect(runCli(["start", ...args])).rejects.toThrow("Usage");
+});
+it("initializes outside the target and prints the shared check result", async () => {
+  vi.mocked(initProject).mockResolvedValue({ path: "/settings.json", check: { ok: true, problems: [], proof: { tests: true, coverage: true, mutation: true }, ready: { tirion: true, github: true, sonarqube: true } } });
+  await runCli(["init", "--target", "/project", "--config", "/settings.json"]);
+  expect(initProject).toHaveBeenCalledWith("/project", "/settings.json");
+  expect(console.log).toHaveBeenCalledWith("Wrote /settings.json.");
+  expect(openLog).not.toHaveBeenCalled();
+  for (const args of [["init"], ["init", "--target"], ["init", "--other", "a"], ["init", "--target", "a", "extra"]]) await expect(runCli(args)).rejects.toThrow("Usage");
+});
+it("checks a selected project and prints one actionable sentence per problem", async () => {
+  vi.mocked(checkProject).mockResolvedValue({ ok: false, problems: ["Clean tests failed; fix the tests."],
+    proof: { tests: false, coverage: false, mutation: false }, ready: { tirion: true, github: false, sonarqube: false } });
+  await runCli(["check", "--config", "sample.json"]);
+  expect(checkProject).toHaveBeenCalledWith(await loadConfig("sample.json"));
+  expect(console.log).toHaveBeenCalledWith("Clean tests failed; fix the tests.");
+  expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Tirion: ready"));
+  expect(process.exitCode).toBe(1);
+  expect(openLog).not.toHaveBeenCalled();
+  await expect(runCli(["check", "extra"])).rejects.toThrow("Usage");
+});
+it("selects settings for every command and isolates nights, memory and status across projects", async () => {
+  await runCli(["hunt", "price.js", "--config", "alpha.json"]);
+  const first = vi.mocked(hunt).mock.calls.at(-1)![0].nightDir;
+  expect(loadConfig).toHaveBeenLastCalledWith("alpha.json");
+  expect(openMemory).toHaveBeenLastCalledWith(resolve(first, "..", "memory.sqlite"), log);
+  await runCli(["--config", "beta.json", "hunt", "price.js"]);
+  const second = vi.mocked(hunt).mock.calls.at(-1)![0].nightDir;
+  expect(second).not.toBe(first);
+  await runCli(["status", "--config", "alpha.json"]);
+  expect(status).toHaveBeenLastCalledWith(resolve(first, ".."));
+  await runCli(["rank", "--config", "alpha.json"]);
+  expect(rankFiles).toHaveBeenLastCalledWith(expect.anything(), first, expect.anything());
+  await runCli(["list", "--config", "alpha.json"]);
+  expect(scanMain).toHaveBeenLastCalledWith(expect.anything(), first, log, expect.anything());
+  await runCli(["report", "--night", "old", "--config", "alpha.json"]);
+  expect(report).toHaveBeenLastCalledWith(resolve(first, "..", "old"));
+  await runCli(["close", "gap-abc", "--config", "alpha.json"]);
+  expect(close).toHaveBeenLastCalledWith(expect.objectContaining({ nightDir: first }));
+  vi.stubEnv("SONAR_TOKEN", "synthetic-sonar");
+  await runCli(["publish", "price.js", "--config", "alpha.json"]);
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ nightDir: first }));
+  await runCli(["start", "--night", "new", "--config", "alpha.json"]);
+  expect(startShift).toHaveBeenLastCalledWith(expect.anything(), resolve(first, "..", "new"), undefined, undefined);
+  for (const args of [["hunt", "a", "--config"], ["status", "--config", "a", "--config", "b"]]) await expect(runCli(args)).rejects.toThrow("Usage");
 });
 it("accepts the requested command and defaults the count to configuration", async () => {
   expect(parseHuntArgs(["hunt", "src/a.ts", "--bugs", "15"])).toEqual({ file: "src/a.ts", count: 15 });

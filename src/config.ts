@@ -1,15 +1,26 @@
 import { readFile, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
+import { supportedTestTools, type TestTool } from "./tests/tool.ts";
 
 export interface NightproofConfig {
-  target: { folder: string; repository: string };
-  tests: { related: string; full: string; file: string; coverage: string; types?: string };
+  target: { folder: string; repository: string; defaultBranch?: string; sources?: string[]; packageManager?: "npm" | "pnpm" | "yarn" };
+  tests: { related: string; full: string; file: string; coverage: string; types?: string; tool?: TestTool; config?: string; projects?: string[]; coverageAvailable?: boolean; excludedFiles?: string[]; skippedProjects?: { name: string; reason: string }[] };
   closingTime: string;
   bugsPerFile: number;
   maxRounds: number;
   models: { everyday: string; stronger: string; providerProfile: string };
   tirionTimeoutSeconds: number;
-  sonarqube: { projectKey: string; organisation: string; url: string };
+  sonarqube: { projectKey: string; organisation: string; url: string; tsconfigPath?: string; tests?: string[]; testInclusions?: string[]; exclusions?: string[] };
+}
+
+/** Legacy commands retain runs/. Explicit settings get an isolated sibling state tree. */
+export function projectStateRoot(config: NightproofConfig, settings?: string): string {
+  if (settings === undefined) return resolve("runs");
+  const identity = JSON.stringify([resolve(settings), config.target.folder, config.target.repository,
+    config.sonarqube.url, config.sonarqube.projectKey]);
+  const key = createHash("sha256").update(identity).digest("hex");
+  return resolve(dirname(resolve(settings)), ".nightproof", key);
 }
 
 export class ConfigError extends Error {
@@ -105,9 +116,46 @@ export async function loadConfig(path = "nightproof.config.json"): Promise<Night
     }
   }
 
+  const localPath = (value: unknown): value is string => typeof value === "string" && !!value.trim()
+    && !value.startsWith("/") && !value.includes("\\") && !value.split("/").includes("..") && !/[\0\r\n,]/.test(value);
+  const defaultBranch = valueAt("target.defaultBranch");
+  if (defaultBranch !== undefined && (typeof defaultBranch !== "string" || !/^[\w][\w./-]*$/.test(defaultBranch)
+    || /\.\.|\/\/|\/$|\.lock$/.test(defaultBranch))) problems.push("target.defaultBranch: set a valid Git branch name, for example develop.");
+  const sources = valueAt("target.sources");
+  if (sources !== undefined && (!Array.isArray(sources) || !sources.length || !sources.every(localPath))) problems.push("target.sources: use a non-empty list of relative source folders without parent traversal.");
+  const scope: Partial<Pick<NightproofConfig["sonarqube"], "tests" | "testInclusions" | "exclusions">> = {};
+  for (const name of ["tests", "testInclusions", "exclusions"] as const) {
+    const value = valueAt(`sonarqube.${name}`);
+    if (value !== undefined) {
+      if (!Array.isArray(value) || !value.length || !value.every(localPath)) problems.push(`sonarqube.${name}: use a non-empty list of relative paths or patterns without parent traversal.`);
+      else scope[name] = value;
+    }
+  }
+  const tsconfigPath = valueAt("sonarqube.tsconfigPath");
+  if (tsconfigPath !== undefined && !localPath(tsconfigPath)) problems.push("sonarqube.tsconfigPath: use a relative tsconfig path without parent traversal, or omit it for JavaScript.");
+  const manager = valueAt("target.packageManager"), testConfig = valueAt("tests.config"), projects = valueAt("tests.projects");
+  if (manager !== undefined && !["npm", "pnpm", "yarn"].includes(manager as string)) problems.push("target.packageManager: use npm, pnpm or yarn.");
+  if (testConfig !== undefined && !localPath(testConfig)) problems.push("tests.config: use a relative test configuration path without parent traversal.");
+  if (projects !== undefined && (!Array.isArray(projects) || !projects.every(p => typeof p === "string" && p.trim()))) problems.push("tests.projects: use a list of detected project names.");
+  const coverageAvailable = valueAt("tests.coverageAvailable");
+  if (coverageAvailable !== undefined && typeof coverageAvailable !== "boolean") problems.push("tests.coverageAvailable: use true or false for installed coverage support.");
+  const excludedFiles = valueAt("tests.excludedFiles"), skippedProjects = valueAt("tests.skippedProjects");
+  if (excludedFiles !== undefined && (!Array.isArray(excludedFiles) || !excludedFiles.every(localPath))) problems.push("tests.excludedFiles: use relative test file paths without parent traversal.");
+  if (skippedProjects !== undefined && (!Array.isArray(skippedProjects) || !skippedProjects.every(row => isObject(row) && typeof row.name === "string" && typeof row.reason === "string"))) problems.push("tests.skippedProjects: use project names with plain reasons.");
+  const tool = valueAt("tests.tool");
+  if (tool !== undefined && !supportedTestTools.includes(tool as TestTool)) problems.push(`tests.tool: use ${supportedTestTools.join(" or ")}; other test tools are not supported.`);
   const config: NightproofConfig = {
-    target: { folder: resolve(dirname(absolutePath), folder), repository },
+    target: { folder: resolve(dirname(absolutePath), folder), repository,
+      ...(manager !== undefined && { packageManager: manager as "npm" | "pnpm" | "yarn" }),
+      ...(defaultBranch !== undefined && { defaultBranch: defaultBranch as string }),
+      ...(sources !== undefined && { sources: sources as string[] }) },
     tests: {
+      ...(tool !== undefined && { tool: tool as TestTool }),
+      ...(testConfig !== undefined && { config: testConfig as string }),
+      ...(projects !== undefined && { projects: projects as string[] }),
+      ...(coverageAvailable !== undefined && { coverageAvailable: coverageAvailable as boolean }),
+      ...(excludedFiles !== undefined && { excludedFiles: excludedFiles as string[] }),
+      ...(skippedProjects !== undefined && { skippedProjects: skippedProjects as { name: string; reason: string }[] }),
       related: command("tests.related", true),
       full: command("tests.full", false),
       coverage: command("tests.coverage", false),
@@ -124,9 +172,11 @@ export async function loadConfig(path = "nightproof.config.json"): Promise<Night
     },
     tirionTimeoutSeconds: positiveInteger("tirionTimeoutSeconds"),
     sonarqube: {
+      ...scope,
       projectKey: string("sonarqube.projectKey", "set the target project's SonarQube project key."),
       organisation: string("sonarqube.organisation", "set the target project's SonarQube organisation key."),
       url,
+      ...(tsconfigPath !== undefined && { tsconfigPath: tsconfigPath as string }),
     },
   };
   if (folder) {

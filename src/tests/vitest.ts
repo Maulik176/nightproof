@@ -1,7 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { realpath, rename } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type { NightproofConfig } from "../config.ts";
 import { cleanEnvironment } from "../environment.ts";
+import { testTool } from "./tool.ts";
 
 type Kind = "related" | "full" | "file" | "types";
 type Result = { state: "passed" | "failed"; ms: number; output: string; reason?: string; compileError?: boolean; fileDiagnostic?: string };
@@ -79,29 +83,38 @@ function tail(text: string): string {
   return lines.slice(-count).join("\n");
 }
 
-// Vitest's failed-suite framing plus compiler diagnostics, not a test's assertion text.
-// This is evidence from the runner, not a substitute for validating the changed source.
-function compilationFailure(output: string): boolean {
-  return /(?:^|\n)[^\n]*Failed Suites\s+\d+/.test(output)
-    && /(?:^|\n)(?:Error: Transform failed with \d+ errors?:|(?:SyntaxError|RollupError): (?:Unexpected|Parse failure|Expected|Invalid))/.test(output);
-}
-
 /** Run the target's configured command in its own process group; only a zero exit passes. */
-export async function runTests(copy: string, commands: Pick<NightproofConfig["tests"], Kind>, kind: Kind, file: string,
-  options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Result> {
-  const clock = testClock.getStore();
-  for (;;) {
-    const start = Date.now(), generation = clock?.holes;
-    const result = await runOnce(copy, commands, kind, file, options);
-    const limit = options.timeoutMs ?? INITIAL_TEST_TIMEOUT_MS;
-    if (!clock || (clock.holes === generation && Date.now() - Math.max(start, clock.beat) <= 90_000 && Date.now() - start <= limit + Math.max(10_000, limit / 2))) return result;
-    await clock.discard(file || kind);
+export async function runTests(copy: string, commands: Pick<NightproofConfig["tests"], Kind | "tool" | "excludedFiles">, kind: Kind, file: string,
+  options: { timeoutMs?: number; signal?: AbortSignal; captureOutput?: boolean } = {}): Promise<Result> {
+  const clock = testClock.getStore(), hidden: { path: string; backup: string }[] = [];
+  try {
+    // Some Vitest versions let project-local exclude override --exclude. Hide only
+    // the recorded clean-code failures in this disposable copy, and always restore them.
+    for (const excluded of kind === "types" ? [] : commands.excludedFiles ?? []) {
+      if (isAbsolute(excluded) || excluded.split(/[\\/]/).includes("..")) throw new TestCommandError("Invalid excluded test path.");
+      const path = resolve(copy, excluded), actual = await realpath(path).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      if (!actual) continue;
+      if (relative(await realpath(copy), actual).startsWith("..") || actual !== path) throw new TestCommandError("Excluded test path escapes the copy.");
+      const backup = join(copy, `.nightproof-excluded-${randomUUID()}`);
+      await rename(path, backup); hidden.push({ path, backup });
+    }
+    for (;;) {
+      const start = Date.now(), generation = clock?.holes;
+      const result = await runOnce(copy, commands, kind, file, options);
+      const limit = options.timeoutMs ?? INITIAL_TEST_TIMEOUT_MS;
+      if (!clock || (clock.holes === generation && Date.now() - Math.max(start, clock.beat) <= 90_000 && Date.now() - start <= limit + Math.max(10_000, limit / 2))) return result;
+      await clock.discard(file || kind);
+    }
+  } finally {
+    for (const { path, backup } of hidden.reverse()) await rename(backup, path);
   }
 }
 
 export const testClock = new AsyncLocalStorage<{ beat: number; holes: number; discard(file: string): Promise<void> }>();
-async function runOnce(copy: string, commands: Pick<NightproofConfig["tests"], Kind>, kind: Kind, file: string,
-  options: { timeoutMs?: number; signal?: AbortSignal }): Promise<Result> {
+async function runOnce(copy: string, commands: Pick<NightproofConfig["tests"], Kind | "tool" | "excludedFiles">, kind: Kind, file: string,
+  options: { timeoutMs?: number; signal?: AbortSignal; captureOutput?: boolean }): Promise<Result> {
   if (options.signal?.aborted) throw cancelled();
   const timeoutMs = options.timeoutMs ?? INITIAL_TEST_TIMEOUT_MS;
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2**31 - 1) throw new TestCommandError("Invalid test time limit.");
@@ -133,10 +146,10 @@ async function runOnce(copy: string, commands: Pick<NightproofConfig["tests"], K
       // Inspect complete lines before trimming: there may be hundreds of unrelated errors after ours.
       fileDiagnostic = combined.split("\n").slice(0, -1).find(line => named.test(line))?.slice(0, maxCharacters);
     }
-    output = tail(combined);
+    output = options.captureOutput ? combined.slice(-2 * 1024 * 1024) : tail(combined);
     // Retain diagnostic recognition across chunks, without growing the output buffer.
     compilerOutput = tail(compilerOutput + text).replace(/\x1b\[[0-9;]*m/g, "");
-    compileError ||= compilationFailure(compilerOutput);
+    compileError ||= testTool(commands.tool).compilationFailure(compilerOutput);
   };
   const groupExists = () => {
     if (!child.pid) return false;

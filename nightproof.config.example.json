@@ -1,9 +1,13 @@
 {
   "target": {
     "folder": "../target-project",
-    "repository": "your-owner/your-repository"
+    "repository": "your-owner/your-repository",
+    "defaultBranch": "main",
+    "packageManager": "npm",
+    "sources": ["src"]
   },
   "tests": {
+    "tool": "vitest",
     "related": "npx vitest related {file} --run",
     "full": "npx vitest run",
     "types": "node_modules/.bin/tsc -p tsconfig.spec.json --noEmit",

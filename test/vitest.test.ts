@@ -77,6 +77,19 @@ it.each(["related", "file"] as const)("runs %s in the copy and substitutes a fil
   await expect(access(join(copy, "sentinel"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
+it("hides recorded failures for the command and restores them even when execution fails", async () => {
+  const path = join(copy, "unstable.test.js");
+  await writeFile(path, "original test contents");
+  await writeFile(join(copy, "excluded.mjs"), "import {existsSync} from 'node:fs'; process.exitCode = existsSync('unstable.test.js') ? 9 : 0;");
+  const config = { ...commands(`${JSON.stringify(process.execPath)} excluded.mjs`), excludedFiles: ["unstable.test.js", "missing.test.js"] };
+  expect((await runTests(copy, config, "full", "")).state).toBe("passed");
+  expect(await readFile(path, "utf8")).toBe("original test contents");
+  await expect(runTests(copy, { ...config, full: "does-not-exist" }, "full", "")).rejects.toThrow("Unable to execute");
+  expect(await readFile(path, "utf8")).toBe("original test contents");
+  await expect(runTests(copy, { ...config, excludedFiles: ["../outside.test.js"] }, "full", "")).rejects.toThrow("Invalid excluded");
+  await symlink("/etc/hosts", join(copy, "linked.test.js"));
+  await expect(runTests(copy, { ...config, excludedFiles: ["linked.test.js"] }, "full", "")).rejects.toThrow("escapes the copy");
+});
 it("keeps our type diagnostic even when it scrolls out of the output tail", async () => {
   const file = "price.nightproof.test.ts";
   await writeFile(join(copy, "types.js"), `console.log('${file}(1,4): error TS2322');\nconsole.log('other.ts: error\\n'.repeat(200)); process.exitCode = 2;`);
@@ -88,6 +101,11 @@ it("keeps our type diagnostic even when it scrolls out of the output tail", asyn
     await writeFile(join(copy, "types.js"), `process.stdout.write('${other}: error'); process.exitCode = 2;`);
     expect((await runTests(copy, config, "types", file)).fileDiagnostic).toBeUndefined();
   }
+});
+it("can retain a bounded machine-readable discovery report without trimming its first lines", async () => {
+  const result = await runTests(copy, commands(`${base} lines`), "full", "", { captureOutput: true });
+  expect(result.output).toMatch(/^line-0\n/);
+  expect(result.output).toContain("line-249");
 });
 it("runs the full command without requiring a file and waits for a zero exit", async () => {
   const result = await runTests(copy, { related: "missing", file: "missing", full: `${base} args` }, "full", "");
