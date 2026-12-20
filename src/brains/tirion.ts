@@ -97,7 +97,7 @@ async function saveDiagnostics(run: SubagentRunResult, plan: PreparedTirionRun, 
     if (typeof secret === "string" && secret) text = text.replaceAll(secret, "[REDACTED]");
   }
   const lines = errorDetails(text).message.trimEnd().split(/\r?\n/).slice(-50)
-    .map(line => /^\s*(?:export )?\w+=|"(?:prompt|final_text|env)"\s*:/.test(line) ? "[REDACTED]" : line);
+    .map(line => /^\s*(?:export )?\w+=/.test(line) || /\b(?:prompt|final_text|env|environment)\b["']?\s*[:=]/i.test(line) ? "[REDACTED]" : line);
   await mkdir(folder, { recursive: true });
   await safeWriteFile(path, lines.join("\n"));
   return path;

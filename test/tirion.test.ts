@@ -127,6 +127,9 @@ it("saves the last 50 diagnostic lines only and names the redacted file on failu
     for (let n = 1; n <= 60; n++) console.error('diagnostic ' + n);
     console.error('synthetic-secret', prompt, 'private answer');
     console.error('PRIVATE_ENV=private value');
+    console.error('debug:', JSON.stringify({ env: { NAME: 'private value' } }));
+    console.error('debug: prompt: private input');
+    console.error('debug: final_text: private output');
     process.exitCode = 2;
   `);
   await expect(setup("private prompt").brain.generate(request)).rejects.toThrow("exit 2");
