@@ -38,6 +38,7 @@ export async function scanPullRequest(config: NightproofConfig, folder: string, 
     await mkdir(`${receipt}.work`, { recursive: true });
     try {
       await runScanner(folder, [
+        "-Dsonar.sensor.cache.project.enable=false",
         ...await scannerScope(config, folder), `-Dsonar.working.directory=${receipt}.work`,
         `-Dsonar.host.url=${config.sonarqube.url}`, `-Dsonar.projectKey=${config.sonarqube.projectKey}`,
         `-Dsonar.organization=${config.sonarqube.organisation}`, `-Dsonar.pullrequest.key=${pullRequest}`,
@@ -129,6 +130,7 @@ export async function scanMain(config: NightproofConfig, nightDir: string, log: 
   await rm(taskPath, { force: true });
   try {
     await runScanner(folder, [
+      "-Dsonar.sensor.cache.project.enable=false",
       ...await scannerScope(config, folder), `-Dsonar.working.directory=${work}`, `-Dsonar.scanner.metadataFilePath=${taskPath}`,
       `-Dsonar.host.url=${config.sonarqube.url}`, `-Dsonar.projectKey=${config.sonarqube.projectKey}`,
       `-Dsonar.organization=${config.sonarqube.organisation}`, `-Dsonar.branch.name=${config.target.defaultBranch ?? "main"}`,

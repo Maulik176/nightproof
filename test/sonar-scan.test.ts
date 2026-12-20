@@ -65,7 +65,7 @@ it("runs fresh full-suite coverage, invokes the pinned scanner without a shell, 
   expect(await readGaps(f.nightDir)).toEqual(gaps);
   const [scanner] = vi.mocked(spawn).mock.calls.filter(call => call[0] === process.execPath && call[1]?.[1] === "--scanner-child");
   expect(scanner[1][2]).toBe(fileURLToPath(new URL("../node_modules/@sonar/scan/bin/sonar-scanner.js", import.meta.url)));
-  expect(scanner[1]).toEqual(expect.arrayContaining(["-Dsonar.branch.name=main",
+  expect(scanner[1]).toEqual(expect.arrayContaining(["-Dsonar.branch.name=main", "-Dsonar.sensor.cache.project.enable=false",
     "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json", `-Dsonar.javascript.lcov.reportPaths=${join(f.nightDir, "coverage", "lcov.info")}`,
     expect.stringContaining("-Dsonar.externalIssuesReportPaths=")]));
   expect(scanner[2]).toMatchObject({ cwd: f.target, shell: false, detached: true, env: { SONAR_TOKEN: "synthetic-private-token" } });
@@ -105,6 +105,7 @@ it("keeps pull request scanner artifacts outside a target that ignores nothing",
   const invocation = JSON.parse(await readFile(`${receipt}.work/invocation.json`, "utf8"));
   expect(invocation.args).toContain(`-Dsonar.working.directory=${receipt}.work`);
   expect(invocation.args).toContain("-Dsonar.sources=.");
+  expect(invocation.args).toContain("-Dsonar.sensor.cache.project.enable=false");
 });
 it("scans without coverage when no provider is installed", async () => {
   f.config.tests.coverageAvailable = false;
