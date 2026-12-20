@@ -1,0 +1,39 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { selectBaseline } from "../src/tests/baseline.ts";
+import { runTests } from "../src/tests/vitest.ts";
+
+vi.mock("../src/tests/vitest.ts", () => ({ runTests: vi.fn() }));
+let copy: string;
+beforeEach(async () => { copy = await mkdtemp(join(tmpdir(), "nightproof-baseline-test-")); vi.mocked(runTests).mockReset(); });
+afterEach(async () => { await rm(copy, { recursive: true, force: true }); });
+function run(passed: string[], failed: string[], state: "passed" | "failed" = failed.length ? "failed" : "passed") {
+  vi.mocked(runTests).mockImplementationOnce(async () => {
+    await writeFile(join(copy, ".nightproof-baseline.json"), JSON.stringify({ testResults: [
+      ...passed.map(name => ({ name: join(copy, name), status: "passed" })),
+      ...failed.map(name => ({ name: join(copy, name), status: "failed" })),
+    ] }));
+    return { state, ms: 1, output: "" };
+  });
+}
+it("remembers a clean-code failure even when the retry passes, with the five-percent boundary allowed", async () => {
+  const passing = Array.from({ length: 19 }, (_, n) => `src/${n}.test.ts`);
+  run(passing, ["src/flaky.test.ts"]); run([...passing, "src/flaky.test.ts"], []);
+  expect(await selectBaseline(copy, "vitest", {}, ["unit"])).toEqual({ projects: ["unit"], excludedFiles: ["src/flaky.test.ts"], skippedProjects: [] });
+  expect(runTests).toHaveBeenCalledTimes(2);
+});
+it("retries unavailable projects once, keeps a passing project and refuses an entirely unavailable selection", async () => {
+  run([], [], "failed"); run([], [], "failed"); run(["src/ok.test.ts"], []);
+  const result = await selectBaseline(copy, "vitest", {}, ["browser", "unit"]);
+  expect(result.projects).toEqual(["unit"]); expect(result.skippedProjects[0].reason).toContain("clean code after one retry");
+  run([], [], "failed"); run([], [], "failed");
+  await expect(selectBaseline(copy, "vitest", {}, ["browser"])).rejects.toThrow("No test project");
+  run([], [], "failed"); run([], [], "failed");
+  await expect(selectBaseline(copy, "vitest", {}, [])).rejects.toThrow("Clean test files could not run");
+});
+it("does not discard unrelated passing files and refuses more than five percent failures", async () => {
+  run(["ok.test.ts"], ["bad.test.ts"]); run(["ok.test.ts"], ["bad.test.ts"]);
+  await expect(selectBaseline(copy, "vitest", {}, [])).rejects.toThrow("more than 5%");
+});

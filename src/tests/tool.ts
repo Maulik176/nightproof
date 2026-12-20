@@ -4,7 +4,7 @@ export const supportedTestTools = ["vitest", "jest"] as const;
 export type TestTool = typeof supportedTestTools[number];
 export interface Assertion { title: string; status: string; failureMessages: string[] }
 export interface Suite { name: string; assertionResults: Assertion[]; message: string }
-export interface ToolOptions { config?: string; projects?: string[] }
+export interface ToolOptions { config?: string; projects?: string[]; excludedFiles?: string[] }
 interface Manifest { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> }
 
 export function detectTestTool(manifests: Manifest[], files: string[]): TestTool | undefined {
@@ -18,7 +18,10 @@ export function testToolCandidates(manifests: Manifest[], files: string[]): Test
     || files.some(file => file.startsWith(`${name}.config.`)));
 }
 const flagsFor = (options: ToolOptions, jest = false) => (options.config ? ` --config ${JSON.stringify(options.config)}` : "")
-  + (options.projects ?? []).map(name => ` ${jest ? "--selectProjects" : "--project"} ${JSON.stringify(name)}`).join("");
+  + (options.projects ?? []).map(name => ` ${jest ? "--selectProjects" : "--project"} ${JSON.stringify(name)}`).join("")
+  + (options.excludedFiles ?? []).map(file => jest
+    ? ` --testPathIgnorePatterns ${JSON.stringify(file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))}`
+    : ` --exclude ${JSON.stringify(file)}`).join("");
 
 function projects(json: string, jest: boolean): string[] {
   const value = JSON.parse(json), rows = jest ? value.configs : value;
@@ -61,6 +64,24 @@ export function testTool(name: TestTool = "vitest") {
       : `node_modules/.bin/vitest list --filesOnly --json=${report}${flagsFor(options)}`,
     discoveryFromOutput: jest,
     readProjects: (json: string) => projects(json, jest),
+    readFiles(json: string, copy: string): string[] {
+      const rows = JSON.parse(json);
+      if (!Array.isArray(rows)) throw new Error("Invalid file discovery report");
+      return [...new Set<string>(rows.map(row => relative(copy, resolve(copy, row.file))))];
+    },
+    readRunReport(json: string | undefined, copy: string): { passed: string[]; failed: string[] } | undefined {
+      let rows: unknown;
+      try { rows = JSON.parse(json ?? "null")?.testResults; } catch { return; }
+      if (!Array.isArray(rows)) return;
+      const result: { passed: string[]; failed: string[] } = { passed: [], failed: [] };
+      for (const row of rows) {
+        if (typeof row?.name !== "string" || !["passed", "failed"].includes(row.status)) continue;
+        const file = relative(copy, resolve(copy, row.name));
+        if (!file || file.startsWith("../") || file.includes("\\")) return;
+        result[row.status as "passed" | "failed"].push(file);
+      }
+      return result;
+    },
     reportCommand: (command: string, report: string) => `${command} ${jest ? "--json" : "--reporter=json"} --outputFile=${report}`,
     readReport(json: string | undefined, copy: string, file: string): Suite | undefined {
       let suites: unknown;

@@ -1,4 +1,4 @@
-import { readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { githubBranch, initProject } from "../src/init.ts";
@@ -37,6 +37,35 @@ it("detects named test projects and SonarQube properties without asking for secr
   expect(config.tests.projects).toEqual(["unit"]);
   expect(config.sonarqube).toMatchObject({ projectKey: "found", organisation: "found-org" });
   expect(text).not.toContain("never-copy-this");
+});
+it("keeps runnable projects and excludes only failed clean files from every command", async () => {
+  const f = await projectFixture(); directory = f.directory;
+  await mkdir(join(f.target, "browser"));
+  await writeFile(join(f.target, "browser/browser.test.js"), "throw new Error('Browser executable does not exist');");
+  for (let index = 0; index < 20; index++) await writeFile(join(f.target, `src/ok-${index}.test.js`), "import {it} from 'vitest'; it('passes', () => {});\n");
+  await writeFile(join(f.target, "src/unbuilt.test.js"), "import './missing-built-package.js';");
+  await writeFile(join(f.target, "vitest.config.js"), "export default {test:{projects:[{test:{name:'unit',include:['src/*.test.js']}},{test:{name:'browser',include:['browser/*.test.js']}}]}};");
+  await f.git("add", "."); await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Mixed projects");
+  const path = join(directory, "settings.json");
+  await initProject(f.target, path, { ask, check: async () => checked });
+  const config = JSON.parse(await readFile(path, "utf8"));
+  expect(config.tests.projects).toEqual(["unit"]);
+  expect(config.tests.excludedFiles).toEqual(["src/unbuilt.test.js"]);
+  expect(config.tests.skippedProjects).toEqual([{ name: "browser", reason: expect.stringMatching(/could not run.*clean/i) }]);
+  for (const kind of ["full", "related", "file", "coverage"]) {
+    expect(config.tests[kind]).toContain('--project "unit"');
+    expect(config.tests[kind]).toContain('--exclude "src/unbuilt.test.js"');
+    expect(config.tests[kind]).not.toContain('--project "browser"');
+  }
+  expect(await f.git("status", "--porcelain", "--untracked-files=all")).toBe("");
+}, 30_000);
+it("stops rather than dropping more than five percent of clean test files", async () => {
+  const f = await projectFixture(); directory = f.directory;
+  await writeFile(join(f.target, "src/unbuilt.test.js"), "import './missing-built-package.js';");
+  await f.git("add", "."); await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Too many failures");
+  const path = join(directory, "settings.json");
+  await expect(initProject(f.target, path, { ask, check: async () => checked })).rejects.toThrow(/more than 5%/);
+  await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });
 });
 it("reads safe GitHub default-branch metadata and handles unavailable or malformed replies", async () => {
   const query = vi.fn(async () => ({ stdout: '{"defaultBranchRef":{"name":"trunk"}}' }));

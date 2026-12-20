@@ -9,6 +9,7 @@ import { errorDetails } from "./errors.ts";
 import { inspectProject, ProjectError, sourceFiles, withProjectCopy } from "./project.ts";
 import { detectTestTool, supportedTestTools, testTool, testToolCandidates, type TestTool } from "./tests/tool.ts";
 import { runTests } from "./tests/vitest.ts";
+import { selectBaseline } from "./tests/baseline.ts";
 
 export type Ask = (field: string, sentence: string) => Promise<string>;
 async function prompt(field: string, sentence: string): Promise<string> {
@@ -69,6 +70,7 @@ export async function initProject(target: string, settings = "nightproof.config.
       return adapter.readProjects(adapter.discoveryFromOutput ? run.output : await readFile(join(copy, report), "utf8"));
     });
   } catch { throw new ProjectError("Test projects could not be discovered; install the target dependencies and fix the test configuration before running init."); }
+  const selection = await withProjectCopy(info.folder, copy => selectBaseline(copy, tool, { config: testConfig }, projects));
   const sources = sourceFiles(info.files);
   const folders = [...new Set(sources.map(file => /^(.*?(?:src|lib|app|source))(?:\/|$)/.exec(dirname(file))?.[1] ?? dirname(file)))];
   const product = folders.filter(folder => /(?:^|\/)(?:src|lib|app|source)$/.test(folder));
@@ -93,7 +95,7 @@ export async function initProject(target: string, settings = "nightproof.config.
   const hasCompiler = info.manifests.some(pkg => pkg.devDependencies?.typescript || pkg.dependencies?.typescript);
   const config: NightproofConfig = {
     target: { folder: info.folder, repository, defaultBranch: branch, packageManager: manager as "npm" | "pnpm" | "yarn", sources: roots },
-    tests: { tool, ...(testConfig && { config: testConfig }), projects, ...adapter.commands({ config: testConfig }),
+    tests: { tool, ...(testConfig && { config: testConfig }), ...selection, ...adapter.commands({ config: testConfig, ...selection }),
       ...(hasTypes && hasCompiler && tsconfig && { types: `node_modules/.bin/tsc -p ${JSON.stringify(tsconfig)} --noEmit` }) },
     closingTime: "07:00", bugsPerFile: 15, maxRounds: 3, tirionTimeoutSeconds: 600,
     models: { everyday: "gpt-6.1-terra", stronger: "gpt-6.2-astra", providerProfile: "chatgpt" },
