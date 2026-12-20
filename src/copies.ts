@@ -65,7 +65,7 @@ export async function linkDependencies(target: string, copy: string, settings: {
       if (next && (entry.isDirectory() || (entry.isSymbolicLink() && (await stat(original)).isDirectory()))) await overlay(original, destination, next);
       else {
         const resolved = await realpath(original);
-        const local = roots.find(root => root !== "." && within(resolved, join(source, root)));
+        const local = within(resolved, source) && !relative(source, resolved).split(sep).includes("node_modules");
         await link(local ? resolve(copy, relative(source, resolved)) : original, destination);
       }
     }

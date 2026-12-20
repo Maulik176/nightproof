@@ -103,6 +103,16 @@ it("keeps hoisted and pnpm workspace links inside each copy so another package c
   expect(await readFile(join(target, a, "index.js"), "utf8")).toContain("value = 1");
   await removeCopy(target, night, copy);
 }, 30_000);
+it("remaps dependencies on the root workspace package too", async () => {
+  await mkdir(join(target, "packages/a"), { recursive: true });
+  await writeFile(join(target, "package.json"), '{"name":"root-package","workspaces":["packages/*"]}');
+  await writeFile(join(target, "packages/a/package.json"), '{"name":"a"}');
+  await git("add", "package.json", "packages"); await git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Root workspace package");
+  await symlink(target, join(target, "node_modules/root-package"));
+  const copy = await createCopy(target, night, "referee");
+  expect(await realpath(join(copy, "node_modules/root-package"))).toBe(copy);
+  await removeCopy(target, night, copy);
+});
 it("remaps workspace bins and links inside symlinked dependency scopes", async () => {
   await mkdir(join(target, "packages/a"), { recursive: true });
   await writeFile(join(target, "packages/a/package.json"), '{"name":"@fixture/a"}');
