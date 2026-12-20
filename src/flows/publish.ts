@@ -16,7 +16,8 @@ import { readOptional, safeWriteFile } from "../files.ts";
 import { sonarClient, SonarError, type SonarClient } from "../sonar/client.ts";
 import { readGaps, saveGaps } from "../sonar/gap-report.ts";
 import { scanPullRequest } from "../sonar/scan.ts";
-import { runTests, stopRunningTests } from "../tests/vitest.ts";
+import { stopRunningTests } from "../tests/vitest.ts";
+import { coverageSuite } from "../tests/coverage.ts";
 
 const execute = promisify(execFile);
 interface Version { head?: string; scanHead?: string; suite?: boolean; failures?: number; rejected?: boolean; reason?: string; proof?: boolean }
@@ -137,15 +138,7 @@ export async function publish(o: Options) {
     catch { throw new Error("GitHub command failed; retry publishing"); }
   };
   const shutdown = new AbortController();
-  const suite = async () => {
-    await rm(join(folder, "coverage", "lcov.info"), { force: true });
-    const run = await runTests(folder, { ...config.tests, full: config.tests.coverage }, "full", "", { signal: shutdown.signal });
-    if (run.state === "passed") {
-      const coverage = await readOptional(join(folder, "coverage", "lcov.info"));
-      if (!coverage || !/^SF:.+/m.test(coverage) || !/^DA:\d+,\d+/m.test(coverage) || !/^end_of_record$/m.test(coverage)) throw new Error("Publish suite did not produce fresh coverage");
-    }
-    return run;
-  };
+  const suite = () => coverageSuite(config, folder, join(nightDir, "coverage", "lcov.info"), { files: [test], signal: shutdown.signal });
   const scan = async () => {
     const head = await git("rev-parse", "HEAD");
     return scanPullRequest(config, folder, String(state.pr!.number), branch, head, join(dir, `${head}.scan`), client, nightDir);

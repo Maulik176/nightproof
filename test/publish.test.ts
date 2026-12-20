@@ -253,7 +253,7 @@ it.each(["invalid repair", "unproven repair", "repair suite", "red gate", "new s
   if (reason === "new suite" || reason === "repair suite") {
     const real = tests.runTests;
     vi.spyOn(tests, "runTests").mockImplementation(async (...args) => {
-      if (args[0] === f.folder && (await readFile(join(f.folder, testFile), "utf8").catch(() => "")) === (reason === "new suite" ? authored : repaired)) {
+      if (args[1].full === f.config.tests.coverage && (await readFile(join(args[0], testFile), "utf8").catch(() => "")) === (reason === "new suite" ? authored : repaired)) {
         return { state: "failed", ms: 1, output: "interaction with another suite", reason: "suite conflict" };
       }
       return real(...args);

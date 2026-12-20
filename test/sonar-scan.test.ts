@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as realDelay } from "node:timers";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { sonarClient } from "../src/sonar/client.ts";
-import { assertCleanMain, scanMain, scanPullRequest, waitForAnalysis } from "../src/sonar/scan.ts";
+import { assertCleanMain, scanMain, scanPullRequest, scannerScope, waitForAnalysis } from "../src/sonar/scan.ts";
 import { readGaps, saveGaps } from "../src/sonar/gap-report.ts";
 import { fixture } from "./hunt-fixture.ts";
 
@@ -67,22 +67,58 @@ it("runs fresh full-suite coverage, invokes the pinned scanner without a shell, 
   const [scanner] = vi.mocked(spawn).mock.calls.filter(call => call[0] === process.execPath && call[1]?.[1] === "--scanner-child");
   expect(scanner[1][2]).toBe(fileURLToPath(new URL("../node_modules/@sonar/scan/bin/sonar-scanner.js", import.meta.url)));
   expect(scanner[1]).toEqual(expect.arrayContaining(["-Dsonar.branch.name=main",
-    "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json", "-Dsonar.javascript.lcov.reportPaths=coverage/lcov.info",
+    "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json", `-Dsonar.javascript.lcov.reportPaths=${join(f.nightDir, "coverage", "lcov.info")}`,
     expect.stringContaining("-Dsonar.externalIssuesReportPaths=")]));
   expect(scanner[2]).toMatchObject({ cwd: f.target, shell: false, detached: true, env: { SONAR_TOKEN: "synthetic-private-token" } });
   expect(vi.mocked(execFile).mock.calls.some(call => call[0] === "npx")).toBe(false);
-  const invocation = JSON.parse(await readFile(join(f.target, ".scannerwork/invocation.json"), "utf8"));
+  const invocation = JSON.parse(await readFile(join(f.nightDir, "sonar-main/invocation.json"), "utf8"));
   expect(invocation).toMatchObject({ hasSonarToken: true, hasGitHubToken: false });
   expect(JSON.stringify(invocation)).not.toContain("synthetic-private-token");
   expect(JSON.stringify(f.events)).not.toContain("synthetic-private-token");
   expect((fetcher.mock.calls[0][0] as URL).searchParams.get("id")).toBe("task-fixture");
+});
+it("leaves a target clean across repeated scans even when generated folders are not ignored", async () => {
+  await writeFile(join(f.target, ".gitignore"), "node_modules\n");
+  await f.git("add", ".gitignore");
+  await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "Do not ignore artifacts");
+  await scanMain(f.config, f.nightDir, f.log, client());
+  expect((await f.git("status", "--porcelain", "--untracked-files=all")).stdout.trim()).toBe("");
+  await expect(scanMain(f.config, f.nightDir, f.log, client())).resolves.toHaveLength(1);
+});
+it("uses settings for scanner scope only when the target has no properties file", async () => {
+  f.config.target.sources = ["src"];
+  Object.assign(f.config.sonarqube, { tests: ["test"], testInclusions: ["test/**/*.test.ts"], exclusions: ["src/generated/**"] });
+  await scanMain(f.config, f.nightDir, f.log, client());
+  const args = vi.mocked(spawn).mock.calls.find(call => call[1]?.[1] === "--scanner-child")![1]!;
+  expect(args).toEqual(expect.arrayContaining(["-Dsonar.sources=src", "-Dsonar.tests=test", "-Dsonar.test.inclusions=test/**/*.test.ts", "-Dsonar.exclusions=src/generated/**"]));
+});
+it("keeps existing scanner properties authoritative for main and pull request scans", async () => {
+  await writeFile(join(f.target, "sonar-project.properties"), "sonar.sources=existing-source\nsonar.tests=existing-tests\n");
+  expect(await scannerScope(f.config, f.target)).toEqual([]);
+});
+it("keeps pull request scanner artifacts outside a target that ignores nothing", async () => {
+  await writeFile(join(f.target, ".gitignore"), "node_modules\n");
+  await f.git("add", ".gitignore"); await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "No artifact ignores");
+  const { scan, receipt } = await savedPullRequest();
+  await rm(receipt);
+  expect(await scan()).toMatchObject({ status: "OK" });
+  expect((await f.git("status", "--porcelain", "--untracked-files=all")).stdout.trim()).toBe("");
+  const invocation = JSON.parse(await readFile(`${receipt}.work/invocation.json`, "utf8"));
+  expect(invocation.args).toContain(`-Dsonar.working.directory=${receipt}.work`);
+  expect(invocation.args).toContain("-Dsonar.sources=.");
+});
+it("scans without coverage when no provider is installed", async () => {
+  f.config.tests.coverageAvailable = false;
+  await scanMain(f.config, f.nightDir, f.log, client());
+  const invocation = JSON.parse(await readFile(join(f.nightDir, "sonar-main/invocation.json"), "utf8"));
+  expect(invocation.args.some((arg: string) => arg.includes("lcov.reportPaths"))).toBe(false);
 });
 it("scans the configured default branch and omits an unspecified tsconfig", async () => {
   await f.git("branch", "-m", "develop");
   f.config.target.defaultBranch = "develop";
   delete f.config.sonarqube.tsconfigPath;
   await scanMain(f.config, f.nightDir, f.log, client());
-  const invocation = JSON.parse(await readFile(join(f.target, ".scannerwork/invocation.json"), "utf8"));
+  const invocation = JSON.parse(await readFile(join(f.nightDir, "sonar-main/invocation.json"), "utf8"));
   expect(invocation.args).toContain("-Dsonar.branch.name=develop");
   expect(invocation.args.some((arg: string) => arg.includes("tsconfigPaths"))).toBe(false);
 });
@@ -109,7 +145,7 @@ it.each(["main", "pull request"])("stops a hanging %s scanner and its child at f
   const kills = vi.spyOn(process, "kill");
   const scanning = kind === "main" ? scanMain(f.config, f.nightDir, f.log, client()) : scan();
   const rejected = expect(scanning).rejects.toThrow("SonarQube scanner timed out after five minutes");
-  const pidsPath = join(f.target, ".scannerwork/pids.json");
+  const pidsPath = kind === "main" ? join(f.nightDir, "sonar-main/pids.json") : `${receipt}.work/pids.json`;
   let pids: number[] | undefined;
   for (let i = 0; i < 200 && !pids; i++) {
     pids = await readFile(pidsPath, "utf8").then(JSON.parse).catch(() => undefined);
