@@ -90,15 +90,15 @@ it("ignores a hanging npx on PATH for both main and pull request scans", async (
   expect(vi.mocked(spawn).mock.calls.filter(call => call[0] === process.execPath && call[1]?.[0].endsWith("/@sonar/scan/bin/sonar-scanner.js"))).toHaveLength(2);
   await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
 });
-it("stops a hanging scanner and its child at five minutes", async () => {
+it.each(["main", "pull request"])("stops a hanging %s scanner and its child at five minutes", async kind => {
   vi.stubEnv("FAKE_SCANNER", "hang");
   const { scan, receipt } = await savedPullRequest();
   await rm(receipt);
   const timeout = globalThis.setTimeout;
   const timer = vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms: number) => timeout(callback, ms === 300_000 ? 500 : ms)) as typeof setTimeout);
   const kills = vi.spyOn(process, "kill");
-  const scanning = scan();
-  const rejected = expect(scanning).rejects.toThrow(/scanner failed or timed out/);
+  const scanning = kind === "main" ? scanMain(f.config, f.nightDir, f.log, client()) : scan();
+  const rejected = expect(scanning).rejects.toThrow("SonarQube scanner timed out after five minutes");
   const pidsPath = join(f.target, ".scannerwork/pids.json");
   let pids: number[] | undefined;
   for (let i = 0; i < 200 && !pids; i++) {
@@ -108,6 +108,7 @@ it("stops a hanging scanner and its child at five minutes", async () => {
   expect(pids).toHaveLength(2);
   for (const pid of pids!) expect(() => process.kill(pid, 0)).not.toThrow();
   await rejected;
+  expect(kills).toHaveBeenCalledWith(-pids![0], "SIGKILL");
   kills.mockRestore();
   expect(timer).toHaveBeenCalledWith(expect.any(Function), 300_000);
   timer.mockRestore();

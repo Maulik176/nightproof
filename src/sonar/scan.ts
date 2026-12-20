@@ -14,6 +14,7 @@ import { readOptional, safeWriteFile } from "../files.ts";
 
 const execute = promisify(execFile);
 class ProcessingFailed extends SonarError {}
+class ScannerTimedOut extends SonarError {}
 const scanner = fileURLToPath(new URL("../../node_modules/@sonar/scan/bin/sonar-scanner.js", import.meta.url));
 
 /** Resolve our pinned scanner from Nightproof, never the target or the user's PATH. */
@@ -34,7 +35,7 @@ function runScanner(folder: string, args: string[]): Promise<void> {
     };
     const timer = setTimeout(() => {
       stop();
-      reject(new Error("Scanner timed out"));
+      reject(new ScannerTimedOut("SonarQube scanner timed out after five minutes"));
     }, 300_000);
     const append = (chunk: string) => {
       output += chunk;
@@ -73,6 +74,10 @@ export async function scanPullRequest(config: NightproofConfig, folder: string, 
         "-Dsonar.javascript.lcov.reportPaths=coverage/lcov.info", "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json"]);
     } catch (error) {
       // The scanner exits 1 for a computed red gate too. No other scanner error is a verdict.
+      if (error instanceof ScannerTimedOut) {
+        await rm(receipt, { force: true });
+        throw error;
+      }
       const failure = error as { code?: number; stdout?: string; stderr?: string };
       if (failure.code !== 1 || !/QUALITY GATE STATUS: FAILED/.test(`${failure.stdout ?? ""}\n${failure.stderr ?? ""}`)) {
         await rm(receipt, { force: true });
@@ -160,7 +165,10 @@ export async function scanMain(config: NightproofConfig, nightDir: string, log: 
       `-Dsonar.organization=${config.sonarqube.organisation}`, "-Dsonar.branch.name=main",
       `-Dsonar.externalIssuesReportPaths=${path}`, "-Dsonar.javascript.lcov.reportPaths=coverage/lcov.info",
       "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json"]);
-  } catch { throw new SonarError("SonarQube scanner failed or timed out; no issue keys were changed."); }
+  } catch (error) {
+    if (error instanceof ScannerTimedOut) throw error;
+    throw new SonarError("SonarQube scanner failed; no issue keys were changed.");
+  }
   let taskId: string | undefined;
   try { taskId = /^ceTaskId=(.+)$/m.exec(await readFile(taskPath, "utf8"))?.[1].trim(); }
   catch { /* Missing task receipt is not a completed analysis. */ }

@@ -72,7 +72,7 @@ All records are JSON lines or JSON files under `runs/<night>/`. A file that matt
 4. Every gap already closed in this file is still caught. Adding a test must not weaken an earlier one.
 5. If `tests.types` is configured, run it once in a fresh real-code copy with the new test. Reject a failure that names the test file and keep its diagnostic. Log failures that don't name it and keep the runtime proof.
 
-If any rule fails, the verdict is `REJECTED`, with the reason and the output that shows it.
+If any rule fails, the verdict is `REJECTED`, with the reason and the output that shows it. The feedback given to Writer and saved in its memory removes Referee checkout roots and JSON-report notices, but keeps useful test diagnostics. If nothing remains, it says: “All tests passed with the bug in place, so the new test does not detect it.” Writer stays inside its folder, never copies the project or runs inline code, and leaves bug simulation to Referee.
 
 ## 6. Handoffs
 
@@ -139,7 +139,7 @@ tirion --cd <copy> --prompt - --access workspace --prompt-permission-mode fail-o
 
 ## 10. SonarQube
 
-The target has its own SonarQube Cloud project. Gate: a custom gate, *Nightproof: no new issues*: Sonar way's conditions plus "issues on new code greater than 0". Sonar way alone judges ratings, never issue counts, so on Dec 17 it passed a pull request whose weak test SonarQube had flagged as a blocker; the custom gate failed the same pull request. TypeScript rules: *Sonar way comprehensive*, which checks test code most strictly. Scans run with `@sonar/scan` and pass `sonar.typescript.tsconfigPaths=tsconfig.spec.json`, so the rules that need types also read the test files. The token comes from `SONAR_TOKEN`. Measured on the hono copy: a scan of main takes about 1 min 37 s, a pull request scan about 35 s.
+The target has its own SonarQube Cloud project. Gate: a custom gate, *Nightproof: no new issues*: Sonar way's conditions plus "issues on new code greater than 0". Sonar way alone judges ratings, never issue counts, so on Dec 17 it passed a pull request whose weak test SonarQube had flagged as a blocker; the custom gate failed the same pull request. TypeScript rules: *Sonar way comprehensive*, which checks test code most strictly. Scans run with `@sonar/scan` and pass `sonar.typescript.tsconfigPaths=tsconfig.spec.json`, so the rules that need types also read the test files. The token comes from `SONAR_TOKEN`. Measured on the hono copy: a scan of main takes about 1 min 37 s, a pull request scan about 35 s. Both scans start Nightproof's pinned runtime dependency directly with `process.execPath`, resolved from Nightproof's code, never `npx` or the target's dependencies. Each scanner has a five-minute deadline that stops its process group. The first failed scan job retries after one minute; subsequent remote-job backoff is unchanged.
 
 | Need | Call |
 |---|---|
@@ -163,7 +163,7 @@ The target has its own SonarQube Cloud project. Gate: a custom gate, *Nightproof
 
 A heartbeat is written to `log.jsonl` every minute. If two are far apart, the computer slept or the crew was down, and the report says for how long. The report counts proven-and-published gaps separately from proven gaps not published yet.
 
-The report opens with what needs a person, then what was proven, then what went wrong. Every number is counted from the log.
+The report opens with what needs a person, then what was proven, then what went wrong. Every number is counted from the log. Empty Breaker answers have their own plain sentence in the log, and files with unresolved empty answers need a person; a subsequent successful Breaker handoff clears that hunt.
 
 **The report is the morning pull request's description**, so the whole morning happens in one place. It follows Orchid (Ralphthon San Francisco, 1st place, Mar 2026), which links every AI coding conversation to its pull request so a reviewer can ask "why did we choose this?" (Maulik's reference, Dec 14). Each proven test gets a card:
 
@@ -176,7 +176,7 @@ The report opens with what needs a person, then what was proven, then what went 
 **The first screen is short and honest.** A tired person reads it in 30 seconds, without opening anything. At most 25 lines, in this order:
 
 1. **Needs you:** what a person must do, first of all the pull request to approve, then the `might-be-a-bug` list.
-2. **The night in one line:** start, end, hours worked, and SonarQube's quality gate.
+2. **The night in one line:** start, end, time on shift, time working, time lost in failed or timed-out attempts, and SonarQube's quality gate. Shift time is elapsed log time. Working time is completed job attempts, not waits or failed attempts. Lost time is each failed attempt, even when its job later succeeds. Working and lost time exclude heartbeat holes; unmatched interrupted attempts are not counted as completed work. Scanner timeout count and scanner-stage minutes are shown separately. Older logs identify a timeout by the scanner diagnostic and an attempt lasting at least the old ten-minute deadline; their scanner-stage minutes include coverage/setup where an exact scanner start was not logged.
 3. **Best catches:** at most three, each one sentence in plain words from the bug's `userSees` ("A wrong password would have let anyone in"), with file and line.
 4. **What went wrong:** restarts, waits, gaps given up, tests rejected, files not reached, holes in the log. This part is always there and never folded. If nothing broke, it says what wasn't finished.
 

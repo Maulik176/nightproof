@@ -10,4 +10,8 @@ These were model refusals, not a scanner hang. The transport completed and deliv
 
 An empty JSON answer alone does not prove why the model declined. The explicit JWT and JWS answers establish the cryptographic-safety reason there; some other sessions record only the empty answer.
 
+## Time accounting
+
+Replaying the existing log without changing it gives 8.69 hours on shift, 5.88 hours in completed job attempts, and 2.81 hours lost in failed or timed-out job attempts. Sixteen scanner timeouts account for 161.32 minutes of scanner-stage time. For main scans the old log's stage begins at `sonar.coverage`; for PR scans it begins at `publish.pull-request`, so those minutes include main's coverage/setup rather than claiming precise scanner-only CPU time. Failed attempts total 168.51 minutes, including 162.22 minutes for the whole jobs containing those scanner timeouts. Retry backoff is never counted as work unless another job actually runs during it.
+
 The fix logs an unusable answer as its own sentence and puts unresolved files under “Needs a person” in the report. A subsequent successful Breaker handoff removes that hunt from the unresolved list. The prompt and model selection are unchanged: these changes do not try to override cryptographic-safety refusals.
