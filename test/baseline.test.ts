@@ -9,13 +9,13 @@ vi.mock("../src/tests/vitest.ts", () => ({ runTests: vi.fn() }));
 let copy: string;
 beforeEach(async () => { copy = await mkdtemp(join(tmpdir(), "nightproof-baseline-test-")); vi.mocked(runTests).mockReset(); });
 afterEach(async () => { await rm(copy, { recursive: true, force: true }); });
-function run(passed: string[], failed: string[], state: "passed" | "failed" = failed.length ? "failed" : "passed") {
+function run(passed: string[], failed: string[], state: "passed" | "failed" = failed.length ? "failed" : "passed", output = "") {
   vi.mocked(runTests).mockImplementationOnce(async () => {
     await writeFile(join(copy, ".nightproof-baseline.json"), JSON.stringify({ testResults: [
       ...passed.map(name => ({ name: join(copy, name), status: "passed" })),
       ...failed.map(name => ({ name: join(copy, name), status: "failed" })),
     ] }));
-    return { state, ms: 1, output: "" };
+    return { state, ms: 1, output };
   });
 }
 it("remembers a clean-code failure even when the retry passes, with the five-percent boundary allowed", async () => {
@@ -40,6 +40,13 @@ it("quarantines a file that fails only with coverage, even if its retry passes",
   const result = await selectBaseline(copy, "vitest", { coverageAvailable: true } as Parameters<typeof selectBaseline>[2], ["unit"]);
   expect(result.excludedFiles).toEqual(["src/timing.test.ts"]);
   expect(runTests).toHaveBeenCalledTimes(3);
+});
+it("gives a concrete plain reason for a project whose browser is missing", async () => {
+  run([], [], "failed", "browserType.launch: Executable doesn't exist");
+  run([], [], "failed", "browserType.launch: Executable doesn't exist");
+  run(["src/ok.test.ts"], []);
+  const result = await selectBaseline(copy, "vitest", {}, ["browser", "unit"]);
+  expect(result.skippedProjects[0].reason).toContain("browser executable is not installed");
 });
 it("does not discard unrelated passing files and refuses more than five percent failures", async () => {
   run(["ok.test.ts"], ["bad.test.ts"]); run(["ok.test.ts"], ["bad.test.ts"]);

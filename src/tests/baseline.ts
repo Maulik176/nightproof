@@ -17,7 +17,7 @@ export async function selectBaseline(copy: string, tool: TestTool, options: Tool
   for (const name of projects.length ? projects : [undefined]) {
     const commands = { tool, ...adapter.commands({ ...options, projects: name === undefined ? [] : [name] }) };
     const report = ".nightproof-baseline.json";
-    let passed = false;
+    let passed = false, diagnostic = "";
     const passing = new Set<string>(), failing = new Set<string>();
     for (let attempt = 0; attempt < 2; attempt++) {
       await rm(join(copy, report), { force: true });
@@ -25,12 +25,18 @@ export async function selectBaseline(copy: string, tool: TestTool, options: Tool
       const rows = adapter.readRunReport(await readFile(join(copy, report), "utf8").catch(() => undefined), copy);
       for (const file of rows?.passed ?? []) passing.add(file);
       for (const file of rows?.failed ?? []) failing.add(file);
+      diagnostic += run.output;
       passed ||= run.state === "passed";
       if (run.state === "passed") break;
     }
     if (!passed && !passing.size) {
       if (name === undefined) throw new ProjectError("Clean test files could not run; fix the test configuration and dependencies before running init.");
-      selected.skippedProjects.push({ name, reason: `Project ${name} could not run on clean code after one retry; its runtime, build or service is unavailable here.` });
+      let why = "its clean tests or required local runtime could not run here";
+      if (/Executable (?:doesn't|does not) exist|browser.*not installed/i.test(diagnostic)) why = "its browser executable is not installed";
+      else if (/Cannot find (?:module|package)|Failed to (?:load|resolve).*dist|ENOENT.*dist/i.test(diagnostic)) why = "a required package or built file is missing";
+      else if (/EPERM|EACCES|operation not permitted|permission denied/i.test(diagnostic)) why = "its runtime was refused access to a required local resource";
+      else if (/ECONNREFUSED|Failed to start|fetch failed|workerd/i.test(diagnostic)) why = "its required runtime or service could not start";
+      selected.skippedProjects.push({ name, reason: `Project ${name} could not run on clean code after one retry because ${why}.` });
       continue;
     }
     if (name !== undefined) selected.projects.push(name);
