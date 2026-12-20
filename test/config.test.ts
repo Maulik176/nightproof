@@ -110,6 +110,8 @@ describe("loadConfig", () => {
   });
 
   it.each([
+    ["tests.tool", "mocha"], ["tests.config", "../outside"], ["tests.projects", "unit"], ["tests.projects", [3]],
+    ["target.packageManager", "bun"],
     ["target.defaultBranch", "--bad"], ["target.defaultBranch", "a..b"], ["target.defaultBranch", 3],
     ["target.sources", []], ["target.sources", ["../outside"]], ["sonarqube.tsconfigPath", "/outside"],
     ["sonarqube.tsconfigPath", false], ["sonarqube.tsconfigPath", ""],

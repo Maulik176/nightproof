@@ -6,11 +6,52 @@ It writes missing tests and proves that they catch the bugs.
 Plain code decides every verdict, count and status.
 A person reviews and approves one pull request in the morning.
 
+## Supported projects and limits
+
+- JavaScript and TypeScript Git repositories hosted on GitHub, with a committed
+  root `package.json` and dependencies already installed.
+- A single package, or npm, pnpm and Yarn workspaces using **node_modules**.
+  Yarn Plug'n'Play, Bun/Deno projects and non-GitHub publishing are unsupported.
+  Hoisted, scoped and pnpm virtual-store workspace links stay inside each copy.
+- Vitest runs through one root configuration, which must include the workspace
+  packages and generated `*.nightproof.test.ts`/`tsx` files. Existing Vitest commands
+  and proof rules retain their behavior. Browser mode and external services are
+  not provisioned by Nightproof; the installed test environment must work locally.
+- Coverage must be LCOV at `coverage/lcov.info`. Type checking is optional.
+  Init detects conventional root tsconfigs; complex build scripts and per-package
+  compiler orchestration need command settings, not changes to Nightproof.
+- Commands are argument lists, not shell programs: no pipelines, environment
+  assignment or redirection. Use existing project scripts only when they forward
+  runner arguments correctly, or set direct local runner commands.
+- A failed or unsupported setup gets an actionable diagnostic, not a promise that
+  Nightproof can adapt any build system. The smoke mutation is a readiness check,
+  not a claim about the strength of the entire test suite.
+
 ## Configuration
 
-Copy `nightproof.config.example.json` to `nightproof.config.json` and fill in the
-values for the target project. `loadConfig()` in `src/config.ts` reads that file
+From Nightproof's folder, initialize each project into its own external settings file:
+
+```sh
+node src/cli.ts init --target ../my-project --config projects/my-project.json
+node src/cli.ts check --config projects/my-project.json
+```
+
+Install and commit the target first. `init` detects npm/pnpm/Yarn, the test tool,
+its configuration and named test projects, a root tsconfig, source folders,
+GitHub origin and default branch (origin HEAD, then GitHub metadata). It reads
+SonarQube names from `sonar-project.properties` when present. It asks only for
+missing settings, never a token. It creates the file exclusively outside the
+target, never overwrites it, then runs `check`; a failed check leaves the settings
+available for correction. Missing metadata needs an interactive terminal.
+
+Alternatively, copy `nightproof.config.example.json` to `nightproof.config.json`
+and fill in the values for the target project. `loadConfig()` in `src/config.ts` reads that file
 (or an explicit path) and reports all field problems in one error.
+`tests.tool` defaults to Vitest for existing settings; detected `tests.config`
+and `tests.projects` document the runner setup, while the four command settings
+are the executable source of truth. A root runner config must include all desired
+workspace projects. `target.packageManager` records detection; Nightproof uses
+installed local executables, never an implicit package-manager install.
 
 - `target.folder` must exist; relative paths start at the config file's folder.
   `target.repository` is the only allowed GitHub destination, in `owner/name` form.

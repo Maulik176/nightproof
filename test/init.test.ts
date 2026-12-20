@@ -1,0 +1,107 @@
+import { readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import { githubBranch, initProject } from "../src/init.ts";
+import { checkProject } from "../src/check.ts";
+import { projectFixture } from "./project-fixture.ts";
+
+let directory: string;
+afterEach(async () => { if (directory) await rm(directory, { recursive: true, force: true }); });
+const checked = { ok: true, problems: [], proof: { tests: true, coverage: true, mutation: true }, ready: { tirion: true, github: true, sonarqube: true } };
+const ask = vi.fn(async (field: string) => ({ "sonarqube.projectKey": "sample-project", "sonarqube.organisation": "sample-org" }[field] ?? "unexpected"));
+it.each([{ typescript: true }, {}, { workspace: true, manager: "pnpm" as const, branch: "develop" }])("detects settings, asks only missing SonarQube names, then runs check: %j", async options => {
+  const f = await projectFixture(options); directory = f.directory; ask.mockClear();
+  const path = join(directory, "settings.json"), check = vi.fn(async () => checked);
+  const result = await initProject(f.target, path, { ask, check });
+  expect(result.check).toEqual(checked);
+  const config = JSON.parse(await readFile(path, "utf8"));
+  expect(config.target).toMatchObject({ folder: f.target, repository: "sample/project", packageManager: options.manager ?? "npm", defaultBranch: options.branch ?? "main" });
+  expect(config.tests).toMatchObject({ tool: "vitest", config: "vitest.config.js", projects: [] });
+  expect(Boolean(config.sonarqube.tsconfigPath)).toBe(Boolean(options.typescript));
+  expect(config.tests.types).toBeUndefined();
+  expect(ask.mock.calls.map(([field]) => field)).toEqual(["sonarqube.projectKey", "sonarqube.organisation"]);
+  expect(check).toHaveBeenCalledWith(expect.objectContaining({ target: expect.objectContaining({ folder: f.target }) }));
+  expect(await f.git("status", "--porcelain", "--untracked-files=all")).toBe("");
+  await expect(initProject(f.target, path, { ask, check })).rejects.toThrow("already exists");
+});
+it("detects named test projects and SonarQube properties without asking for secrets", async () => {
+  const f = await projectFixture(); directory = f.directory;
+  await writeFile(join(f.target, "vitest.config.js"), "export default {test:{projects:[{test:{name:'unit',include:['src/*.test.js']}}]}};");
+  await writeFile(join(f.target, "sonar-project.properties"), "sonar.projectKey=found\nsonar.organization=found-org\nsonar.host.url=https://sonarcloud.io\nsonar.token=never-copy-this\n");
+  await f.git("add", "."); await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Configuration");
+  const prompt = vi.fn(async () => "must not ask"), path = join(directory, "settings.json");
+  await initProject(f.target, path, { ask: prompt, check: async () => checked });
+  const text = await readFile(path, "utf8"), config = JSON.parse(text);
+  expect(prompt).not.toHaveBeenCalled();
+  expect(config.tests.projects).toEqual(["unit"]);
+  expect(config.sonarqube).toMatchObject({ projectKey: "found", organisation: "found-org" });
+  expect(text).not.toContain("never-copy-this");
+});
+it("reads safe GitHub default-branch metadata and handles unavailable or malformed replies", async () => {
+  const query = vi.fn(async () => ({ stdout: '{"defaultBranchRef":{"name":"trunk"}}' }));
+  expect(await githubBranch("sample/project", query)).toBe("trunk");
+  expect(query).toHaveBeenCalledWith("gh", ["repo", "view", "sample/project", "--json", "defaultBranchRef"], expect.objectContaining({ timeout: 10_000 }));
+  for (const stdout of ["{", "null", "{}", '{"defaultBranchRef":{"name":3}}']) {
+    query.mockResolvedValueOnce({ stdout }); expect(await githubBranch("sample/project", query)).toBeUndefined();
+  }
+  query.mockRejectedValueOnce(new Error("offline")); expect(await githubBranch("sample/project", query)).toBeUndefined();
+});
+it.each(["discovery", "config-path", "sonar-url", "secret", "noninteractive"])("gives a safe fix and writes no settings for %s", async kind => {
+  const f = await projectFixture(); directory = f.directory;
+  if (kind === "discovery") await writeFile(join(f.target, "vitest.config.js"), "throw new Error('broken config');");
+  if (kind === "config-path") {
+    const pkg = JSON.parse(await readFile(join(f.target, "package.json"), "utf8")); pkg.scripts.test = "vitest --config ../outside.js";
+    await writeFile(join(f.target, "package.json"), JSON.stringify(pkg));
+  }
+  if (kind === "sonar-url") await writeFile(join(f.target, "sonar-project.properties"), "sonar.host.url=https://user:secret@sonar.invalid\n");
+  await f.git("add", "."); await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "Bad setting");
+  const path = join(directory, "settings.json");
+  const original = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+  Object.defineProperty(process.stdin, "isTTY", { value: false, configurable: true });
+  try {
+    await expect(initProject(f.target, path, { ...(kind !== "noninteractive" && { ask: kind === "secret" ? async () => "sqp_not-a-project" : ask }), check: async () => checked })).rejects.toThrow(/; .+\.$/);
+    await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally { if (original) Object.defineProperty(process.stdin, "isTTY", original); else Reflect.deleteProperty(process.stdin, "isTTY"); }
+});
+it("runs the real smoke check at the end and keeps settings when a service is not ready", async () => {
+  const f = await projectFixture(); directory = f.directory;
+  const path = join(directory, "settings.json");
+  const result = await initProject(f.target, path, { ask, check: config => checkProject(config, {
+    probe: async () => { throw new Error("offline service"); }, client: { components: async () => { throw new Error("offline service"); } },
+  }) });
+  expect(result.check).toMatchObject({ ok: false, proof: { tests: true, coverage: true, mutation: true } });
+  expect(JSON.parse(await readFile(path, "utf8")).target.folder).toBe(f.target);
+});
+it("uses GitHub metadata only when the remote HEAD is missing and diagnoses invalid input", async () => {
+  const f = await projectFixture(); directory = f.directory;
+  await f.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD");
+  const branch = vi.fn(async () => "trunk");
+  const path = join(directory, "settings.json");
+  await initProject(f.target, path, { ask, githubBranch: branch, check: async () => checked });
+  expect(branch).toHaveBeenCalledWith("sample/project");
+  expect(JSON.parse(await readFile(path, "utf8")).target.defaultBranch).toBe("trunk");
+  await expect(initProject(f.target, join(directory, "invalid.json"), { ask: async () => "", githubBranch: async () => undefined })).rejects.toThrow("target.defaultBranch is not valid");
+});
+it("refuses direct and symlinked output inside the target before asking anything", async () => {
+  const f = await projectFixture(); directory = f.directory;
+  await symlink(f.target, join(directory, "alias"));
+  const prompt = vi.fn(async () => "");
+  for (const path of [join(f.target, "settings.json"), join(directory, "alias/new/settings.json")]) {
+    await expect(initProject(f.target, path, { ask: prompt, check: async () => checked })).rejects.toThrow("outside the target");
+  }
+  expect(prompt).not.toHaveBeenCalled();
+});
+it("asks for genuinely missing metadata and normalizes unsupported tools", async () => {
+  const f = await projectFixture(); directory = f.directory;
+  await f.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD"); await f.git("remote", "remove", "origin");
+  const pkg = JSON.parse(await readFile(join(f.target, "package.json"), "utf8")); delete pkg.packageManager;
+  await writeFile(join(f.target, "package.json"), JSON.stringify(pkg)); await f.git("add", ".");
+  await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "No metadata");
+  const fields: string[] = [];
+  await initProject(f.target, join(directory, "settings.json"), { ask: async field => { fields.push(field); return { "target.packageManager": "npm", "target.repository": "sample/project", "target.defaultBranch": "develop", "sonarqube.projectKey": "sample", "sonarqube.organisation": "org" }[field] ?? "unexpected"; }, check: async () => checked, githubBranch: async () => undefined });
+  expect(fields).toContain("target.defaultBranch"); expect(fields).toContain("target.repository"); expect(fields).toContain("target.packageManager");
+  await rm(join(f.target, "vitest.config.js")); delete pkg.devDependencies; pkg.scripts.test = "mocha";
+  await writeFile(join(f.target, "package.json"), JSON.stringify(pkg)); await f.git("add", ".");
+  await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Unsupported");
+  await expect(initProject(f.target, join(directory, "other.json"), { ask, check: async () => checked })).rejects.toThrow(/supported test tool.*; .+\.$/);
+});

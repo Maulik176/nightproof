@@ -4,6 +4,27 @@ Nightproof is a night crew for teams that merge AI-written code faster than they
 
 This file is the contract. Read it before changing anything in `src/`.
 
+## Project settings and supported scope
+
+Supported projects are committed JavaScript/TypeScript GitHub repositories with
+an installed root package, either single-package or npm/pnpm/Yarn node_modules
+workspaces. Vitest uses a root config spanning all packages. Yarn Plug'n'Play,
+Bun/Deno, non-GitHub publishing and provisioning browsers/external services are
+out of scope. Coverage is LCOV at coverage/lcov.info. Commands are argument lists,
+not shell scripts. Init detects conventional root tsconfigs; complex builds and
+per-package type-check orchestration are settings, not source-code extensions.
+Generated test files must be included by the target runner config. Unsupported
+shapes produce a plain sentence and a fix, never a stack trace.
+
+A new project gets a settings file, not a Nightproof source change. `init --target
+<folder> [--config <file>]` detects the installed package manager, runner/config,
+runner project names in a throwaway clone, root tsconfig, GitHub origin, default
+branch and source folders. SonarQube names come from project properties or a
+person. Only undetected settings are asked for; tokens are never requested or
+stored. The destination defaults to Nightproof's current folder, must be outside
+the target even through symlinks, and is exclusively created, never overwritten.
+`init` runs `check` after saving; failure keeps the file for correction.
+
 ## 1. The crew
 
 Four Omega agents. Each has one job and hands its work on in writing.

@@ -4,6 +4,7 @@ import { ConfigError, loadConfig, projectStateRoot } from "./config.ts";
 import { report } from "./agents/reporter.ts";
 import { checkProject, type CheckResult } from "./check.ts";
 import { ProjectError } from "./project.ts";
+import { initProject } from "./init.ts";
 import { sweepCopies } from "./copies.ts";
 import { captureReceived } from "./agents/writer.ts";
 import { close } from "./flows/close.ts";
@@ -20,7 +21,7 @@ import { openIssues } from "./sonar/next-gap.ts";
 import { startShift, status } from "./shift.ts";
 import { requirePower, ShiftError } from "./night.ts";
 
-const usage = "Usage: node src/cli.ts start --night <name> [--until HH:MM] [--files a,b] | status | hunt <file> [--bugs <positive integer>] | close <gap key> [--night <name>] | publish <file> [--night <name>] | rank [--top 10] | list | report --night <name> | check (all commands accept --config <file>)";
+const usage = "Usage: node src/cli.ts start --night <name> [--until HH:MM] [--files a,b] | status | hunt <file> [--bugs <positive integer>] | close <gap key> [--night <name>] | publish <file> [--night <name>] | rank [--top 10] | list | report --night <name> | check | init --target <folder> (all commands accept --config <file>)";
 export function parseHuntArgs(args: string[]): { file: string; count?: number } {
   const [command, file, flag, value] = args;
   if (command !== "hunt" || !file || file.startsWith("-") || ![2, 4].includes(args.length)
@@ -87,6 +88,12 @@ export async function runCli(args: string[]): Promise<void> {
     settings = value;
   }
   args = selected;
+  if (args[0] === "init") {
+    if (args.length !== 3 || args[1] !== "--target" || !args[2] || args[2].startsWith("--")) throw new Error(usage);
+    const initialized = await initProject(args[2], settings);
+    console.log(`Wrote ${initialized.path}.`);
+    printCheck(initialized.check); return;
+  }
   if (args[0] === "check") {
     if (args.length !== 1) throw new Error(usage);
     printCheck(await checkProject(await loadConfig(settings))); return;

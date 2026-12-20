@@ -1,0 +1,97 @@
+import { execFile } from "node:child_process";
+import { lstat, mkdir, open, readFile, realpath } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { promisify } from "node:util";
+import { checkProject, type CheckResult } from "./check.ts";
+import { loadConfig, type NightproofConfig } from "./config.ts";
+import { errorDetails } from "./errors.ts";
+import { inspectProject, ProjectError, sourceFiles, withProjectCopy } from "./project.ts";
+import { detectTestTool, supportedTestTools, testTool } from "./tests/tool.ts";
+import { runTests } from "./tests/vitest.ts";
+
+export type Ask = (field: string, sentence: string) => Promise<string>;
+async function prompt(field: string, sentence: string): Promise<string> {
+  if (!process.stdin.isTTY) throw new ProjectError(`${field} could not be detected; run init in a terminal to provide this setting.`);
+  const terminal = createInterface({ input: process.stdin, output: process.stdout });
+  try { return await terminal.question(`${sentence}: `); } finally { terminal.close(); }
+}
+export async function githubBranch(repository: string, query: (command: string, args: string[], options: { timeout: number; killSignal: "SIGKILL" }) => Promise<{ stdout: string }> = promisify(execFile)): Promise<string | undefined> {
+  try {
+    const { stdout } = await query("gh", ["repo", "view", repository, "--json", "defaultBranchRef"], { timeout: 10_000, killSignal: "SIGKILL" });
+    const name = JSON.parse(stdout).defaultBranchRef?.name;
+    return typeof name === "string" ? name : undefined;
+  } catch { return; }
+}
+async function outputPath(path: string, target: string): Promise<string> {
+  const absolute = resolve(path);
+  let parent = dirname(absolute), existing: string;
+  for (;;) {
+    try { existing = await realpath(parent); break; }
+    catch { const next = dirname(parent); if (next === parent) throw new ProjectError("The settings folder cannot be read; choose an accessible folder outside the target."); parent = next; }
+  }
+  const actual = resolve(existing, relative(parent, absolute));
+  if (actual === target || actual.startsWith(target + sep)) throw new ProjectError("Settings must stay outside the target project; choose --config in a separate folder.");
+  if (await lstat(absolute).catch(() => undefined)) throw new ProjectError("The settings file already exists; choose a new --config path instead of overwriting it.");
+  return absolute;
+}
+const validLocal = (path: string) => !!path && !isAbsolute(path) && !path.includes("\\") && !path.split("/").includes("..") && !/[\0\r\n,]/.test(path);
+
+/** Detect without a model; write exclusively outside the target, then run the real check. */
+export async function initProject(target: string, settings = "nightproof.config.json", options: {
+  ask?: Ask; check?: (config: NightproofConfig) => Promise<CheckResult>;
+  githubBranch?: (repository: string) => Promise<string | undefined>;
+} = {}): Promise<{ path: string; check: CheckResult }> {
+  const info = await inspectProject(target), path = await outputPath(settings, info.folder), ask = options.ask ?? prompt;
+  const tool = detectTestTool(info.manifests, info.files);
+  if (!tool) throw new ProjectError(`No supported test tool was detected; configure ${supportedTestTools.join(" or ")} before running init.`);
+  const missing = async (field: string, detected: string | undefined, question: string, valid: (value: string) => boolean) => {
+    const value = (detected ?? await ask(field, question)).trim();
+    if (!valid(value) || errorDetails(value).message !== value) throw new ProjectError(`${field} is not valid; run init again with the requested value, never a token.`);
+    return value;
+  };
+  const manager = await missing("target.packageManager", info.manager, "Package manager (npm, pnpm or yarn)", v => ["npm", "pnpm", "yarn"].includes(v));
+  const repository = await missing("target.repository", info.repository, "GitHub repository (owner/name)", v => /^[a-z\d][\w-]*\/[\w.-]+$/i.test(v) && !v.endsWith("/.."));
+  const branch = await missing("target.defaultBranch", info.branch ?? await (options.githubBranch ?? githubBranch)(repository), "Default branch", v => /^[\w][\w./-]*$/.test(v) && !/\.\.|\/\/|\/$|\.lock$/.test(v));
+  const adapter = testTool(tool), testConfig = adapter.configuration(info.files, info.package.scripts ?? {});
+  if (testConfig && (!validLocal(testConfig) || !info.files.includes(testConfig))) throw new ProjectError("The test configuration is not a committed local file; commit it or fix the test script's config path.");
+  let projects: string[];
+  try {
+    projects = await withProjectCopy(info.folder, async copy => {
+      const report = ".nightproof-projects.json";
+      const commands = adapter.commands({ config: testConfig });
+      const run = await runTests(copy, { ...commands, tool, full: adapter.discoveryCommand({ config: testConfig }, report) }, "full", "");
+      if (run.state !== "passed") throw new Error("Discovery failed");
+      return adapter.readProjects(await readFile(join(copy, report), "utf8"));
+    });
+  } catch { throw new ProjectError("Test projects could not be discovered; install the target dependencies and fix the test configuration before running init."); }
+  const sources = sourceFiles(info.files);
+  const folders = [...new Set(sources.map(file => /^(.*?(?:src|lib|app|source))(?:\/|$)/.exec(dirname(file))?.[1] ?? dirname(file)))];
+  const roots = folders.includes(".") ? ["."] : folders;
+  if (!roots.length) roots.push(await missing("target.sources", undefined, "Relative source folder", validLocal));
+  const properties = await readFile(join(info.folder, "sonar-project.properties"), "utf8").catch(() => "");
+  const property = (name: string) => properties.split(/\r?\n/).map(line => /^\s*([^#!\s=]+)\s*=\s*(.*?)\s*$/.exec(line)).find(row => row?.[1] === name)?.[2];
+  const projectKey = await missing("sonarqube.projectKey", property("sonar.projectKey"), "SonarQube project key (not a token)", v => /^[\w.:-]+$/.test(v));
+  const organisation = await missing("sonarqube.organisation", property("sonar.organization"), "SonarQube organisation key (not a token)", v => /^[\w.-]+$/.test(v));
+  const url = property("sonar.host.url") ?? "https://sonarcloud.io";
+  try { const parsed = new URL(url); if (!/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) throw new Error("Unsafe URL"); }
+  catch { throw new ProjectError("The SonarQube address is not a safe HTTP base URL; remove credentials and query parameters from sonar.host.url."); }
+  const tsconfig = ["tsconfig.spec.json", "tsconfig.test.json", "tsconfig.json"].find(file => info.files.includes(file));
+  const hasTypes = sources.some(file => /\.[cm]?tsx?$/.test(file));
+  const hasCompiler = info.manifests.some(pkg => pkg.devDependencies?.typescript || pkg.dependencies?.typescript);
+  const config: NightproofConfig = {
+    target: { folder: info.folder, repository, defaultBranch: branch, packageManager: manager as "npm" | "pnpm" | "yarn", sources: roots },
+    tests: { tool, ...(testConfig && { config: testConfig }), projects, ...adapter.commands({ config: testConfig }),
+      ...(hasTypes && hasCompiler && tsconfig && { types: `node_modules/.bin/tsc -p ${JSON.stringify(tsconfig)} --noEmit` }) },
+    closingTime: "07:00", bugsPerFile: 3, maxRounds: 5, tirionTimeoutSeconds: 600,
+    models: { everyday: "gpt-6.1-terra", stronger: "gpt-6.2-astra", providerProfile: "chatgpt" },
+    sonarqube: { projectKey, organisation, url, ...(tsconfig && { tsconfigPath: tsconfig }) },
+  };
+  await mkdir(dirname(path), { recursive: true });
+  await outputPath(path, info.folder);
+  let file;
+  try { file = await open(path, "wx", 0o600); }
+  catch { throw new ProjectError("The settings file could not be created exclusively; choose an unused writable --config path outside the target."); }
+  try { await file.writeFile(JSON.stringify(config, null, 2) + "\n"); } finally { await file.close(); }
+  return { path, check: await (options.check ?? checkProject)(await loadConfig(path)) };
+}

@@ -5,6 +5,8 @@ import { localDateName, main, parseHuntArgs, runCli } from "../src/cli.ts";
 import { loadConfig } from "../src/config.ts";
 import { report } from "../src/agents/reporter.ts";
 import { checkProject } from "../src/check.ts";
+import { initProject } from "../src/init.ts";
+vi.mock("../src/init.ts", () => ({ initProject: vi.fn() }));
 vi.mock("../src/check.ts", () => ({ checkProject: vi.fn() }));
 vi.mock("../src/agents/reporter.ts", () => ({ report: vi.fn() }));
 import { sweepCopies } from "../src/copies.ts";
@@ -66,6 +68,14 @@ it("starts a named shift and reads status without starting another", async () =>
   expect(startShift).toHaveBeenCalledWith(expect.anything(), resolve("runs/night-1"), "08:30", ["a", "b"]);
   await runCli(["status"]); expect(status).toHaveBeenCalledWith(resolve("runs"));
   for (const args of [["--night", ".."], ["--oops", "1"], ["--files", "a,"], ["--night", "a", "--night", "b"]]) await expect(runCli(["start", ...args])).rejects.toThrow("Usage");
+});
+it("initializes outside the target and prints the shared check result", async () => {
+  vi.mocked(initProject).mockResolvedValue({ path: "/settings.json", check: { ok: true, problems: [], proof: { tests: true, coverage: true, mutation: true }, ready: { tirion: true, github: true, sonarqube: true } } });
+  await runCli(["init", "--target", "/project", "--config", "/settings.json"]);
+  expect(initProject).toHaveBeenCalledWith("/project", "/settings.json");
+  expect(console.log).toHaveBeenCalledWith("Wrote /settings.json.");
+  expect(openLog).not.toHaveBeenCalled();
+  for (const args of [["init"], ["init", "--target"], ["init", "--other", "a"], ["init", "--target", "a", "extra"]]) await expect(runCli(args)).rejects.toThrow("Usage");
 });
 it("checks a selected project and prints one actionable sentence per problem", async () => {
   vi.mocked(checkProject).mockResolvedValue({ ok: false, problems: ["Clean tests failed; fix the tests."],

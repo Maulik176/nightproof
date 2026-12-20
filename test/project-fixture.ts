@@ -14,7 +14,7 @@ export async function projectFixture(options: { typescript?: boolean; workspace?
     ...(options.workspace && { workspaces: ["packages/*"] }), scripts: { test: "vitest run --config vitest.config.js" },
     devDependencies: { vitest: "5.1.2", "@vitest/coverage-v8": "5.1.2" } };
   await writeFile(join(target, "package.json"), JSON.stringify(packageJson));
-  await writeFile(join(target, ".gitignore"), "node_modules/\ncoverage/\n.scannerwork/\n");
+  await writeFile(join(target, ".gitignore"), "node_modules\ncoverage/\n.scannerwork/\n");
   await writeFile(join(target, "vitest.config.js"), "export default {test:{include:['**/*.test.{js,ts}']}};\n");
   if (options.typescript) await writeFile(join(target, "tsconfig.json"), '{"compilerOptions":{"noEmit":true,"allowImportingTsExtensions":true,"module":"nodenext"}}');
   if (manager === "pnpm") await writeFile(join(target, "pnpm-workspace.yaml"), "packages:\n  - 'packages/*'\n");

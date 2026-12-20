@@ -4,8 +4,8 @@ import { dirname, resolve } from "node:path";
 import { supportedTestTools, type TestTool } from "./tests/tool.ts";
 
 export interface NightproofConfig {
-  target: { folder: string; repository: string; defaultBranch?: string; sources?: string[] };
-  tests: { related: string; full: string; file: string; coverage: string; types?: string; tool?: TestTool };
+  target: { folder: string; repository: string; defaultBranch?: string; sources?: string[]; packageManager?: "npm" | "pnpm" | "yarn" };
+  tests: { related: string; full: string; file: string; coverage: string; types?: string; tool?: TestTool; config?: string; projects?: string[] };
   closingTime: string;
   bugsPerFile: number;
   maxRounds: number;
@@ -125,14 +125,21 @@ export async function loadConfig(path = "nightproof.config.json"): Promise<Night
   if (sources !== undefined && (!Array.isArray(sources) || !sources.length || !sources.every(localPath))) problems.push("target.sources: use a non-empty list of relative source folders without parent traversal.");
   const tsconfigPath = valueAt("sonarqube.tsconfigPath");
   if (tsconfigPath !== undefined && !localPath(tsconfigPath)) problems.push("sonarqube.tsconfigPath: use a relative tsconfig path without parent traversal, or omit it for JavaScript.");
+  const manager = valueAt("target.packageManager"), testConfig = valueAt("tests.config"), projects = valueAt("tests.projects");
+  if (manager !== undefined && !["npm", "pnpm", "yarn"].includes(manager as string)) problems.push("target.packageManager: use npm, pnpm or yarn.");
+  if (testConfig !== undefined && !localPath(testConfig)) problems.push("tests.config: use a relative test configuration path without parent traversal.");
+  if (projects !== undefined && (!Array.isArray(projects) || !projects.every(p => typeof p === "string" && p.trim()))) problems.push("tests.projects: use a list of detected project names.");
   const tool = valueAt("tests.tool");
   if (tool !== undefined && !supportedTestTools.includes(tool as TestTool)) problems.push(`tests.tool: use ${supportedTestTools.join(" or ")}; other test tools are not supported.`);
   const config: NightproofConfig = {
     target: { folder: resolve(dirname(absolutePath), folder), repository,
+      ...(manager !== undefined && { packageManager: manager as "npm" | "pnpm" | "yarn" }),
       ...(defaultBranch !== undefined && { defaultBranch: defaultBranch as string }),
       ...(sources !== undefined && { sources: sources as string[] }) },
     tests: {
       ...(tool !== undefined && { tool: tool as TestTool }),
+      ...(testConfig !== undefined && { config: testConfig as string }),
+      ...(projects !== undefined && { projects: projects as string[] }),
       related: command("tests.related", true),
       full: command("tests.full", false),
       coverage: command("tests.coverage", false),

@@ -35,7 +35,7 @@ it("runs Breaker then Referee, checkpoints both, writes receipts and recalls a p
     ["caught", "related"], ["caught", "full"], ["gap", undefined], ["unusable", undefined],
   ]);
   expect(prompts[0]).toContain("uncovered lines: 3");
-  expect(sonarClient).toHaveBeenCalledWith(f.config.sonarqube);
+  expect(sonarClient).toHaveBeenCalledWith(f.config.sonarqube, { branch: f.config.target.defaultBranch });
   const [job] = await readdir(join(f.nightDir, "hunts"));
   const jobDir = join(f.nightDir, "hunts", job);
   const checkpoint = await readHuntCheckpoint(join(jobDir, "checkpoint.json"));

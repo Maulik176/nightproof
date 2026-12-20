@@ -74,8 +74,11 @@ export async function linkDependencies(target: string, copy: string, settings: {
     const from = resolve(source, root, "node_modules"), to = resolve(copy, root, "node_modules");
     try { await lstat(from); }
     catch (error) { if (hasCode(error, "ENOENT")) continue; throw error; }
-    if (workspace || settings.overlay) await overlay(from, to, "modules");
-    else await link(from, to);
+    if (workspace || settings.overlay) {
+      const existing = await lstat(to).catch(error => { if (!hasCode(error, "ENOENT")) throw error; });
+      if (existing && (!existing.isDirectory() || existing.isSymbolicLink())) throw new Error("Dependency overlays must not follow a checkout symlink.");
+      await overlay(from, to, "modules");
+    } else await link(from, to);
   }
 }
 
