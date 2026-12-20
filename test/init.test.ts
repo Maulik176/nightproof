@@ -1,11 +1,13 @@
-import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { dirname, join, matchesGlob } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { githubBranch, initProject } from "../src/init.ts";
 import { checkProject } from "../src/check.ts";
 import { withProjectCopy } from "../src/project.ts";
 import { runTests } from "../src/tests/vitest.ts";
 import { projectFixture } from "./project-fixture.ts";
+import { testName } from "../src/agents/writer.ts";
+import { scannerScope } from "../src/sonar/scan.ts";
 
 // Init now executes discovery, clean projects and coverage, not just metadata.
 vi.setConfig({ testTimeout: 30_000 });
@@ -34,7 +36,7 @@ it.each([{ typescript: true }, {}, { workspace: true, manager: "pnpm" as const, 
   expect(config.tests).toMatchObject({ tool: "vitest", config: "vitest.config.js", projects: [] });
   expect(Boolean(config.sonarqube.tsconfigPath)).toBe(Boolean(options.typescript));
   expect(config.tests.types).toBeUndefined();
-  expect(config.sonarqube.tests).toEqual([options.workspace ? "packages/b/src" : "src"]);
+  expect(config.sonarqube.tests).toEqual(options.workspace ? ["packages/b/src", "packages/a/src"] : ["src"]);
   expect(config.sonarqube.testInclusions).toContain("**/*.test.ts");
   expect(config.sonarqube.exclusions).toContain("**/*.test.ts");
   expect(config).toMatchObject({ bugsPerFile: 15, maxRounds: 3 });
@@ -42,6 +44,46 @@ it.each([{ typescript: true }, {}, { workspace: true, manager: "pnpm" as const, 
   expect(check).toHaveBeenCalledWith(expect.objectContaining({ target: expect.objectContaining({ folder: f.target }) }));
   expect(await f.git("status", "--porcelain", "--untracked-files=all")).toBe("");
   await expect(initProject(f.target, path, { ask, check })).rejects.toThrow("already exists");
+});
+it.each([
+  { layout: "Vue", sources: ["packages/a/src", "packages/b/src"], tests: ["packages/a/__tests__", "packages/b/__tests__"] },
+  { layout: "axios", sources: ["lib"], tests: ["tests/unit"] },
+  { layout: "Hono", sources: ["src"], tests: ["src/__tests__"] },
+])("indexes Writer's test in every $layout source folder as tests only, without overlapping roots", async ({ sources, tests }) => {
+  const f = await projectFixture(); directory = f.directory;
+  if (sources[0] !== "src") {
+    await mkdir(dirname(join(f.target, sources[0])), { recursive: true });
+    await rename(join(f.target, "src"), join(f.target, sources[0]));
+  }
+  await rm(join(f.target, sources[0], "answer.test.js"));
+  for (const [index, folder] of sources.entries()) {
+    await mkdir(join(f.target, folder), { recursive: true });
+    await mkdir(join(f.target, tests[index]), { recursive: true });
+    await writeFile(join(f.target, folder, "answer.js"), "export const answer = true;\n");
+    await writeFile(join(f.target, tests[index], "answer.test.js"), "import { it } from 'vitest'; it('passes', () => {});\n");
+  }
+  await f.git("add", "."); await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Product and test layouts");
+  const path = join(directory, "settings.json");
+  await initProject(f.target, path, { ask, check: async () => checked });
+  const config = JSON.parse(await readFile(path, "utf8"));
+  expect(config.target.sources).toEqual(sources);
+  const scope = Object.fromEntries((await scannerScope(config, f.target)).map(arg => arg.slice(2).split("=")));
+  const roots: string[] = scope["sonar.tests"].split(",");
+  const contains = (root: string, file: string) => root === "." || file.startsWith(root + "/");
+  for (const root of roots) expect(roots.filter(other => contains(other, root))).toEqual([]);
+  expect(new Set(roots).size).toBe(roots.length);
+  for (const folder of sources) {
+    const file = testName(`${folder}/answer.js`, config.tests.tool);
+    expect(roots.some(root => contains(root, file))).toBe(true);
+    expect(scope["sonar.test.inclusions"].split(",").some((pattern: string) => matchesGlob(file, pattern))).toBe(true);
+    const sourceScope = scope["sonar.sources"].split(",").some((root: string) => contains(root, file))
+      && !scope["sonar.exclusions"].split(",").some((pattern: string) => matchesGlob(file, pattern));
+    expect(sourceScope).toBe(false);
+  }
+  const properties = "sonar.sources=own-source\nsonar.tests=own-tests\n";
+  await writeFile(join(f.target, "sonar-project.properties"), properties);
+  expect(await scannerScope(config, f.target)).toEqual([]);
+  expect(await readFile(join(f.target, "sonar-project.properties"), "utf8")).toBe(properties);
 });
 it("detects named test projects and SonarQube properties without asking for secrets", async () => {
   const f = await projectFixture(); directory = f.directory;

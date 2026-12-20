@@ -107,6 +107,8 @@ export async function initProject(target: string, settings = "nightproof.config.
   const hasCompiler = info.manifests.some(pkg => pkg.devDependencies?.typescript || pkg.dependencies?.typescript);
   const testFolders = [...new Set(testFiles.filter(file => !selection.excludedFiles.includes(file)).map(file =>
     /^(.*?(?:__tests__|tests?))(?:\/|$)/.exec(file)?.[1] ?? /^(.*?(?:src|lib))(?:\/|$)/.exec(file)?.[1] ?? dirname(file)))];
+  const scannerTests = [...new Set([...testFolders, ...roots])].filter(folder =>
+    ![...testFolders, ...roots].some(parent => parent !== folder && (parent === "." || folder.startsWith(parent + "/"))));
   const testInclusions = ["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"].flatMap(ext => [`**/*.test.${ext}`, `**/*.spec.${ext}`]);
   const config: NightproofConfig = {
     target: { folder: info.folder, repository, defaultBranch: branch, packageManager: manager as "npm" | "pnpm" | "yarn", sources: roots },
@@ -115,7 +117,7 @@ export async function initProject(target: string, settings = "nightproof.config.
     closingTime: "07:00", bugsPerFile: 15, maxRounds: 3, tirionTimeoutSeconds: 600,
     models: { everyday: "gpt-6.1-terra", stronger: "gpt-6.2-astra", providerProfile: "chatgpt" },
     sonarqube: { projectKey, organisation, url, ...(tsconfig && { tsconfigPath: tsconfig }),
-      tests: testFolders.length ? testFolders : roots, testInclusions,
+      tests: scannerTests, testInclusions,
       exclusions: [...testInclusions, ...selection.excludedFiles] },
   };
   await mkdir(dirname(path), { recursive: true });
