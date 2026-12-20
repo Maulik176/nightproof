@@ -25,6 +25,14 @@ globalThis.fetch = async (url, options) => {
   }
   return publish(url, options);
 };
+// Never inspect a Linux host's own battery.
+const sys = '/sys/class/power_supply';
+const list = fs.readdir, read = fs.readFile;
+fs.readdir = async (path, ...rest) => path === sys ? ['BAT0'] : list(path, ...rest);
+fs.readFile = async (path, ...rest) => {
+  if (!String(path).startsWith(`${sys}/`)) return read(path, ...rest);
+  return { type: 'Battery', status: 'Discharging', capacity: process.env.PLUG_BATTERY }[path.split('/').at(-1)];
+};
 const append = fs.appendFile;
 fs.appendFile = async function(path, data, ...rest) {
   if (String(path).endsWith('/log.jsonl') && data.trim()) {

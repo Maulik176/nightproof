@@ -28,7 +28,7 @@ try {
   await mkdir(dir, { recursive: true }); await mkdir(bins);
   for (const name of ["shift-tools.mjs", "schema.mjs", "publish-tools.mjs"]) await copyFile(join(fixtures, name), join(bins, name));
   await chmod(join(bins, "shift-tools.mjs"), 0o700);
-  for (const name of ["tirion", "gh", "pmset"]) await symlink("shift-tools.mjs", join(bins, name));
+  for (const name of ["tirion", "gh", "pmset", "caffeinate", "systemd-inhibit"]) await symlink("shift-tools.mjs", join(bins, name));
   await writeFile(join(f.target, ".gitignore"), "node_modules\ncoverage/\n.scannerwork/\n");
   await writeFile(join(f.target, "vitest.config.js"), "export default {test:{include:['*.test.{js,ts}']}};");
   await f.git("add", ".gitignore", "vitest.config.js");
@@ -50,12 +50,13 @@ try {
   cuts.splice(firstList < 0 ? cuts.length : firstList, 0, ...signals.map(signal => ({ phase: "list", signal, scan: true })));
   cuts.push(...signals.map(signal => ({ phase: "publish", signal, scan: true })));
   let interruptedCommit = false, previous: number[] = [];
-  for (let i = 0; i <= cuts.length; i++) {
+  for (let i = 0; i <= cuts.length + 1; i++) {
+    const low = i === cuts.length;
     const cut = cuts[i], injecting = !!cut, phase = cut?.phase ?? "finish", signal = cut?.signal ?? "SIGKILL";
     const child = fork(join(fixtures, "shift-worker.ts"), [], {
       cwd: f.directory, execArgv: ["--import", join(fixtures, "shift-preload.mjs")], stdio: ["ignore", "ignore", "inherit", "ipc"],
       env: { ...process.env, ...identity, GH_TOKEN: "", GITHUB_TOKEN: "", SONAR_TOKEN: "offline-fixture", PATH: `${bins}:${process.env.PATH}`,
-        PUBLISH_PLAN: plan, PLUG_RECOVERY: cut?.recovery ? "yes" : "",
+        PUBLISH_PLAN: plan, PLUG_BATTERY: low ? "15" : "82", PLUG_RECOVERY: cut?.recovery ? "yes" : "",
         PLUG_SCAN_PHASE: cut?.scan ? phase : "", PLUG_PREVIOUS_PIDS: JSON.stringify(previous) },
     });
     let sent = false, timer: NodeJS.Timeout | undefined, scannerPids: number[] = [];
@@ -87,6 +88,10 @@ try {
     assert.equal(sent, injecting, `missed interruption ${i + 1} during ${phase}`);
     if (injecting) assert.ok(stop === signal || code === ({ SIGINT: 130, SIGHUP: 129, SIGTERM: 143, SIGKILL: 137 } as Record<string, number>)[signal]);
     else assert.equal(code, 0, "shift did not finish");
+    if (low) {
+      assert.match(await readFile(join(dir, "report.md"), "utf8"), /Interim.*Battery low \(15%\)/s);
+      assert.ok(!(await readLog(dir)).events.some(e => e.event === "job.done" && e.workItem === "report:plug"));
+    }
     for (const pid of previous) assert.equal(await alive(pid), false, "restart did not stop the previous scanner");
     previous = [];
     if (cut?.scan) {
@@ -122,6 +127,7 @@ try {
   const published = JSON.parse(await readFile(plan, "utf8"));
   assert.equal(published.scans.length, 1, "repeated a finished publish scan");
   assert.equal(published.gh.filter((args: string[]) => args[0] === "pr" && args[1] === "create").length, 1, "repeated PR creation");
+  assert.equal(published.gh.filter((args: string[]) => args[1] === "edit").length, 1, "expected one morning PR update");
   assert.equal(events.filter(e => e.event === "sonar.listed").length, 1, "repeated a finished list scan");
   console.log(`Passed: ${cuts.length} interruptions (eight during list/publish scans), five jobs finished once, one commit, one proven gap, no leftover workers or scanners.`);
 } finally { await rm(f.directory, { recursive: true, force: true }); }

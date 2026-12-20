@@ -133,6 +133,14 @@ Jobs live in Omega's work queue (`createWorkQueue` with a `filePath`). Each job 
 - At start, under the night lock and before any new tests or scans, recover saved scanner identities first. Stop a scanner group only when its saved PID and OS start time still match the live group leader. A reused PID is not a scanner to stop; unreadable or invalid identity state stops startup rather than starting overlapping work. Then stop leftover workers by cwd in both the copies folder and the publish worktree. Remove project copies but retain the publish checkout.
 - Carry a proof as `carriedProof` only with a completed `proven` publish receipt (including its original night's receipt for inherited proofs). Unpublished proofs, including rejected publishes, return as `not-reached` with fresh proof attempts, so they can be closed and published again.
 
+### Power and sleep
+
+A shift may start on battery. Record the power source at startup and on changes, not every percentage point. Check every minute (`pmset -g batt` on macOS; system battery status and capacity in Linux sysfs). An unknown level never stops work. The report mentions power only for battery use or a low stop.
+
+Hold off idle sleep with `caffeinate -i -w <shift pid>` on macOS or `systemd-inhibit` on Linux. The Linux inhibitor owns a command reading a private pipe, so parent death closes it. Release the guard at shift end. Warn once and continue if the guard fails. A laptop runs only as long as its battery, and a closed lid still puts a Mac to sleep. A test spanning a heartbeat hole or sleep overrun is discarded and repeated before a verdict.
+
+At 15% or less on battery, wake any retry wait and start no new job. Pause an active workflow after a durable checkpoint, bug result or publish step, or let a job finish and record its completion. Defer unfinished work without charging a retry. Write an interim summary and local report outside the report job, without publishing or declaring pending gaps abandoned. Running the same command after plugging in reopens the queue and skips completed jobs.
+
 ## 8. Project copies
 
 Every attempt by Breaker, Writer or Referee works in its own git worktree, made from the target's current commit, with `node_modules` linked in. It is removed afterwards. The publish checkout uses the same dependency linker. In a workspace, each tracked package's installed dependencies are linked through a small directory overlay (including scopes and pnpm virtual-store containers). Workspace links resolve to packages inside the copy, never the original checkout; external packages remain shared and read-only by convention. A mutation in one package must therefore be visible to another package's tests. So a Tirion that outlives its crew can't touch current work.

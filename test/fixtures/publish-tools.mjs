@@ -13,10 +13,12 @@ if (basename(process.argv[1]) === 'gh') {
     console.error('synthetic-sonar-secret synthetic-gh-secret');
     process.exit(1);
   }
-  if (args[1] === 'list') console.log(JSON.stringify(plan.pr ? [plan.pr] : []));
+  if (args[1] === 'edit') {
+    if (args[2] !== String(plan.pr.number) || args[3] !== '--body-file' || !(await readFile(args[4], 'utf8')).includes('Needs you')) process.exit(8);
+  } else if (args[1] === 'list') console.log(JSON.stringify(plan.pr ? [plan.pr] : []));
   else {
     if (plan.pr) process.exit(8);
-    plan.pr = { number: 7, url: 'https://github.invalid/example/fixture/pull/7' };
+    plan.pr = { number: 7, url: 'https://github.com/example/fixture/pull/7' };
     await writeFile(path, JSON.stringify(plan));
     console.log(plan.pr.url);
   }
