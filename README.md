@@ -6,6 +6,27 @@ It writes missing tests and proves that they catch the bugs.
 Plain code decides every verdict, count and status.
 A person reviews and approves one pull request in the morning.
 
+## Night results
+
+Real unattended runs. The logs are public and exactly as Nightproof wrote them.
+
+| | Night 1: Dec 19 to 20, 2026, on a copy of hono |
+|---|---|
+| Ran unattended | **8 h 41 min**, 23:54 to 08:36 IST, in one process with no restart |
+| Files hunted | 69 |
+| Realistic bugs planted | 1,030 |
+| Caught by hono's own tests | 855 |
+| **Missed by hono's own tests** | **175** |
+| New tests proven to catch a missed bug | 170, of which 165 were published before closing time |
+| Weak tests rejected by Referee | 27 |
+| SonarQube's quality gate | Passed on the night's [pull request](https://github.com/Maulik176/nightproof-hono/pull/6): 60 files, 60 commits, only tests |
+| Proof | [Readable log](runs/2026-12-19/night.log), [full log with a heartbeat every minute](runs/2026-12-19/log.jsonl), [every gap and its proof](runs/2026-12-19/gaps.json), [morning report](runs/2026-12-19/report.md) |
+
+**What went wrong that night:** the SonarQube scanner hung 16 times and cost 161 minutes.
+The crew timed out, carried on, and the cause is [fixed](https://github.com/Maulik176/nightproof/pull/9).
+Five proven tests missed closing time. Breaker returned no bugs for two login-token files,
+`jwt.ts` and `jws.ts`, so a person has to look at those. More detail is in [runs](runs/README.md).
+
 ## Configuration
 
 Copy `nightproof.config.example.json` to `nightproof.config.json` and fill in the
