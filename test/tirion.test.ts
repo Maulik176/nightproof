@@ -118,6 +118,29 @@ it.each([
   expect(time).toBeLessThanOrEqual(Date.now() + delay);
 });
 
+it("saves the last 50 diagnostic lines only and names the redacted file on failure", async () => {
+  vi.stubEnv("GH_TOKEN", "synthetic-secret");
+  await writeFile(command, `#!/usr/bin/env node
+    import { text } from 'node:stream/consumers';
+    const prompt = await text(process.stdin);
+    console.log(JSON.stringify({ final_text: 'private answer', outcome: { status: 'failed' } }));
+    for (let n = 1; n <= 60; n++) console.error('diagnostic ' + n);
+    console.error('synthetic-secret', prompt, 'private answer');
+    console.error('PRIVATE_ENV=private value');
+    process.exitCode = 2;
+  `);
+  await expect(setup("private prompt").brain.generate(request)).rejects.toThrow("exit 2");
+  const event = events.at(-1)!;
+  const { path } = event.data as { path: string };
+  expect(path.startsWith(join(night, "tirion-failures") + "/")).toBe(true);
+  expect(event.message).toContain(path);
+  const lines = (await readFile(path, "utf8")).trim().split("\n");
+  expect(lines).toHaveLength(50);
+  expect(lines.join("\n")).not.toMatch(/private|synthetic-secret/);
+  expect(lines).toContain("diagnostic 60");
+  expect(lines.join("\n")).toContain("[REDACTED]");
+});
+
 it("distinguishes connection loss, malformed output, incomplete work and an abrupt death", async () => {
   await expect(setup("disconnect").brain.generate(request)).rejects.toBeInstanceOf(ConnectionLostError);
   for (const prompt of ["bad-json", "partial", "killed"]) {
