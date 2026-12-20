@@ -19,7 +19,7 @@ try {
   await mkdir(dir, { recursive: true }); await mkdir(bins);
   for (const name of ["shift-tools.mjs", "schema.mjs", "publish-tools.mjs"]) await copyFile(join(fixtures, name), join(bins, name));
   await chmod(join(bins, "shift-tools.mjs"), 0o700);
-  for (const name of ["tirion", "gh", "npx", "pmset"]) await symlink("shift-tools.mjs", join(bins, name));
+  for (const name of ["tirion", "gh", "pmset"]) await symlink("shift-tools.mjs", join(bins, name));
   await writeFile(join(f.target, ".gitignore"), "node_modules\ncoverage/\n.scannerwork/\n");
   await writeFile(join(f.target, "vitest.config.js"), "export default {test:{include:['*.test.{js,ts}']}};");
   await f.git("add", ".gitignore", "vitest.config.js");

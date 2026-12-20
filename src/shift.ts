@@ -185,7 +185,7 @@ export async function workNight(queue: WorkQueue, plan: Plan, night: string, gap
         await note("job.wait", delay + now() >= plan.end ? "The plan resets after closing; ending the shift." : `Waiting ${Math.ceil(delay / 60_000)} minutes for the plan to reset.`);
       } else {
         const remote = ["list", "publish"].includes(item.kind);
-        const delay = (remote ? 600_000 : 1000) * 2 ** item.attempts;
+        const delay = remote && item.attempts === 0 ? 60_000 : (remote ? 600_000 : 1000) * 2 ** item.attempts;
         const reason = errorDetails(error).message;
         const next = queue.fail(leaseId, reason, { retryInMs: delay, retryable: item.attempts < 3 });
         await note(terminal(next) ? "job.failed" : "job.wait", `${workItem}: ${reason}. ${terminal(next) ? "Gave up" : `Trying again in ${delay / 1000} seconds`}.`);

@@ -1,5 +1,6 @@
 // Loaded only in the disposable CLI child, never in production or the target suite.
 import fs from 'node:fs/promises';
+import './scanner-preload.mjs';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { publishFetch } from './publish-api.mjs';

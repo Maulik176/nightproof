@@ -101,6 +101,16 @@ it.each(["hunt", "list", "close", "publish"])("bounds permanent %s failure and f
   expect(n.events.some(e => e.event === "job.failed" && e.message.includes("permanent"))).toBe(true);
   if (kind === "list") { expect(n.calls).not.toContain("publish:a:r1"); expect(n.gaps).toHaveLength(3); }
 });
+it.each(["list", "publish"])("retries the first failed %s scan after one minute", async kind => {
+  const n = night(), times: number[] = [];
+  await n.run(j => {
+    if (j.kind === kind && j.payload.file === "a") {
+      times.push(n.now());
+      if (times.length === 1) throw Error("scanner timed out");
+    }
+  });
+  expect(times).toEqual([0, 60_000]);
+});
 it.each(["list", "publish"])("catches up a one-hour %s outage", async kind => {
   const n = night(); await n.run(j => { if (j.kind === kind && n.now() < 3_600_000) throw Error("offline"); });
   expect(n.queue.list({ kind: "publish", state: "done" })).toHaveLength(3);
