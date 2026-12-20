@@ -25,8 +25,9 @@ vi.mock("node:child_process", async importOriginal => {
       if (error) reject(error); else resolve({ stdout, stderr });
     })) });
   const scannerSpawn = vi.fn((file: string, args: string[], options: object) => {
-    if (file === process.execPath && args[0].endsWith("/@sonar/scan/bin/sonar-scanner.js")) {
-      args = [fileURLToPath(new URL("./fixtures/sonar/fake-scanner.mjs", import.meta.url)), ...args.slice(1)];
+    if (file === process.execPath && args[1] === "--scanner-child") {
+      args = [...args];
+      args[2] = fileURLToPath(new URL("./fixtures/sonar/fake-scanner.mjs", import.meta.url));
     }
     return actual.spawn(file, args, options);
   });
@@ -63,8 +64,8 @@ it("runs fresh full-suite coverage, invokes the pinned scanner without a shell, 
   const gaps = await scanMain(f.config, f.nightDir, f.log, client());
   expect(gaps[0]).toMatchObject({ key: "gap-abc", sonarIssue: "issue-a", state: "not-reached" });
   expect(await readGaps(f.nightDir)).toEqual(gaps);
-  const [scanner] = vi.mocked(spawn).mock.calls.filter(call => call[0] === process.execPath && call[1]?.[0].endsWith("/@sonar/scan/bin/sonar-scanner.js"));
-  expect(scanner[1][0]).toBe(fileURLToPath(new URL("../node_modules/@sonar/scan/bin/sonar-scanner.js", import.meta.url)));
+  const [scanner] = vi.mocked(spawn).mock.calls.filter(call => call[0] === process.execPath && call[1]?.[1] === "--scanner-child");
+  expect(scanner[1][2]).toBe(fileURLToPath(new URL("../node_modules/@sonar/scan/bin/sonar-scanner.js", import.meta.url)));
   expect(scanner[1]).toEqual(expect.arrayContaining(["-Dsonar.branch.name=main",
     "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json", "-Dsonar.javascript.lcov.reportPaths=coverage/lcov.info",
     expect.stringContaining("-Dsonar.externalIssuesReportPaths=")]));
@@ -87,7 +88,7 @@ it("ignores a hanging npx on PATH for both main and pull request scans", async (
   await rm(receipt);
   expect(await scan()).toMatchObject({ status: "OK" });
   expect(api.task).toHaveBeenCalled();
-  expect(vi.mocked(spawn).mock.calls.filter(call => call[0] === process.execPath && call[1]?.[0].endsWith("/@sonar/scan/bin/sonar-scanner.js"))).toHaveLength(2);
+  expect(vi.mocked(spawn).mock.calls.filter(call => call[0] === process.execPath && call[1]?.[1] === "--scanner-child")).toHaveLength(2);
   await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
 });
 it.each(["main", "pull request"])("stops a hanging %s scanner and its child at five minutes", async kind => {
@@ -177,7 +178,7 @@ async function savedPullRequest() {
   api.pullRequests = vi.fn(async () => answers.pullRequests);
   api.gate = vi.fn(async () => ({ projectStatus: answers.projectStatus }));
   api.testIssues = vi.fn(async () => answers.issues.issues);
-  const scan = () => scanPullRequest(f.config, f.target, "7", "nightproof/night", "scanned-head", receipt, api);
+  const scan = () => scanPullRequest(f.config, f.target, "7", "nightproof/night", "scanned-head", receipt, api, f.nightDir);
   vi.useFakeTimers({ toFake: ["Date"] });
   wait.mockImplementation(async ms => { vi.setSystemTime(Date.now() + ms); });
   return { api, scan, receipt, answers };

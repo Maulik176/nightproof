@@ -10,6 +10,7 @@ import { hunt } from "../src/flows/hunt.ts";
 import { close } from "../src/flows/close.ts";
 import { publish } from "../src/flows/publish.ts";
 import { scanMain } from "../src/sonar/scan.ts";
+import * as scanners from "../src/sonar/scanner.ts";
 import { rankFiles } from "../src/sonar/rank.ts";
 import { preflight } from "../src/night.ts";
 vi.mock("../src/night.ts", async original => ({ ...await original<typeof import("../src/night.ts")>(), preflight: vi.fn(async () => {}) }));
@@ -23,6 +24,7 @@ import { fixture, suggestions } from "./hunt-fixture.ts";
 
 it("reopens a real disk queue and reports the same verified gap once across restarts", async () => {
   const f = await fixture(), root = join(f.directory, "runs"), dir = join(root, "night"), file = "price.js";
+  const scannerSweep = vi.spyOn(scanners, "sweepScanners");
   const bug = { ...suggestions[2], file, line: 3, id: "discount", round: 1 };
   const result = { bugId: bug.id, state: "gap" as const, ms: 10, output: "" };
   try {
@@ -31,6 +33,7 @@ it("reopens a real disk queue and reports the same verified gap once across rest
     f.config.maxRounds = 1;
     vi.mocked(rankFiles).mockResolvedValue([{ file, score: 1, changed: false, complexity: 1, uncovered: 0, hotspots: 0, ncloc: 20 }]);
     vi.mocked(hunt).mockImplementation(async o => {
+      expect(scannerSweep).toHaveBeenCalledWith(dir);
       const output = { file, bugs: [bug], results: [result], skipped: false, baseline: { state: "passed" as const, ms: 5, output: "" } };
       await mkdir(join(dir, "hunts", "sample"), { recursive: true });
       await writeFile(join(dir, "hunts/sample/referee.json"), JSON.stringify(output));
@@ -49,7 +52,18 @@ it("reopens a real disk queue and reports the same verified gap once across rest
     vi.mocked(preflight).mockReset();
     expect(publish).toHaveBeenCalledOnce(); expect(hunt).toHaveBeenCalledOnce();
     expect(await readFile(join(dir, "night.log"), "utf8")).toContain("Resumed with 5 jobs already finished");
-  } finally { await rm(f.directory, { recursive: true, force: true }); }
+  } finally { scannerSweep.mockRestore(); await rm(f.directory, { recursive: true, force: true }); }
+});
+it("does not start tests or new scan jobs if leftover scanner cleanup fails", async () => {
+  const f = await fixture(), dir = join(f.directory, "night");
+  const scannerSweep = vi.spyOn(scanners, "sweepScanners").mockRejectedValueOnce(new Error("Cannot inspect scanner identity"));
+  const hunts = vi.mocked(hunt).mock.calls.length, scans = vi.mocked(scanMain).mock.calls.length;
+  try {
+    await expect(startShift(f.config, dir, "08:30", ["price.js"], vi.fn())).rejects.toThrow("Cannot inspect scanner identity");
+    expect(hunt).toHaveBeenCalledTimes(hunts);
+    expect(scanMain).toHaveBeenCalledTimes(scans);
+    await expect(readFile(join(dir, "queue.jsonl"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally { scannerSweep.mockRestore(); await rm(f.directory, { recursive: true, force: true }); }
 });
 
 it("refuses failed preflight before creating a new night folder", async () => {

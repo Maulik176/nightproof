@@ -7,6 +7,7 @@ import { CommandSubagentRunner, type SubagentRunResult } from "@future-agi/omega
 import type { RunLog } from "../log.ts";
 import { errorDetails } from "../errors.ts";
 import { cleanEnvironment } from "../environment.ts";
+import { stopRunningScanners } from "../sonar/scanner.ts";
 
 type Log = Pick<RunLog, "append">;
 export interface PreparedTirionRun {
@@ -243,7 +244,7 @@ export function installTirionShutdown(brains: readonly TirionBrain[], log: Log, 
     const exitCode = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 }[signal];
     // Target cleanup owns a TERM grace period and must finish its KILL/pipe cleanup,
     // rather than racing the equally long deadline used for model shutdown/logging.
-    void Promise.all([Promise.allSettled([testsStopped]),
+    void Promise.all([Promise.allSettled([testsStopped, stopRunningScanners()]),
       waitForGrace([...stopped, log.append({ event: "shutdown", message: `stopped by ${signal}` })])]).then(() => {
       dispose();
       process.exit(exitCode);

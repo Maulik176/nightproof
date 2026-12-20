@@ -15,8 +15,9 @@ import * as tests from "../src/tests/vitest.ts";
 vi.mock("node:child_process", async original => {
   const actual = await original<typeof import("node:child_process")>();
   const mocked = (file: string, args: string[], options: object) => {
-    if (file === process.execPath && args[0].endsWith("/@sonar/scan/bin/sonar-scanner.js")) {
-      args = [fileURLToPath(new URL("./fixtures/publish-tools.mjs", import.meta.url)), ...args.slice(1)];
+    if (file === process.execPath && args[1] === "--scanner-child") {
+      args = [...args];
+      args[2] = fileURLToPath(new URL("./fixtures/publish-tools.mjs", import.meta.url));
     }
     return actual.spawn(file, args, options);
   };

@@ -18,6 +18,7 @@ import { openMemory } from "./memory.ts";
 import { hasConnection, lockNight, preflight, prepareNight, publishedGaps, ShiftError, sweepTemps, type Plan } from "./night.ts";
 import { collectGaps, readGaps, saveGaps, type Gap } from "./sonar/gap-report.ts";
 import { scanMain } from "./sonar/scan.ts";
+import { sweepScanners } from "./sonar/scanner.ts";
 import { stopRunningTests, testClock } from "./tests/vitest.ts";
 
 export async function startShift(config: NightproofConfig, nightDir: string, until: string, files?: string[], print = console.log) {
@@ -42,6 +43,8 @@ export async function startShift(config: NightproofConfig, nightDir: string, unt
     });
     dispose = installTirionShutdown([], log, stopRunningTests);
     if (lock.stale) await log.append({ event: "lock.stale", message: "Took over the stopped shift's lock." });
+    const scanners = await sweepScanners(nightDir);
+    if (scanners) await log.append({ event: "sonar.swept", message: `Stopped ${scanners} leftover scanner process groups.`, data: { count: scanners } });
     const stopped = await sweepCopies(config.target.folder, nightDir, captureReceived);
     await sweepTemps(nightDir);
     queue = createWorkQueue({ filePath: join(nightDir, "queue.jsonl"), leaseVisibilityMs: 120_000 });

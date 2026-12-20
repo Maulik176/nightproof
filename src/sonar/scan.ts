@@ -1,12 +1,11 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import type { NightproofConfig } from "../config.ts";
 import type { HuntLog } from "../agents/breaker.ts";
-import { cleanEnvironment } from "../environment.ts";
+import { runScanner, ScannerTimedOut } from "./scanner.ts";
 import { runTests } from "../tests/vitest.ts";
 import { sonarClient, SonarError, type SonarClient } from "./client.ts";
 import { saveGaps, writeGapReport } from "./gap-report.ts";
@@ -14,52 +13,11 @@ import { readOptional, safeWriteFile } from "../files.ts";
 
 const execute = promisify(execFile);
 class ProcessingFailed extends SonarError {}
-class ScannerTimedOut extends SonarError {}
-const scanner = fileURLToPath(new URL("../../node_modules/@sonar/scan/bin/sonar-scanner.js", import.meta.url));
-
-/** Resolve our pinned scanner from Nightproof, never the target or the user's PATH. */
-function runScanner(folder: string, args: string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [scanner, ...args], {
-      cwd: folder, shell: false, detached: true, stdio: ["ignore", "pipe", "pipe"],
-      env: { ...cleanEnvironment(), SONAR_TOKEN: process.env.SONAR_TOKEN },
-    });
-    let output = "";
-    const stop = () => {
-      if (child.pid) {
-        try { process.kill(-child.pid, "SIGKILL"); }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") child.kill("SIGKILL"); }
-      }
-      child.stdout.destroy();
-      child.stderr.destroy();
-    };
-    const timer = setTimeout(() => {
-      stop();
-      reject(new ScannerTimedOut("SonarQube scanner timed out after five minutes"));
-    }, 300_000);
-    const append = (chunk: string) => {
-      output += chunk;
-      if (output.length > 8 * 1024 * 1024) {
-        clearTimeout(timer);
-        stop();
-        reject(new Error("Scanner output exceeded its limit"));
-      }
-    };
-    child.stdout.setEncoding("utf8").on("data", append);
-    child.stderr.setEncoding("utf8").on("data", append);
-    child.once("error", error => { clearTimeout(timer); reject(error); });
-    child.once("close", code => {
-      clearTimeout(timer);
-      if (code === 0) resolve();
-      else reject(Object.assign(new Error("Scanner failed"), { code, stdout: output }));
-    });
-  });
-}
 
 /** Each version owns a receipt outside the checkout, bound to its explicit SCM revision.
  * A restart polls that task, then binds the PR gate and issues to the scanned commit. */
 export async function scanPullRequest(config: NightproofConfig, folder: string, pullRequest: string, branch: string,
-  head: string, receipt: string, client: SonarClient) {
+  head: string, receipt: string, client: SonarClient, nightDir: string) {
   const resultPath = `${receipt}.result.json`;
   const saved = await readOptional(resultPath);
   if (saved) return JSON.parse(saved) as { status: string; issues: Awaited<ReturnType<SonarClient["testIssues"]>> };
@@ -71,7 +29,7 @@ export async function scanPullRequest(config: NightproofConfig, folder: string, 
         `-Dsonar.organization=${config.sonarqube.organisation}`, `-Dsonar.pullrequest.key=${pullRequest}`,
         `-Dsonar.pullrequest.branch=${branch}`, "-Dsonar.pullrequest.base=main", `-Dsonar.scm.revision=${head}`,
         "-Dsonar.qualitygate.wait=true", `-Dsonar.scanner.metadataFilePath=${receipt}`,
-        "-Dsonar.javascript.lcov.reportPaths=coverage/lcov.info", "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json"]);
+        "-Dsonar.javascript.lcov.reportPaths=coverage/lcov.info", "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json"], nightDir);
     } catch (error) {
       // The scanner exits 1 for a computed red gate too. No other scanner error is a verdict.
       if (error instanceof ScannerTimedOut) {
@@ -164,7 +122,7 @@ export async function scanMain(config: NightproofConfig, nightDir: string, log: 
       `-Dsonar.host.url=${config.sonarqube.url}`, `-Dsonar.projectKey=${config.sonarqube.projectKey}`,
       `-Dsonar.organization=${config.sonarqube.organisation}`, "-Dsonar.branch.name=main",
       `-Dsonar.externalIssuesReportPaths=${path}`, "-Dsonar.javascript.lcov.reportPaths=coverage/lcov.info",
-      "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json"]);
+      "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json"], nightDir);
   } catch (error) {
     if (error instanceof ScannerTimedOut) throw error;
     throw new SonarError("SonarQube scanner failed; no issue keys were changed.");
