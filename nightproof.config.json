@@ -11,6 +11,12 @@
     "coverage": "node_modules/.bin/vitest run --config vitest.nightproof.config.ts --coverage",
     "file": "node_modules/.bin/vitest run --config vitest.nightproof.config.ts {file}"
   },
+  "report": {
+    "sensitive": [
+      "src/middleware/basic-auth", "src/middleware/bearer-auth", "src/middleware/jwk",
+      "src/middleware/jwt", "src/middleware/csrf", "src/middleware/cors", "src/helper/cookie"
+    ]
+  },
   "closingTime": "08:30",
   "bugsPerFile": 15,
   "maxRounds": 3,

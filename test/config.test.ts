@@ -51,6 +51,16 @@ it.each(["nightproof.config.json", "nightproof.config.example.json"])("committed
   expect(settings.target.sources).toEqual(["src"]);
 });
 
+it("accepts relative sensitive folders and rejects paths outside the target", async () => {
+  example.report = { sensitive: ["src/auth"] };
+  await save();
+  expect((await loadConfig(path)).report).toEqual(example.report);
+  for (const sensitive of ["auth", ["../outside"], ["/absolute"]]) {
+    await save({ ...example, report: { sensitive } });
+    await expect(loadConfig(path)).rejects.toThrow("report.sensitive");
+  }
+});
+
 describe("loadConfig", () => {
   it("loads the documented example, resolving the folder relative to the config", async () => {
     await save();
