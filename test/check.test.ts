@@ -56,6 +56,23 @@ it.each([false, true])("rejects a runner that ignores Writer's test even with pa
   expect(result.problems.join("\n")).toMatch(/only runs tests from other folders.*src\/\*\.test\.js.*not supported yet/i);
   expect(await f.git("status", "--porcelain", "--untracked-files=all")).toBe("");
 });
+it.each([
+  { name: "empty include", output: "No test files found\ninclude:   \nexclude: **/node_modules/**\n", pattern: undefined },
+  { name: "coloured include", output: "No test files found\n\u001b[33m  INCLUDE: tests/unit/**/*.test.js\u001b[0m\r\n", pattern: "tests/unit/**/*.test.js" },
+  { name: "long whitespace", output: "No test files found\ninclude:" + " ".repeat(30_000) + "\nexclude: ignored\n", pattern: undefined },
+])("keeps an include diagnostic on its own line: $name", async ({ output, pattern }) => {
+  const f = await projectFixture(); directory = f.directory;
+  vi.stubEnv("SONAR_TOKEN", "offline-test");
+  const actualRun = targetTests.runTests;
+  vi.spyOn(targetTests, "runTests").mockImplementation(async (copy, commands, kind, file, options) =>
+    kind === "file" ? { state: "failed", ms: 1, output } : actualRun(copy, commands, kind, file, options));
+  const result = await checkProject(f.config, services());
+  const diagnostic = result.problems.find(sentence => sentence.includes("only runs tests from other folders"));
+  expect(result.ok).toBe(false);
+  expect(diagnostic).not.toContain("exclude:");
+  if (pattern) expect(diagnostic).toContain(`(include: ${pattern})`);
+  else expect(diagnostic).not.toContain("(include:");
+});
 it.each(["missing", "wrong-file", "empty", "skipped", "failed", "suite-error"])("requires exact passing JSON test evidence, not a zero exit: %s", async mode => {
   const f = await projectFixture(); directory = f.directory;
   vi.stubEnv("SONAR_TOKEN", "offline-test");

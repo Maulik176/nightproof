@@ -50,7 +50,8 @@ async function proveTestLocations(copy: string, files: string[], config: Nightpr
       const run = await runTests(copy, { ...config.tests, file: command }, "file", file).catch(() => undefined);
       const suite = adapter.readReport(await readFile(join(copy, report), "utf8").catch(() => undefined), copy, file);
       if (run?.state !== "passed" || suite?.message !== "" || !suite.assertionResults.length || suite.assertionResults.some(row => row.status !== "passed")) {
-        const include = /(?:^|\n)\s*include:\s*([^\n]+)/i.exec(run?.output.replace(/\x1b\[[0-9;]*m/g, "") ?? "")?.[1]?.trim();
+        const include = run?.output.replace(/\x1b\[[0-9;]*m/g, "").split("\n").map(line => line.trim())
+          .find(line => line.toLowerCase().startsWith("include:"))?.slice("include:".length).trim();
         throw new ProjectError(`This project only runs tests from other folders${include ? ` (include: ${include})` : ""}; Writer's colocated test ${file} did not run and pass, so it is not supported yet.`);
       }
     } finally {
