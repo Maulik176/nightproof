@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { githubBranch, initProject } from "../src/init.ts";
 import { checkProject } from "../src/check.ts";
+import { withProjectCopy } from "../src/project.ts";
+import { runTests } from "../src/tests/vitest.ts";
 import { projectFixture } from "./project-fixture.ts";
 
 let directory: string;
@@ -44,7 +46,7 @@ it("keeps runnable projects and excludes only failed clean files from every comm
   await writeFile(join(f.target, "browser/browser.test.js"), "throw new Error('Browser executable does not exist');");
   for (let index = 0; index < 20; index++) await writeFile(join(f.target, `src/ok-${index}.test.js`), "import {it} from 'vitest'; it('passes', () => {});\n");
   await writeFile(join(f.target, "src/unbuilt.test.js"), "import './missing-built-package.js';");
-  await writeFile(join(f.target, "vitest.config.js"), "export default {test:{projects:[{test:{name:'unit',include:['src/*.test.js']}},{test:{name:'browser',include:['browser/*.test.js']}}]}};");
+  await writeFile(join(f.target, "vitest.config.js"), "export default {test:{projects:[{test:{name:'unit',include:['src/*.test.js'],exclude:['**/unused/**']}},{test:{name:'browser',include:['browser/*.test.js']}}]}};");
   await f.git("add", "."); await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Mixed projects");
   const path = join(directory, "settings.json");
   await initProject(f.target, path, { ask, check: async () => checked });
@@ -57,6 +59,9 @@ it("keeps runnable projects and excludes only failed clean files from every comm
     expect(config.tests[kind]).toContain('--exclude "src/unbuilt.test.js"');
     expect(config.tests[kind]).not.toContain('--project "browser"');
   }
+  await withProjectCopy(f.target, async copy => {
+    expect((await runTests(copy, config.tests, "full", "")).state).toBe("passed");
+  });
   expect(await f.git("status", "--porcelain", "--untracked-files=all")).toBe("");
 }, 30_000);
 it("stops rather than dropping more than five percent of clean test files", async () => {

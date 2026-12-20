@@ -39,7 +39,7 @@ export async function selectBaseline(copy: string, tool: TestTool, options: Tool
   }
   if (projects.length && !selected.projects.length) throw new ProjectError("No test project passed on clean code; make at least one local test project runnable before running init.");
   if (options.coverageAvailable) {
-    const commands = { tool, ...adapter.commands({ ...options, projects: selected.projects, excludedFiles: [...excluded] }) };
+    const commands = { tool, excludedFiles: [...excluded], ...adapter.commands({ ...options, projects: selected.projects, excludedFiles: [...excluded] }) };
     for (let attempt = 0; attempt < 2; attempt++) {
       const report = ".nightproof-baseline.json";
       await rm(join(copy, report), { force: true });
