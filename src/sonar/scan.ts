@@ -46,16 +46,9 @@ export async function scanPullRequest(config: NightproofConfig, folder: string, 
         "-Dsonar.qualitygate.wait=true", `-Dsonar.scanner.metadataFilePath=${receipt}`,
         ...(config.tests.coverageAvailable === false ? [] : [`-Dsonar.javascript.lcov.reportPaths=${join(nightDir, "coverage", "lcov.info")}`]), ...(config.sonarqube.tsconfigPath ? [`-Dsonar.typescript.tsconfigPaths=${config.sonarqube.tsconfigPath}`] : [])], nightDir, log);
     } catch (error) {
-      // The scanner exits 1 for a computed red gate too. No other scanner error is a verdict.
-      if (error instanceof ScannerTimedOut) {
-        await rm(receipt, { force: true });
-        throw error;
-      }
-      const failure = error as { code?: number; stdout?: string; stderr?: string };
-      if (failure.code !== 1 || !/QUALITY GATE STATUS: FAILED/.test(`${failure.stdout ?? ""}\n${failure.stderr ?? ""}`)) {
-        await rm(receipt, { force: true });
-        throw new SonarError("SonarQube scanner failed or timed out; retry publishing.");
-      }
+      await rm(receipt, { force: true });
+      if (error instanceof ScannerTimedOut) throw error;
+      throw new SonarError("SonarQube scanner failed; retry publishing.");
     }
   }
   const taskId = /^ceTaskId=(.+)$/m.exec(await readOptional(receipt) ?? "")?.[1].trim();
@@ -83,6 +76,8 @@ export async function scanPullRequest(config: NightproofConfig, folder: string, 
   const issues = rows.filter(issue => /\.nightproof\.test\.[cm]?[jt]sx?$/.test(issue.component));
   const current = (await client.pullRequests()).find(row => row.key === pullRequest);
   if (current?.commit?.sha !== head) throw new SonarError("SonarQube PR commit changed during the read; retry publishing.");
+  if (projectStatus.status === "ERROR") await log?.append({ event: "sonar.gate.rejected",
+    message: `SonarQube's gate rejected pull request #${pullRequest}.`, data: { pullRequest, head } });
   const result = { status: projectStatus.status, issues };
   await safeWriteFile(resultPath, JSON.stringify(result));
   return result;

@@ -133,6 +133,8 @@ it.each(["push", "pr"])("leaves a timed-out %s command retryable", async command
 it.each(["OK", "ERROR"])("repairs one rejection, re-proves all gaps, then finishes with %s", async status => {
   const f = await setup(["ERROR", status], true);
   expect(await publish(f)).toBe(status === "OK" ? "proven" : "gave-up");
+  expect(f.events.some(e => e.event === "sonar.scanner.failed")).toBe(false);
+  expect(f.events).toContainEqual(expect.objectContaining({ event: "sonar.gate.rejected", message: expect.stringContaining("gate rejected") }));
   const plan = await f.plan();
   expect(plan.scans).toHaveLength(status === "OK" ? 2 : 3);
   expect(plan.scans.at(-1).head).toBe(await f.git("rev-parse", "HEAD"));
