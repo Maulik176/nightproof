@@ -96,6 +96,7 @@ export async function checkProject(config: NightproofConfig, options: { probe?: 
         problem("Clean tests failed or timed out; run init with new settings to identify failed or unstable files before starting a night."); return;
       }
       result.proof.tests = true;
+      const mutationTimeoutMs = run.ms * 2 + 30_000;
       await proveTestLocations(copy, info.files, config);
       const coveragePath = join(copy, "coverage/lcov.info");
       let coverage = "";
@@ -125,11 +126,14 @@ export async function checkProject(config: NightproofConfig, options: { probe?: 
         const file = path.startsWith("/") ? relative(copy, path) : path.replace(/^\.\//, "");
         hits.set(file, new Set([...record.matchAll(/^DA:(\d+),(\d+)/gm)].filter(m => Number(m[2]) > 0).map(m => Number(m[1]))));
       }
+      let attempts = 0;
       for (const file of sourceFiles(info.files, config.target.sources).sort((a, b) => a.localeCompare(b, "en"))) {
+        if (attempts === 5) break;
         const path = join(copy, file), source = await readFile(path, "utf8"), bug = chooseBug(file, source, config.tests.coverageAvailable === false ? undefined : hits.get(file) ?? new Set());
         if (!bug) continue;
+        attempts++;
         await writeFile(path, source.slice(0, bug.start) + bug.replacement + source.slice(bug.end));
-        run = await runTests(copy, config.tests, "full", "", { timeoutMs: Math.max(30_000, run.ms * 5) });
+        run = await runTests(copy, config.tests, "full", "", { timeoutMs: mutationTimeoutMs });
         await writeFile(path, source);
         if (run.state !== "failed" || run.compileError || run.reason) continue;
         const clean = await cleanRun(config.tests.full);
@@ -140,7 +144,8 @@ export async function checkProject(config: NightproofConfig, options: { probe?: 
         result.notes!.push(`The planted bug in ${file}:${bug.line} was caught by the tests.`);
         return;
       }
-      problem("No covered simple expression can be planted with a bug; set target.sources to tested code with arithmetic, comparisons or boolean values.");
+      problem(attempts ? `Tried ${attempts} planted bugs (limit: 5), but none was caught without a compiler error or timeout; check the tests and product source coverage before starting a night.`
+        : "No covered simple expression can be planted with a bug; set target.sources to tested code with arithmetic, comparisons or boolean values.");
     });
   } catch (error) {
     problem(error instanceof ProjectError ? error.message : "The local project check could not run; use a committed Git package root with installed dependencies and working test commands.");

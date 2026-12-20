@@ -142,6 +142,49 @@ it("returns only failed clean file names and a unique file count for init recali
   const result = await checkProject(f.config, services());
   expect(result).toMatchObject({ cleanFailures: ["src/a.test.js", "src/Z.test.js"], testFileCount: 2, proof: { mutation: false } });
 });
+it.each([
+  { coverage: false, outcome: "timeout" }, { coverage: true, outcome: "timeout" },
+  { coverage: false, outcome: "miss" }, { coverage: false, outcome: "compile" },
+])("bounds five $outcome mutation attempts using the original clean full time, coverage=$coverage", async ({ coverage, outcome }) => {
+  const f = await projectFixture(); directory = f.directory;
+  vi.stubEnv("SONAR_TOKEN", "offline-test");
+  const originals = new Map([[f.source, await readFile(join(f.target, f.source), "utf8")]]);
+  for (let index = 0; index < 6; index++) {
+    const file = `src/candidate-${index}.js`, source = "export const candidate = true;\n";
+    originals.set(file, source); await writeFile(join(f.target, file), source);
+  }
+  await f.git("add", "."); await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "More than five candidates");
+  f.config.tests.coverageAvailable = coverage;
+  let attempts = 0;
+  const limits: (number | undefined)[] = [];
+  const actualRun = targetTests.runTests;
+  vi.spyOn(targetTests, "runTests").mockImplementation(async (copy, commands, kind, file, options) => {
+    if (kind === "file") return actualRun(copy, commands, kind, file, options);
+    const changed = [];
+    for (const [path, original] of originals) if (await readFile(join(copy, path), "utf8") !== original) changed.push(path);
+    if (changed.length) {
+      expect(changed).toHaveLength(1);
+      limits.push(options?.timeoutMs);
+      attempts++;
+      if (outcome === "timeout") return { state: "failed", ms: 34_000, output: "hung", reason: "the tests never finished" };
+      if (outcome === "compile") return { state: "failed", ms: 20_000, output: "compile error", compileError: true };
+      return { state: "passed", ms: 20_000, output: "missed" };
+    }
+    if (commands.full === f.config.tests.coverage) {
+      await mkdir(join(copy, "coverage"));
+      await writeFile(join(copy, "coverage/lcov.info"), [...originals.keys()].map(path => `SF:${path}\nDA:1,1\nend_of_record\n`).join(""));
+      return { state: "passed", ms: 100_000, output: "clean coverage" };
+    }
+    return { state: "passed", ms: 2_000, output: "clean full" };
+  });
+  const result = await checkProject(f.config, services());
+  expect(result.ok).toBe(false);
+  expect(result.proof.mutation).toBe(false);
+  expect(limits).toEqual(Array(5).fill(34_000));
+  expect(attempts).toBe(5);
+  expect(result.problems.join("\n")).toMatch(/5 planted bugs.*(?:none|no).*caught/i);
+  expect(await f.git("status", "--porcelain", "--untracked-files=all")).toBe("");
+});
 it("chooses only a covered expression, never a string, comment or type", () => {
   expect(chooseBug("src/a.ts", "// true + 1\nexport function f() { return 2 + 1; }", new Set([2]))).toMatchObject({ line: 2 });
   expect(chooseBug("a.ts", "export type T = true;", new Set([1]))).toBeUndefined();

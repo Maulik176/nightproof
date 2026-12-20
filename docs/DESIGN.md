@@ -156,7 +156,7 @@ without claiming their uncovered lines are known. A failed clean run is retried 
 a clean failure never proves a planted bug, and restored clean code must pass before
 a mutation is accepted as caught.
 Before coverage or mutation work, check creates one tiny passing test in each configured source folder at `testName()` for a real source file, runs `tests.file`, and requires a nonempty passing JSON report for that exact file. The probe and report are removed afterwards; an existing Nightproof test is restored. A runner that ignores this colocated test is not supported yet: check says it only runs tests from other folders and includes the runner's printed include pattern when available. No alternative test location is used.
-The planted change must fail tests without a compiler error or timeout. There is
+Check tries at most five planted bugs. Each planted-bug run has a fixed deadline of twice the initial clean full-suite run's time plus 30 seconds, never the coverage run's time or a previous mutation's time. The planted change must fail tests without a compiler error or timeout; a timeout never counts as caught. If none of the attempts proves detection, check gives a plain sentence and stops. There is
 no model call, install or attempt to declare all mutations detectable. Failure
 means an actionable sentence, not a stack trace. The clone is always removed.
 Tirion executable, GitHub login/repository read access and SonarQube project read
