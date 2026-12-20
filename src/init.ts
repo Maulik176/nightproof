@@ -81,7 +81,8 @@ export async function initProject(target: string, settings = "nightproof.config.
   const sources = sourceFiles(info.files);
   const folders = [...new Set(sources.map(file => /^(.*?(?:src|lib|app|source))(?:\/|$)/.exec(dirname(file))?.[1] ?? dirname(file)))];
   const product = folders.filter(folder => /(?:^|\/)(?:src|lib|app|source)$/.test(folder));
-  const roots = product.length ? product : folders.includes(".") ? ["."] : folders;
+  const topLevel = product.filter(folder => !folder.includes("/"));
+  const roots = topLevel.length ? topLevel : product.length ? product : folders.includes(".") ? ["."] : folders;
   if (!roots.length) roots.push(await missing("target.sources", undefined, "Relative source folder", validLocal));
   const properties = await readFile(join(info.folder, "sonar-project.properties"), "utf8").catch(() => "");
   const property = (name: string) => {

@@ -7,17 +7,25 @@ import { withProjectCopy } from "../src/project.ts";
 import { runTests } from "../src/tests/vitest.ts";
 import { projectFixture } from "./project-fixture.ts";
 
+// Init now executes discovery, clean projects and coverage, not just metadata.
+vi.setConfig({ testTimeout: 30_000 });
 let directory: string;
 afterEach(async () => { if (directory) await rm(directory, { recursive: true, force: true }); });
 const checked = { ok: true, problems: [], proof: { tests: true, coverage: true, mutation: true }, ready: { tirion: true, github: true, sonarqube: true } };
 const ask = vi.fn(async (field: string) => ({ "sonarqube.projectKey": "sample-project", "sonarqube.organisation": "sample-org" }[field] ?? "unexpected"));
 it.each([{ typescript: true }, {}, { workspace: true, manager: "pnpm" as const, branch: "develop" }])("detects settings, asks only missing SonarQube names, then runs check: %j", async options => {
   const f = await projectFixture(options); directory = f.directory; ask.mockClear();
+  if (!options.workspace) {
+    await mkdir(join(f.target, "adapters/demo/src"), { recursive: true });
+    await writeFile(join(f.target, "adapters/demo/src/index.js"), "export const adapter = true;\n");
+    await f.git("add", "."); await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Adapter support package");
+  }
   const path = join(directory, "settings.json"), check = vi.fn(async () => checked);
   const result = await initProject(f.target, path, { ask, check });
   expect(result.check).toEqual(checked);
   const config = JSON.parse(await readFile(path, "utf8"));
   expect(config.target).toMatchObject({ folder: f.target, repository: "sample/project", packageManager: options.manager ?? "npm", defaultBranch: options.branch ?? "main" });
+  expect(config.target.sources).toEqual([options.workspace ? "packages/a/src" : "src"]);
   expect(config.tests).toMatchObject({ tool: "vitest", config: "vitest.config.js", projects: [] });
   expect(Boolean(config.sonarqube.tsconfigPath)).toBe(Boolean(options.typescript));
   expect(config.tests.types).toBeUndefined();
