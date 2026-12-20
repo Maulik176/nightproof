@@ -173,6 +173,14 @@ it("keeps the same body after report bookkeeping and refuses a different reposit
   await expect(f.calls()).rejects.toMatchObject({ code: "ENOENT" });
 });
 
+it("mentions battery use and low stops but never AC-only power", () => {
+  const row = { time: new Date().toISOString(), pid: 1, workItem: "night", event: "power.source", message: "Running on AC power.", data: { battery: false } };
+  expect(summarize([row])).not.toMatch(/battery|power/i);
+  const battery = { ...row, message: "Running on battery, 82% left.", data: { battery: true } };
+  expect(summarize([battery, row])).toContain("battery");
+  expect(summarize([battery, { ...row, event: "power.low", message: "Battery low (12%)." }])).toContain("12%");
+});
+
 it("keeps the report and logs a failed GitHub update", async () => {
   const f = await night(1);
   vi.stubEnv("FAIL", "1");

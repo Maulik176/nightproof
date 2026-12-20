@@ -21,6 +21,8 @@ vi.mock("../src/flows/publish.ts", () => ({ publish: vi.fn() }));
 vi.mock("../src/sonar/scan.ts", () => ({ scanMain: vi.fn() }));
 vi.mock("../src/sonar/rank.ts", () => ({ rankFiles: vi.fn() }));
 import { fixture, suggestions } from "./hunt-fixture.ts";
+import { watchPower } from "../src/power.ts";
+vi.mock("../src/power.ts", () => ({ watchPower: vi.fn(async () => ({ signal: new AbortController().signal, stop: async () => {} })) }));
 
 it("reopens a real disk queue and reports the same verified gap once across restarts", async () => {
   const f = await fixture(), root = join(f.directory, "runs"), dir = join(root, "night"), file = "price.js";
@@ -83,6 +85,43 @@ it("refuses failed preflight before creating a new night folder", async () => {
     const { stat } = await import("node:fs/promises");
     await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
   } finally { vi.mocked(preflight).mockReset(); await rm(f.directory, { recursive: true, force: true }); }
+});
+
+it("pauses at the next saved step, writes an interim report and resumes the same disk queue", async () => {
+  const f = await fixture(), print = vi.fn(), low = new AbortController(), stop = vi.fn(async () => {});
+  const message = "Battery low (15%). Everything is saved. Plug in and run the same command to continue.";
+  const args = [f.config, f.nightDir, "08:30", ["price.js", "other.js"], print] as const;
+  try {
+    f.config.maxRounds = 1;
+    vi.mocked(rankFiles).mockResolvedValue([]);
+    vi.mocked(watchPower).mockResolvedValueOnce({ signal: low.signal, stop });
+    const jobs: string[] = [];
+    vi.mocked(scanMain).mockImplementation(async () => { jobs.push("list"); return []; });
+    vi.mocked(hunt).mockImplementation(async o => {
+      jobs.push(o.file);
+      if (jobs.length === 3) {
+        low.abort(new Error(message));
+        await o.log.append({ event: "hunt.checkpoint", message: "saved" });
+        jobs.push("past checkpoint");
+      }
+      return { file: o.file, bugs: [], results: [], skipped: false, baseline: { state: "passed", ms: 1, output: "" } };
+    });
+    const resume = () => startShift(args[0], args[1], args[2], [...args[3]], args[4]);
+    await resume();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(jobs).toEqual(["price.js", "list", "other.js"]);
+    expect(print).toHaveBeenLastCalledWith(message);
+    expect(await readFile(join(f.nightDir, "report.md"), "utf8")).toMatch(/Interim.*Battery low \(15%\)/s);
+    expect(await readFile(join(f.nightDir, "queue.jsonl"), "utf8")).not.toContain("report:night");
+    await resume();
+    expect(jobs).toEqual(["price.js", "list", "other.js", "other.js", "list"]);
+    const queue = createWorkQueue({ filePath: join(f.nightDir, "queue.jsonl") });
+    try {
+      expect(queue.list({ state: "done" })).toHaveLength(5);
+      expect(queue.list().every(j => !j.attempts)).toBe(true);
+    } finally { queue.close?.(); }
+    expect(await readFile(join(f.nightDir, "report.md"), "utf8")).not.toContain("Interim");
+  } finally { await rm(f.directory, { recursive: true, force: true }); }
 });
 
 function night(rounds = 1) {

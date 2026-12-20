@@ -74,7 +74,7 @@ export function timeAccounting(events: LogEvent[]) {
 }
 
 type Row = Pick<Gap, "key" | "state"> & { proven?: boolean; published?: boolean };
-type Summary = { gaps: Row[]; failed?: string[]; rejected?: string[]; files?: string[] };
+type Summary = { interim?: boolean; gaps: Row[]; failed?: string[]; rejected?: string[]; files?: string[] };
 type Options = { config?: NightproofConfig; output?: string; publish?: boolean; log?: Pick<RunLog, "append"> };
 const snapshot = (events: LogEvent[]) => events.findLast(e => e.event === "shift.summary")?.data as Summary | undefined;
 const proven = (g: Row) => g.proven ?? g.state === "proven";
@@ -172,7 +172,10 @@ function screen(events: LogEvent[], config?: NightproofConfig, gaps: Gap[] = [],
     const sentence = gap.userSees.split(/(?<=[.!?])\s/)[0];
     return `- ${plain(sentence)}${/[.!?]$/.test(sentence) ? "" : "."} — ${location(gap)}`;
   });
-  return ["## Needs you",
+  const low = events.findLast(e => e.event === "power.low");
+  const battery = events.some(e => e.event === "power.source" && (e.data as { battery?: boolean })?.battery);
+  const power = low ? plain(low.message.split(".")[0]) + "." : "Ran on battery for part or all of the shift.";
+  return [summary?.interim ? "## Needs you · Interim report" : "## Needs you",
     pr ? `- Review [pull request #${pr.id}](${pr.url}).` : "- No pull request recorded. The report is local only.",
     ...(bugs.length ? [`- Might be a real bug: ${bugs.map(g => review(g, gaps)).join("; ")}`] : []),
     ...(empty.length ? [`- Needs a person: Breaker returned no usable bugs for ${empty.map(plain).join(", ")}.`] : []),
@@ -181,6 +184,7 @@ function screen(events: LogEvent[], config?: NightproofConfig, gaps: Gap[] = [],
     `- Tests: ${closed?.length ?? "unknown"} proven, ${published ?? "unknown"} published${extra.length ? ` (${extra.join(", ")})` : ""}. SonarQube gate ${gateStatus(events)}.`,
     "", "## Best catches", ...(catches.length ? catches : ["- No proven catch with recorded details."]),
     "", "## What went wrong", ...setbacks(events, summary),
+    ...(battery || low ? [`- ${power}`] : []),
     ...(skips.length ? [`- Not run: ${skips.map(plain).join(", ")}.`] : []), ""].join("\n");
 }
 
