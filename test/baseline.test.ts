@@ -48,6 +48,22 @@ it("gives a concrete plain reason for a project whose browser is missing", async
   const result = await selectBaseline(copy, "vitest", {}, ["browser", "unit"]);
   expect(result.skippedProjects[0].reason).toContain("browser executable is not installed");
 });
+it("retries a failed clean coverage command even when it wrote no failing test rows", async () => {
+  run(["src/ok.test.ts"], []);
+  run([], [], "failed"); run(["src/ok.test.ts"], []);
+  const result = await selectBaseline(copy, "vitest", { coverageAvailable: true }, ["unit"]);
+  expect(result.excludedFiles).toEqual([]);
+  expect(runTests).toHaveBeenCalledTimes(3);
+});
+it("rejects a browser startup error even when Vitest reports passed suites and exits zero", async () => {
+  run(["browser.test.ts"], [], "passed", "error during close browserType.launch: Executable doesn't exist");
+  run(["browser.test.ts"], [], "passed", "error during close browserType.launch: Executable doesn't exist");
+  run(["unit.test.ts"], []);
+  const result = await selectBaseline(copy, "vitest", {}, ["browser", "unit"]);
+  expect(result.projects).toEqual(["unit"]);
+  expect(result.skippedProjects[0].reason).toContain("browser executable is not installed");
+  expect(runTests).toHaveBeenCalledTimes(3);
+});
 it("does not discard unrelated passing files and refuses more than five percent failures", async () => {
   run(["ok.test.ts"], ["bad.test.ts"]); run(["ok.test.ts"], ["bad.test.ts"]);
   await expect(selectBaseline(copy, "vitest", {}, [])).rejects.toThrow("more than 5%");

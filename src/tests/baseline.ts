@@ -17,7 +17,7 @@ export async function selectBaseline(copy: string, tool: TestTool, options: Tool
   for (const name of projects.length ? projects : [undefined]) {
     const commands = { tool, ...adapter.commands({ ...options, projects: name === undefined ? [] : [name] }) };
     const report = ".nightproof-baseline.json";
-    let passed = false, diagnostic = "";
+    let passed = false, runtimeBlocked = false, diagnostic = "";
     const passing = new Set<string>(), failing = new Set<string>();
     for (let attempt = 0; attempt < 2; attempt++) {
       await rm(join(copy, report), { force: true });
@@ -26,10 +26,12 @@ export async function selectBaseline(copy: string, tool: TestTool, options: Tool
       for (const file of rows?.passed ?? []) passing.add(file);
       for (const file of rows?.failed ?? []) failing.add(file);
       diagnostic += run.output;
-      passed ||= run.state === "passed";
-      if (run.state === "passed") break;
+      const brokenRuntime = /(?:error during close|browserType\.launch:|Unhandled Error)/i.test(run.output);
+      runtimeBlocked ||= brokenRuntime;
+      passed ||= run.state === "passed" && !brokenRuntime;
+      if (passed) break;
     }
-    if (!passed && !passing.size) {
+    if (!passed && (runtimeBlocked || !passing.size)) {
       if (name === undefined) throw new ProjectError("Clean test files could not run; fix the test configuration and dependencies before running init.");
       let why = "its clean tests or required local runtime could not run here";
       if (/Executable (?:doesn't|does not) exist|browser.*not installed/i.test(diagnostic)) why = "its browser executable is not installed";
@@ -53,7 +55,7 @@ export async function selectBaseline(copy: string, tool: TestTool, options: Tool
       const rows = adapter.readRunReport(await readFile(join(copy, report), "utf8").catch(() => undefined), copy);
       for (const file of rows?.failed ?? []) excluded.add(file);
       if (run.state === "passed") break;
-      if (!rows?.failed.length) throw new ProjectError("Clean coverage could not run; fix the installed coverage provider or test configuration before running init.");
+      if (attempt === 1 && !rows?.failed.length) throw new ProjectError("Clean coverage could not run; fix the installed coverage provider or test configuration before running init.");
     }
   }
   if (excluded.size > files.size * 0.05) throw new ProjectError(`Stopping: ${excluded.size} of ${files.size} test files would be left out, more than 5%; fix the clean test failures before running init.`);
