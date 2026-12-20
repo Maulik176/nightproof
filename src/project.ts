@@ -17,7 +17,7 @@ const git = async (folder: string, ...args: string[]) => (await execute("git", [
 
 export function sourceFiles(files: string[], folders?: string[]): string[] {
   return files.filter(file => /\.[cm]?[jt]sx?$/.test(file)
-    && !/(^|\/)(?:node_modules|__tests__|tests?|fixtures?|dist|build|coverage)(\/|$)|\.(?:test|spec|d)\.[^.]+$|(?:^|\/)[^/]*config\.[^.]+$/.test(file)
+    && !/(^|\/)(?:node_modules|__tests__|tests?|fixtures?|dist|build|coverage|__benchmarks__|benchmarks?|scripts?|playgrounds?|perf-measures|examples?|packages-private|sandbox)(\/|$)|\.(?:test|spec|d)\.[^.]+$|(?:^|\/)[^/]*config\.[^.]+$|(?:^|\/)(?:gulpfile|Gruntfile)\.[^.]+$/.test(file)
     && (!folders || folders.some(folder => folder === "." || file.startsWith(folder.replace(/\/$/, "") + "/"))));
 }
 

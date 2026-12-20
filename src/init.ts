@@ -71,7 +71,8 @@ export async function initProject(target: string, settings = "nightproof.config.
   } catch { throw new ProjectError("Test projects could not be discovered; install the target dependencies and fix the test configuration before running init."); }
   const sources = sourceFiles(info.files);
   const folders = [...new Set(sources.map(file => /^(.*?(?:src|lib|app|source))(?:\/|$)/.exec(dirname(file))?.[1] ?? dirname(file)))];
-  const roots = folders.includes(".") ? ["."] : folders;
+  const product = folders.filter(folder => /(?:^|\/)(?:src|lib|app|source)$/.test(folder));
+  const roots = product.length ? product : folders.includes(".") ? ["."] : folders;
   if (!roots.length) roots.push(await missing("target.sources", undefined, "Relative source folder", validLocal));
   const properties = await readFile(join(info.folder, "sonar-project.properties"), "utf8").catch(() => "");
   const property = (name: string) => {
@@ -94,7 +95,7 @@ export async function initProject(target: string, settings = "nightproof.config.
     target: { folder: info.folder, repository, defaultBranch: branch, packageManager: manager as "npm" | "pnpm" | "yarn", sources: roots },
     tests: { tool, ...(testConfig && { config: testConfig }), projects, ...adapter.commands({ config: testConfig }),
       ...(hasTypes && hasCompiler && tsconfig && { types: `node_modules/.bin/tsc -p ${JSON.stringify(tsconfig)} --noEmit` }) },
-    closingTime: "07:00", bugsPerFile: 3, maxRounds: 5, tirionTimeoutSeconds: 600,
+    closingTime: "07:00", bugsPerFile: 15, maxRounds: 3, tirionTimeoutSeconds: 600,
     models: { everyday: "gpt-6.1-terra", stronger: "gpt-6.2-astra", providerProfile: "chatgpt" },
     sonarqube: { projectKey, organisation, url, ...(tsconfig && { tsconfigPath: tsconfig }) },
   };

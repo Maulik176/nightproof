@@ -19,6 +19,10 @@ it("reads a GitHub workspace and creates a copy without registering a worktree o
   });
   await expect(readFile(join(copyPath, f.source))).rejects.toMatchObject({ code: "ENOENT" });
 });
+it("leaves tooling, examples, benchmarks and private test packages out of product candidates", () => {
+  const files = ["src/index.ts", "lib/client.js", "packages/core/src/index.ts", "benchmarks/run.ts", "scripts/release.ts", "playgrounds/demo/src/app.ts", "perf-measures/measure.ts", "examples/demo/src/app.ts", "packages-private/test/src/index.ts", "packages/core/__benchmarks__/run.ts", "sandbox/index.js", "gulpfile.js"];
+  expect(sourceFiles(files)).toEqual(files.slice(0, 3));
+});
 it.each(["missing", "manifest", "metadata", "pnp", "not-root"])("gives a plain fix for unsupported project shape %s", async kind => {
   const f = await projectFixture(); directory = f.directory;
   let path = f.target;
