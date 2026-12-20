@@ -8,6 +8,7 @@ import { createTirionBrain, type PreparedTirionRun } from "../brains/tirion.ts";
 import type { NightproofConfig } from "../config.ts";
 import { createCopy, removeCopy } from "../copies.ts";
 import { readOptional, safeWriteFile } from "../files.ts";
+import { writerFeedback } from "../errors.ts";
 import { sourcePath, type HuntLog } from "./breaker.ts";
 import type { Gap } from "../sonar/gap-report.ts";
 
@@ -100,11 +101,12 @@ export async function writeDraft(o: WriteOptions, request: ModelRequest): Promis
     if (baseline.has(file) && !(await lstat(path)).isFile()) throw new Error("Expected a regular Nightproof test file");
     const original = await readOptional(path);
     const context = [writerAgent.instructions, `Edit only ${file}. ${o.revision ? "Repair the existing tests; preserve their literal titles and do not add or remove cases." : "Preserve earlier tests. Add one uniquely named it/test with a literal title."}`,
+      "Stay inside this folder; never read files outside it, copy the project or run inline code. Do not simulate the bug; the Referee does that. Compare the original and the bug line by line, and test an input where they give different results.",
       "Follow nearby test style. Test visible behaviour through exports. Explicitly import every Vitest helper you use from 'vitest', even if nearby tests use globals.",
       "Test exported behaviour, not source text. No fs, fs/promises or child_process (including node:, require or dynamic import), import queries such as ?raw, or import.meta.glob.",
       "Return kind, a short reason, and quote. Use an empty quote unless looks-like-a-bug; then quote the source or project documents exactly (at least 20 characters after collapsing whitespace). Do not put code in the answer.",
       `Gap in ${o.gap.file}: ${o.gap.userSees}\nOriginal: ${o.gap.original}\nBug: ${o.gap.replacement}`,
-      "Writer memory (past rejections for this file):", ...o.records].join("\n");
+      "Writer memory (past rejections for this file):", ...o.records.map(writerFeedback)].join("\n");
     const plan: PreparedTirionRun = { copy, model, prompt: o.rejection ? buildReconciliationPrompt(o.rejection, context) : context,
       outputSchema: writerSchema, providerProfile: o.config.models.providerProfile, timeoutSeconds: o.config.tirionTimeoutSeconds,
       log: { append: e => o.log.append({ ...e, message: `${e.message} (${o.gap.file})` }) } };

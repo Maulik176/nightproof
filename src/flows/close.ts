@@ -9,6 +9,7 @@ import { installTirionShutdown } from "../brains/tirion.ts";
 import type { NightproofConfig } from "../config.ts";
 import { readOptional, safeWriteFile } from "../files.ts";
 import { readGaps, saveGaps, type Gap } from "../sonar/gap-report.ts";
+import { writerFeedback } from "../errors.ts";
 import { stopRunningTests } from "../tests/vitest.ts";
 
 const closeWorkflow: AgentWorkflow = {
@@ -47,7 +48,7 @@ export async function close(o: Options): Promise<Gap> {
   const writer: ModelProvider = { id: writerAgent.model, supports: ["text"], async generate(request) {
     if (await readOptional(path()) === undefined) {
       const last = gap.evidence?.find(e => e.pass === pass - 1);
-      const rejection = last && makeVerifiedHandoff({ verified: false, refutation: { role: "Referee", reason: last.reason, evidence: last.output } });
+      const rejection = last && makeVerifiedHandoff({ verified: false, refutation: { role: "Referee", reason: writerFeedback(last.reason), evidence: writerFeedback(last.output) } });
       try { await writeDraft({ ...o, gap, pass, path: path(), records: await memory.recallWriter(gap.file), rejection },
         { ...request, signal: request.signal ? AbortSignal.any([request.signal, shutdown.signal]) : shutdown.signal }); } catch (error) { writerFailure = error; throw error; }
     }

@@ -1,11 +1,18 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { errorDetails } from "../src/errors.ts";
+import { errorDetails, writerFeedback } from "../src/errors.ts";
 
 beforeEach(() => {
   for (const key of ["SONAR_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"]) vi.stubEnv(key, "");
 });
 afterEach(() => { vi.unstubAllEnvs(); });
 
+it.each(["/tmp/night/copies/referee-1-2-abc/", "/Users/a project/night/copies/referee-1-2-abc/", "file:///tmp/night/copies/referee-1-2-abc/", "C:\\night\\copies\\referee-1-2-abc\\"])("removes the Referee root but keeps useful test diagnostics: %s", root => {
+  expect(writerFeedback(`AssertionError: expected 2 to be 1\n at ${root}src/test.ts:8:4\nJSON report written to ${root}report.json`))
+    .toBe("AssertionError: expected 2 to be 1\n at src/test.ts:8:4");
+});
+it.each(["", " \n", "\u001b[32mJSON report written to /tmp/report.json\u001b[0m\n"])("explains an empty rejection instead of sending reporter chatter: %j", output => {
+  expect(writerFeedback(output)).toBe("All tests passed with the bug in place, so the new test does not detect it.");
+});
 it("retains useful error diagnostics but never stack or cause", () => {
   const error = new TypeError("Could not read the checkpoint", { cause: new Error("private cause") });
   expect(errorDetails(error)).toEqual({ name: "TypeError", message: "Could not read the checkpoint" });

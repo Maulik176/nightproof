@@ -11,6 +11,16 @@ function redact(value: string): string {
     .replace(/\b((?:SONAR_TOKEN|GH_TOKEN|GITHUB_TOKEN|access_token|token)\s*[:=]\s*["']?)[^"'&\s,;}]+/gi, `$1${REDACTED}`);
 }
 
+/** Writer can use test diagnostics, but never a deleted Referee checkout or its report. */
+export function writerFeedback(text: string): string {
+  const cleaned = redact(text).replace(/\x1b\[[0-9;]*m/g, "")
+    .split(/\r?\n/).filter(line => !line.includes("JSON report written to"))
+    .join("\n")
+    .replace(/(?:file:\/\/)?(?:[A-Za-z]:)?[\\/][^\r\n\"'<>]*?[\\/]copies[\\/]referee-[\w-]+[\\/]?/g, "")
+    .trim();
+  return cleaned || "All tests passed with the bug in place, so the new test does not detect it.";
+}
+
 /** Safe diagnostics for logs, never the raw thrown value, stack or cause. */
 export function errorDetails(error: unknown): { name: string; message: string } {
   let name = "Error";
