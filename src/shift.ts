@@ -75,8 +75,8 @@ export async function startShift(config: NightproofConfig, nightDir: string, unt
         const rejected = gaps.filter(g => !g.carriedProof).flatMap(g => (g.evidence ?? []).filter(e => e.verdict === "REJECTED").map(e => `${g.key}, pass ${e.pass}: ${e.reason}`));
         const published = await publishedGaps(nightDir);
         await shared.log.append({ event: "shift.summary", agent: "reporter", message: "Counted the final gap states and failures.", data: {
-          gaps: gaps.map(({ key, state, carriedProof, evidence }) => ({ key, state, proven: state === "proven" || evidence?.some(e => e.verdict === "CLOSED"), published: !!carriedProof || published.has(key) })), rejected, failed: failed.map(j => `${j.idempotencyKey}: ${j.lastError}`) } });
-        await report(nightDir);
+          files: plan.files, gaps: gaps.map(({ key, state, carriedProof, evidence }) => ({ key, state, proven: state === "proven" || evidence?.some(e => e.verdict === "CLOSED"), published: !!carriedProof || published.has(key) })), rejected, failed: failed.map(j => `${j.idempotencyKey}: ${j.lastError}`) } });
+        await report(nightDir, { config, publish: true, log: shared.log });
       }
     };
     await testClock.run(clock, () => workNight(queue!, plan, basename(nightDir), () => readGaps(nightDir), run, shared.log, Date.now, sleep, ms => hasConnection(config.sonarqube.url, ms)));

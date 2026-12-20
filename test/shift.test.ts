@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createWorkQueue, type WorkQueueItem } from "@future-agi/omega-core";
 import { expect, it, vi } from "vitest";
@@ -42,7 +42,14 @@ it("reopens a real disk queue and reports the same verified gap once across rest
     });
     vi.mocked(scanMain).mockImplementation(async () => { const rows = await readGaps(dir); rows[0].sonarIssue = "issue-1"; await saveGaps(dir, rows); return rows; });
     vi.mocked(close).mockImplementation(async () => { const rows = await readGaps(dir); rows[0].state = "proven"; await saveGaps(dir, rows); return rows[0]; });
-    vi.mocked(publish).mockResolvedValue("proven");
+    const gh = join(f.directory, "gh"), edited = join(f.directory, "edited");
+    await writeFile(gh, `#!/bin/sh\necho "$*" >> "${edited}"\n`);
+    await chmod(gh, 0o700);
+    vi.stubEnv("PATH", `${f.directory}:${process.env.PATH}`);
+    vi.mocked(publish).mockImplementation(async o => {
+      await o.log.append({ event: "publish.pull-request", message: `pull request: https://github.com/${f.config.target.repository}/pull/7` });
+      return "proven";
+    });
     const print = vi.fn(); await startShift(f.config, dir, "08:30", [file], print);
     expect(await status(root)).toContain("1 planted, 0 caught, 1 missed");
     expect(await readFile(join(dir, "report.md"), "utf8")).toContain("1 proven");
@@ -52,7 +59,8 @@ it("reopens a real disk queue and reports the same verified gap once across rest
     vi.mocked(preflight).mockReset();
     expect(publish).toHaveBeenCalledOnce(); expect(hunt).toHaveBeenCalledOnce();
     expect(await readFile(join(dir, "night.log"), "utf8")).toContain("Resumed with 5 jobs already finished");
-  } finally { scannerSweep.mockRestore(); await rm(f.directory, { recursive: true, force: true }); }
+    expect(await readFile(edited, "utf8")).toBe(`pr edit 7 --body-file ${join(dir, "pull-request.md")} --repo ${f.config.target.repository}\n`);
+  } finally { vi.unstubAllEnvs(); scannerSweep.mockRestore(); await rm(f.directory, { recursive: true, force: true }); }
 });
 it("does not start tests or new scan jobs if leftover scanner cleanup fails", async () => {
   const f = await fixture(), dir = join(f.directory, "night");

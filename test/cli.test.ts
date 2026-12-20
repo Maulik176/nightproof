@@ -69,6 +69,16 @@ it("starts a named shift and reads status without starting another", async () =>
   await runCli(["status"]); expect(status).toHaveBeenCalledWith(resolve("runs"));
   for (const args of [["--night", ".."], ["--oops", "1"], ["--files", "a,"], ["--night", "a", "--night", "b"]]) await expect(runCli(["start", ...args])).rejects.toThrow("Usage");
 });
+it("regenerates locally unless asked to publish and forwards the separate output folder", async () => {
+  await runCli(["report", "--night", "old", "--output", "preview"]);
+  expect(report).toHaveBeenCalledWith(resolve("runs/old"), expect.objectContaining({ output: resolve("preview"), publish: false }));
+  await runCli(["report", "--night", "old", "--publish"]);
+  expect(report).toHaveBeenLastCalledWith(resolve("runs/old"), expect.objectContaining({ publish: true }));
+  for (const args of [["--output"], ["--publish", "--publish"], ["--output", "--publish"], ["--unknown"]]) {
+    await expect(runCli(["report", "--night", "old", ...args])).rejects.toThrow("Usage");
+  }
+});
+
 it("initializes outside the target and prints the shared check result", async () => {
   vi.mocked(initProject).mockResolvedValue({ path: "/settings.json", check: { ok: true, problems: [], proof: { tests: true, coverage: true, mutation: true }, ready: { tirion: true, github: true, sonarqube: true } } });
   await runCli(["init", "--target", "/project", "--config", "/settings.json"]);
@@ -103,7 +113,7 @@ it("selects settings for every command and isolates nights, memory and status ac
   await runCli(["list", "--config", "alpha.json"]);
   expect(scanMain).toHaveBeenLastCalledWith(expect.anything(), first, log, expect.anything());
   await runCli(["report", "--night", "old", "--config", "alpha.json"]);
-  expect(report).toHaveBeenLastCalledWith(resolve(first, "..", "old"));
+  expect(report).toHaveBeenLastCalledWith(resolve(first, "..", "old"), expect.objectContaining({ publish: false, config: expect.anything() }));
   await runCli(["close", "gap-abc", "--config", "alpha.json"]);
   expect(close).toHaveBeenLastCalledWith(expect.objectContaining({ nightDir: first }));
   vi.stubEnv("SONAR_TOKEN", "synthetic-sonar");

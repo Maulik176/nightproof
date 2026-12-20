@@ -21,7 +21,7 @@ import { openIssues } from "./sonar/next-gap.ts";
 import { startShift, status } from "./shift.ts";
 import { requirePower, ShiftError } from "./night.ts";
 
-const usage = "Usage: node src/cli.ts start --night <name> [--until HH:MM] [--files a,b] | status | hunt <file> [--bugs <positive integer>] | close <gap key> [--night <name>] | publish <file> [--night <name>] | rank [--top 10] | list | report --night <name> | check | init --target <folder> (all commands accept --config <file>)";
+const usage = "Usage: node src/cli.ts start --night <name> [--until HH:MM] [--files a,b] | status | hunt <file> [--bugs <positive integer>] | close <gap key> [--night <name>] | publish <file> [--night <name>] | rank [--top 10] | list | report --night <name> [--output <folder>] [--publish] | check | init --target <folder> (all commands accept --config <file>)";
 export function parseHuntArgs(args: string[]): { file: string; count?: number } {
   const [command, file, flag, value] = args;
   if (command !== "hunt" || !file || file.startsWith("-") || ![2, 4].includes(args.length)
@@ -104,9 +104,14 @@ export async function runCli(args: string[]): Promise<void> {
     console.log(await status(root)); return;
   }
   if (args[0] === "report") {
-    if (args.length !== 3 || args[1] !== "--night" || !/^[a-z\d][\w.-]*$/i.test(args[2])) throw new Error(usage);
-    const root = settings === undefined ? resolve("runs") : projectStateRoot(await loadConfig(settings), settings);
-    await report(resolve(root, args[2])); return;
+    const flags = args.slice(1), publish = flags.includes("--publish");
+    if (publish) flags.splice(flags.indexOf("--publish"), 1);
+    const [name, night, option, folder] = flags;
+    if (name !== "--night" || !night || !/^[a-z\d][\w.-]*$/i.test(night) ||
+        !(flags.length === 2 || (flags.length === 4 && option === "--output" && folder && !folder.startsWith("--")))) throw new Error(usage);
+    const config = await loadConfig(settings);
+    const dir = resolve(projectStateRoot(config, settings), night);
+    console.log(await report(dir, { config, publish, output: folder && resolve(folder) })); return;
   }
   if (args[0] === "start") {
     const flags = new Map<string, string>();
