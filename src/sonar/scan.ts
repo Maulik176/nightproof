@@ -27,9 +27,9 @@ export async function scanPullRequest(config: NightproofConfig, folder: string, 
       await runScanner(folder, [
         `-Dsonar.host.url=${config.sonarqube.url}`, `-Dsonar.projectKey=${config.sonarqube.projectKey}`,
         `-Dsonar.organization=${config.sonarqube.organisation}`, `-Dsonar.pullrequest.key=${pullRequest}`,
-        `-Dsonar.pullrequest.branch=${branch}`, "-Dsonar.pullrequest.base=main", `-Dsonar.scm.revision=${head}`,
+        `-Dsonar.pullrequest.branch=${branch}`, `-Dsonar.pullrequest.base=${config.target.defaultBranch ?? "main"}`, `-Dsonar.scm.revision=${head}`,
         "-Dsonar.qualitygate.wait=true", `-Dsonar.scanner.metadataFilePath=${receipt}`,
-        "-Dsonar.javascript.lcov.reportPaths=coverage/lcov.info", "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json"], nightDir);
+        "-Dsonar.javascript.lcov.reportPaths=coverage/lcov.info", ...(config.sonarqube.tsconfigPath ? [`-Dsonar.typescript.tsconfigPaths=${config.sonarqube.tsconfigPath}`] : [])], nightDir);
     } catch (error) {
       // The scanner exits 1 for a computed red gate too. No other scanner error is a verdict.
       if (error instanceof ScannerTimedOut) {
@@ -73,10 +73,10 @@ export async function scanPullRequest(config: NightproofConfig, folder: string, 
   return result;
 }
 
-export async function assertCleanMain(folder: string): Promise<string> {
+export async function assertCleanMain(folder: string, defaultBranch = "main"): Promise<string> {
   const git = (...args: string[]) => execute("git", ["-C", folder, ...args]);
   const branch = (await git("branch", "--show-current")).stdout.trim();
-  if (branch !== "main") throw new SonarError("Refusing scan: the target must be on main.");
+  if (branch !== defaultBranch) throw new SonarError(`Refusing scan: the target must be on ${defaultBranch}.`);
   if ((await git("status", "--porcelain", "--untracked-files=all")).stdout) throw new SonarError("Refusing scan: the target must be clean (including untracked files).");
   return (await git("rev-parse", "HEAD")).stdout.trim();
 }
@@ -98,10 +98,10 @@ export async function waitForAnalysis(client: SonarClient, id: string, options: 
 
 /** Scan only main, and only with fresh full-suite coverage; scanner output stays private. */
 export async function scanMain(config: NightproofConfig, nightDir: string, log: HuntLog,
-  client: SonarClient = sonarClient(config.sonarqube), file?: string) {
+  client: SonarClient = sonarClient(config.sonarqube, { branch: config.target.defaultBranch }), file?: string) {
   if (!process.env.SONAR_TOKEN) throw new SonarError("Set SONAR_TOKEN before scanning SonarQube.");
   const folder = config.target.folder;
-  const head = await assertCleanMain(folder);
+  const head = await assertCleanMain(folder, config.target.defaultBranch);
   const { gaps, path } = await writeGapReport(nightDir);
   const coveragePath = join(folder, "coverage", "lcov.info");
   await rm(coveragePath, { force: true });
@@ -114,15 +114,15 @@ export async function scanMain(config: NightproofConfig, nightDir: string, log: 
   if (!/^SF:.+/m.test(coverage) || !/^DA:\d+,\d+/m.test(coverage) || !/^end_of_record$/m.test(coverage)) {
     throw new SonarError("Refusing scan: coverage/lcov.info is empty or invalid.");
   }
-  if (await assertCleanMain(folder) !== head) throw new SonarError("Refusing scan: main changed during coverage.");
+  if (await assertCleanMain(folder, config.target.defaultBranch) !== head) throw new SonarError("Refusing scan: main changed during coverage.");
   const taskPath = join(folder, ".scannerwork", "report-task.txt");
   await rm(taskPath, { force: true });
   try {
     await runScanner(folder, [
       `-Dsonar.host.url=${config.sonarqube.url}`, `-Dsonar.projectKey=${config.sonarqube.projectKey}`,
-      `-Dsonar.organization=${config.sonarqube.organisation}`, "-Dsonar.branch.name=main",
+      `-Dsonar.organization=${config.sonarqube.organisation}`, `-Dsonar.branch.name=${config.target.defaultBranch ?? "main"}`,
       `-Dsonar.externalIssuesReportPaths=${path}`, "-Dsonar.javascript.lcov.reportPaths=coverage/lcov.info",
-      "-Dsonar.typescript.tsconfigPaths=tsconfig.spec.json"], nightDir);
+      ...(config.sonarqube.tsconfigPath ? [`-Dsonar.typescript.tsconfigPaths=${config.sonarqube.tsconfigPath}`] : [])], nightDir);
   } catch (error) {
     if (error instanceof ScannerTimedOut) throw error;
     throw new SonarError("SonarQube scanner failed; no issue keys were changed.");

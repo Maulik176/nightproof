@@ -44,7 +44,8 @@ export async function preflight(config: NightproofConfig,
   for (const key of ["SONAR_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[key];
   await run("tirion", ["--version"], "Tirion could not run; check its installation before starting.", env);
   const git = (...args: string[]) => run("git", ["-C", config.target.folder, ...args], "Cannot check the target checkout before starting.");
-  if (await git("branch", "--show-current") !== "main") throw new ShiftError("Switch the target checkout to main before starting.");
+  const base = config.target.defaultBranch ?? "main";
+  if (await git("branch", "--show-current") !== base) throw new ShiftError(`Switch the target checkout to ${base} before starting.`);
   if (await git("status", "--porcelain", "--untracked-files=all")) throw new ShiftError("The target checkout must be clean before starting.");
 }
 
@@ -133,10 +134,10 @@ export async function prepareNight(config: NightproofConfig, dir: string, until:
           continue;
         }
         const file = testName(gap.file), title = gap.evidence?.findLast(e => e.verdict === "CLOSED")?.title;
-        if (title && (await git("ls-tree", "--name-only", "main", "--", file)).trim()) {
+        if (title && (await git("ls-tree", "--name-only", config.target.defaultBranch ?? "main", "--", file)).trim()) {
           const authored = await readOptional(join(dirname(dir), origin, "tests", file));
           const body = authored && declarations(file, authored).tests.find(t => t.title === title)?.body;
-          if (body && declarations(file, await git("show", `main:${file}`)).tests.some(t => t.body === body)) continue;
+          if (body && declarations(file, await git("show", `${config.target.defaultBranch ?? "main"}:${file}`)).tests.some(t => t.body === body)) continue;
         }
         gap.carriedProof = origin;
       } else if (index || gap.state !== "not-reached") continue;

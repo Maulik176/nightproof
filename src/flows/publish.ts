@@ -34,11 +34,12 @@ export function requirePublish(config: NightproofConfig) {
 /** One durable job per file/round; Git, gh and scanner receipts reconcile outside effects. */
 export async function publish(o: Options) {
   const { config, nightDir, file, log } = o;
+  const base = config.target.defaultBranch ?? "main";
   requirePublish(config);
   await sourcePath(config.target.folder, file);
   const night = basename(resolve(nightDir));
   if (!/^[a-z\d][\w.-]*$/i.test(night)) throw new Error("Invalid night name");
-  const branch = `nightproof/${night}`, test = testName(file), client = o.client ?? sonarClient(config.sonarqube);
+  const branch = `nightproof/${night}`, test = testName(file), client = o.client ?? sonarClient(config.sonarqube, { branch: config.target.defaultBranch });
   const gaps = await readGaps(nightDir), proven = gaps.filter(g => g.file === file && g.state === "proven" && !g.carriedProof);
   const round = o.batch?.round ?? Math.max(...gaps.filter(g => g.file === file).map(g => g.round));
   const root = join(nightDir, "publish", createHash("sha256").update(file).digest("hex").slice(0, 16));
@@ -72,7 +73,7 @@ export async function publish(o: Options) {
   const git = (...args: string[]) => gitAt(folder, ...args);
   if (await readOptional(join(folder, ".git")) === undefined) {
     const exists = await gitAt(config.target.folder, "branch", "--list", branch);
-    await gitAt(config.target.folder, "worktree", "add", ...(exists ? [] : ["-b", branch]), folder, exists ? branch : "main");
+    await gitAt(config.target.folder, "worktree", "add", ...(exists ? [] : ["-b", branch]), folder, exists ? branch : base);
   }
   try { await symlink(resolve(config.target.folder, "node_modules"), join(folder, "node_modules"), "dir"); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
@@ -110,7 +111,7 @@ export async function publish(o: Options) {
   const guard = async () => {
     await assertBranch();
     const paths = new Set([
-      ...(await git("diff", "--name-only", "--no-renames", "-z", "main")).split("\0"),
+      ...(await git("diff", "--name-only", "--no-renames", "-z", base)).split("\0"),
       ...(await git("ls-files", "--others", "--exclude-standard", "-z")).split("\0"),
     ].filter(Boolean));
     const forbidden = [...paths].filter(path => !/\.nightproof\.test\.tsx?$/.test(path));
@@ -120,7 +121,7 @@ export async function publish(o: Options) {
     }
   };
   const findCommit = async (key: string) => {
-    const commits = (await git("log", "--format=%H", "main..HEAD")).split("\n").filter(Boolean);
+    const commits = (await git("log", "--format=%H", `${base}..HEAD`)).split("\n").filter(Boolean);
     for (const head of commits) if ((await git("show", "-s", "--format=%B", head)).split("\n").includes(`Nightproof-Job: ${key}`)) return head;
   };
   const push = async () => {
@@ -229,10 +230,10 @@ export async function publish(o: Options) {
         await save();
         await push();
         if (!state.pr) {
-          const lookup = async () => JSON.parse(await gh("pr", "list", "--head", branch, "--base", "main", "--state", "open", "--json", "number,url"));
+          const lookup = async () => JSON.parse(await gh("pr", "list", "--head", branch, "--base", base, "--state", "open", "--json", "number,url"));
           let prs = await lookup();
           if (!prs.length) {
-            await gh("pr", "create", "--head", branch, "--base", "main", "--title", `Nightproof ${night}`, "--body", "Proven regression tests. A person reviews and merges this pull request.");
+            await gh("pr", "create", "--head", branch, "--base", base, "--title", `Nightproof ${night}`, "--body", "Proven regression tests. A person reviews and merges this pull request.");
             prs = await lookup();
           }
           if (prs.length !== 1 || !Number.isSafeInteger(prs[0].number) || typeof prs[0].url !== "string") throw new Error("Cannot identify the night's pull request");

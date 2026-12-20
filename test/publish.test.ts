@@ -113,6 +113,15 @@ it("publishes one proven file, pins the scan, preserves tags and comments once",
   expect((await run("git", ["-C", f.target, "branch", "--show-current"])).stdout.trim()).toBe("main");
 }, 30_000);
 
+it("publishes against a default branch other than main", async () => {
+  const f = await setup();
+  await run("git", ["-C", f.target, "branch", "-m", "develop"]);
+  f.config.target.defaultBranch = "develop";
+  expect(await publish(f)).toBe("proven");
+  const plan = await f.plan();
+  expect(plan.scans[0].args).toContain("-Dsonar.pullrequest.base=develop");
+  expect(plan.gh.filter((args: string[]) => args.includes("--base")).every((args: string[]) => args[args.indexOf("--base") + 1] === "develop")).toBe(true);
+}, 30_000);
 it.each(["push", "pr"])("leaves a timed-out %s command retryable", async command => {
   const f = await setup(); commands.fail = command;
   try { await expect(publish(f)).rejects.toThrow(/retry publishing/); }

@@ -2,14 +2,14 @@ import { readFile, stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
 export interface NightproofConfig {
-  target: { folder: string; repository: string };
+  target: { folder: string; repository: string; defaultBranch?: string; sources?: string[] };
   tests: { related: string; full: string; file: string; coverage: string; types?: string };
   closingTime: string;
   bugsPerFile: number;
   maxRounds: number;
   models: { everyday: string; stronger: string; providerProfile: string };
   tirionTimeoutSeconds: number;
-  sonarqube: { projectKey: string; organisation: string; url: string };
+  sonarqube: { projectKey: string; organisation: string; url: string; tsconfigPath?: string };
 }
 
 export class ConfigError extends Error {
@@ -105,8 +105,19 @@ export async function loadConfig(path = "nightproof.config.json"): Promise<Night
     }
   }
 
+  const localPath = (value: unknown): value is string => typeof value === "string" && !!value.trim()
+    && !value.startsWith("/") && !value.includes("\\") && !value.split("/").includes("..") && !/[\0\r\n,]/.test(value);
+  const defaultBranch = valueAt("target.defaultBranch");
+  if (defaultBranch !== undefined && (typeof defaultBranch !== "string" || !/^[\w][\w./-]*$/.test(defaultBranch)
+    || /\.\.|\/\/|\/$|\.lock$/.test(defaultBranch))) problems.push("target.defaultBranch: set a valid Git branch name, for example develop.");
+  const sources = valueAt("target.sources");
+  if (sources !== undefined && (!Array.isArray(sources) || !sources.length || !sources.every(localPath))) problems.push("target.sources: use a non-empty list of relative source folders without parent traversal.");
+  const tsconfigPath = valueAt("sonarqube.tsconfigPath");
+  if (tsconfigPath !== undefined && !localPath(tsconfigPath)) problems.push("sonarqube.tsconfigPath: use a relative tsconfig path without parent traversal, or omit it for JavaScript.");
   const config: NightproofConfig = {
-    target: { folder: resolve(dirname(absolutePath), folder), repository },
+    target: { folder: resolve(dirname(absolutePath), folder), repository,
+      ...(defaultBranch !== undefined && { defaultBranch: defaultBranch as string }),
+      ...(sources !== undefined && { sources: sources as string[] }) },
     tests: {
       related: command("tests.related", true),
       full: command("tests.full", false),
@@ -127,6 +138,7 @@ export async function loadConfig(path = "nightproof.config.json"): Promise<Night
       projectKey: string("sonarqube.projectKey", "set the target project's SonarQube project key."),
       organisation: string("sonarqube.organisation", "set the target project's SonarQube organisation key."),
       url,
+      ...(tsconfigPath !== undefined && { tsconfigPath: tsconfigPath as string }),
     },
   };
   if (folder) {

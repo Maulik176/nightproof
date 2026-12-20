@@ -14,6 +14,9 @@ values for the target project. `loadConfig()` in `src/config.ts` reads that file
 
 - `target.folder` must exist; relative paths start at the config file's folder.
   `target.repository` is the only allowed GitHub destination, in `owner/name` form.
+  Optional `target.defaultBranch` selects the base for admission, publishing and
+  SonarQube reads/scans; omitted means `main` for existing settings.
+  Optional `target.sources` lists relative source folders.
 - `tests.related`, `tests.full` and `tests.file` are commands for the target's
   test runner. The two file-specific commands must contain the `{file}` placeholder.
   `tests.coverage` runs the full suite and must produce `coverage/lcov.info` (LCOV).
@@ -25,7 +28,9 @@ values for the target project. `loadConfig()` in `src/config.ts` reads that file
   The example uses `gpt-6.1-terra`, `gpt-6.2-astra` and `chatgpt`.
 - `sonarqube.projectKey`, `sonarqube.organisation` and `sonarqube.url` name the
   target's SonarQube project and HTTP(S) base address. Keep its token in
-  `SONAR_TOKEN`, not in the config.
+  `SONAR_TOKEN`, not in the config. Optional `sonarqube.tsconfigPath` points to
+  the target's test-inclusive tsconfig, relative to its root; omit it for JavaScript.
+  Nightproof never assumes a particular tsconfig filename.
 
 ## Hunt one file
 

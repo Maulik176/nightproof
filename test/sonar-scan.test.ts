@@ -77,6 +77,15 @@ it("runs fresh full-suite coverage, invokes the pinned scanner without a shell, 
   expect(JSON.stringify(f.events)).not.toContain("synthetic-private-token");
   expect((fetcher.mock.calls[0][0] as URL).searchParams.get("id")).toBe("task-fixture");
 });
+it("scans the configured default branch and omits an unspecified tsconfig", async () => {
+  await f.git("branch", "-m", "develop");
+  f.config.target.defaultBranch = "develop";
+  delete f.config.sonarqube.tsconfigPath;
+  await scanMain(f.config, f.nightDir, f.log, client());
+  const invocation = JSON.parse(await readFile(join(f.target, ".scannerwork/invocation.json"), "utf8"));
+  expect(invocation.args).toContain("-Dsonar.branch.name=develop");
+  expect(invocation.args.some((arg: string) => arg.includes("tsconfigPaths"))).toBe(false);
+});
 it("ignores a hanging npx on PATH for both main and pull request scans", async () => {
   const bins = join(f.directory, "bin"), marker = join(f.directory, "npx-called");
   await mkdir(bins);

@@ -23,6 +23,13 @@ it("reads every measures and issues page with the exact filters", async () => {
   expect(fetcher.mock.calls[0][1]?.headers).toMatchObject({ Authorization: "Bearer synthetic-sonar-secret" });
   expect(urls.every(url => !url.href.includes("secret"))).toBe(true);
 });
+it("uses the configured default branch for every branch-scoped read", async () => {
+  fetcher.mockImplementation(async url => Response.json((url as URL).pathname.includes("component_tree")
+    ? { components: [] } : (url as URL).pathname.includes("sources") ? { sources: [] } : { issues: [{ key: "gap" }] }));
+  const api = sonarClient(config, { fetch: fetcher, branch: "develop" });
+  await api.components(); await api.uncoveredLines("src/a.js"); await api.issues(); await api.comments("gap");
+  expect(fetcher.mock.calls.map(([url]) => (url as URL).searchParams.get("branch"))).toEqual(Array(4).fill("develop"));
+});
 it("reads source windows through the end, distinguishing unexecutable and covered lines", async () => {
   const first = await saved("lines");
   // Expand the saved source answer to one full API window.

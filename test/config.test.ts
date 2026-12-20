@@ -62,6 +62,21 @@ describe("loadConfig", () => {
     expect((await loadConfig()).closingTime).toBe("23:59");
   });
 
+  it("accepts a JavaScript project without a type check or scanner tsconfig and preserves project settings", async () => {
+    delete example.tests.types;
+    example.target.defaultBranch = "develop";
+    example.target.sources = ["lib", "packages"];
+    example.sonarqube.tsconfigPath = "configs/tests.json";
+    await save();
+    const config = await loadConfig(path);
+    expect(config.tests.types).toBeUndefined();
+    expect(config.target).toMatchObject({ defaultBranch: "develop", sources: ["lib", "packages"] });
+    expect(config.sonarqube.tsconfigPath).toBe("configs/tests.json");
+    delete example.sonarqube.tsconfigPath;
+    await save();
+    expect((await loadConfig(path)).sonarqube.tsconfigPath).toBeUndefined();
+  });
+
   it("reports every missing leaf field together, with a fix for each", async () => {
     await save({});
     const error = await loadConfig(path).catch((error: unknown) => error);
@@ -81,6 +96,9 @@ describe("loadConfig", () => {
   });
 
   it.each([
+    ["target.defaultBranch", "--bad"], ["target.defaultBranch", "a..b"], ["target.defaultBranch", 3],
+    ["target.sources", []], ["target.sources", ["../outside"]], ["sonarqube.tsconfigPath", "/outside"],
+    ["sonarqube.tsconfigPath", false], ["sonarqube.tsconfigPath", ""],
     ["target.repository", "https://github.com/owner/repo"], ["target.repository", "../repo"],
     ["target.repository", "owner/.."], ["target.repository", "owner/repo/extra"],
     ["closingTime", "24:00"], ["closingTime", "12:60"], ["closingTime", "7:00"],

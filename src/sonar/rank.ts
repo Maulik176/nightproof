@@ -23,7 +23,7 @@ export function rankComponents(components: Component[], changed = new Set<string
 }
 
 /** Remember the ranked commit, so next night's changed files go to the front. */
-export async function rankFiles(config: NightproofConfig, nightDir: string, client: SonarClient = sonarClient(config.sonarqube)) {
+export async function rankFiles(config: NightproofConfig, nightDir: string, client: SonarClient = sonarClient(config.sonarqube, { branch: config.target.defaultBranch })) {
   const git = (...args: string[]) => promisify(execFile)("git", ["-C", config.target.folder, ...args]);
   const head = (await git("rev-parse", "HEAD")).stdout.trim();
   const changed = new Set<string>();

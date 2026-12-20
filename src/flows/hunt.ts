@@ -35,7 +35,7 @@ export async function hunt(options: HuntOptions): Promise<HuntResult> {
   const checkpoint = options.checkpoint ?? (options.resume && JSON.parse(await readOptional(join(directory, "checkpoint.json")) ?? "null"));
   let uncoveredLines = options.uncoveredLines, unavailable = "SONAR_TOKEN is not set";
   if (!uncoveredLines && process.env.SONAR_TOKEN) {
-    try { uncoveredLines = await sonarClient(config.sonarqube).uncoveredLines(file); }
+    try { uncoveredLines = await sonarClient(config.sonarqube, { branch: config.target.defaultBranch }).uncoveredLines(file); }
     catch (error) { unavailable = errorDetails(error).message; }
   }
   await log.append({ event: "sonar.uncovered", workItem: file,

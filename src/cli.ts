@@ -39,7 +39,7 @@ async function runSonarCommand(args: string[]): Promise<void> {
   const config = await loadConfig();
   const nightDir = resolve("runs", localDateName());
   const log = await openLog(nightDir, command);
-  const client = sonarClient(config.sonarqube);
+  const client = sonarClient(config.sonarqube, { branch: config.target.defaultBranch });
   try {
     if (command === "rank") {
       const ranked = await rankFiles(config, nightDir, client);
