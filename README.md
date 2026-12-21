@@ -68,6 +68,35 @@ to sleep. Tests interrupted by sleep are discarded and repeated. At 15% or
 less on battery the shift pauses at a saved step and writes an interim report.
 Plug in and run the same `start` command to continue without repeating finished jobs.
 
+## Watch the crew in another window
+
+From Nightproof's folder:
+
+```sh
+# Window 1
+npm run demo
+# Window 2
+npm run watch -- --night demo
+```
+
+For a real night, use `node src/cli.ts watch --night 2026-12-21`
+(or `npm run watch -- --night 2026-12-21`). Add the same `--config <file>`
+as the shift for a selected project. Without `--night`, watch uses today's local
+date. The demo command follows the demo's saved temporary folder, even after
+`npm run demo -- --fresh`; an explicit config always selects that project's state.
+
+The read-only screen refreshes every two seconds: local clock, elapsed time since
+the first shift start (including downtime), time left, counters, current handoff/job,
+last ten lines of `night.log`, heartbeat age, failures and latest recorded gate.
+Proof/publication counters exclude proofs published on earlier nights; withdrawals
+require a recorded revert push. Published is not merged. Unknown gates stay unknown.
+It needs no account or network and never opens a logger, queue or shift lock.
+A heartbeat older than three minutes is red and shows `shift not running`;
+a restart is picked up automatically. A fresh heartbeat is not proof of process
+liveness. Missing or temporarily unreadable files are retried, never repaired.
+Long lines are clipped to the terminal width (including at 80 columns); terminal
+control sequences are removed. Ctrl+C exits only the screen, restoring the cursor.
+
 ## Supported projects and limits
 
 - JavaScript and TypeScript Git repositories hosted on GitHub, with a committed
@@ -232,8 +261,9 @@ hotspot. Files changed since the previous night's saved ranking come first.
 `hunt` gives Breaker the file's uncovered lines. Without `SONAR_TOKEN`, hunting
 still works and the log explicitly records that those lines are unknown.
 
-`list` imports the saved Referee gaps, including checked results from interrupted
-hunts, and prints the open SonarQube work list in priority order. It refuses unless
+`list` carries the same earlier gaps as `start`, dropping only published proofs
+whose exact test body is already on the default branch. It imports saved Referee
+gaps, including checked results from interrupted hunts, and prints the open SonarQube work list in priority order. It refuses unless
 the target checkout is on `main` and clean, including untracked files. It removes
 stale LCOV, runs `tests.coverage`, and requires a fresh, nonempty report before
 launching the pinned scanner. Coverage and `.scannerwork/` must be ignored in the

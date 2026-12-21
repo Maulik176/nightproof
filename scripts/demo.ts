@@ -1,16 +1,14 @@
-import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { identity, offlineShiftFixture } from "../test/offline-shift-fixture.ts";
+import { demoStatePointer } from "../src/watch.ts";
 
 console.log("Demo mode: Tirion, SonarQube and GitHub are offline stand-ins that give fixed answers. Everything else is the real Nightproof code.");
 const args = process.argv.slice(2);
 if (args.length && (args.length !== 1 || args[0] !== "--fresh")) throw Error("Use npm run demo [-- --fresh]");
 const repo = await realpath(fileURLToPath(new URL("..", import.meta.url)));
-const key = createHash("sha256").update(repo).digest("hex").slice(0, 16);
-const pointer = process.env.NIGHTPROOF_DEMO_STATE ?? join(tmpdir(), `nightproof-demo-${process.getuid?.() ?? "user"}-${key}`, "current.json");
+const pointer = demoStatePointer(repo);
 // Import production modules only after installing the same offline transport as the plug test.
 const { safeWriteFile } = await import("../src/files.ts");
 let saved: { directory: string } | undefined;

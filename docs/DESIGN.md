@@ -240,6 +240,10 @@ The report opens with a bold handover, then what needs a person, what was proven
 2. **The night:** one fact per line: local start/end, restarts, finished work, time lost, the planted/caught/missed split, carried work, tonight’s proof outcomes and unproven gaps. Shift time is elapsed log time. Working time is completed job attempts, not waits or failed attempts. Lost time is each failed attempt, even when its job later succeeds. Working and lost time exclude heartbeat holes; unmatched interrupted attempts are not counted as completed work. Scanner timeout count and scanner-stage minutes are shown separately. Older logs identify a timeout by the scanner diagnostic and an attempt lasting at least the old ten-minute deadline; their scanner-stage minutes include coverage/setup where an exact scanner start was not logged.
 3. **What went wrong:** count each failed attempt once from its wait or terminal failure. One line per cause, not a second count of waits. For a single known fault explaining a strict majority, give its count and first occurrence; never guess at unknown faults. Show rejected drafts, log holes and any ranked files not reached on separate lines. Omit an empty file backlog. Only contrast a passing gate and another sandbox failure when confirmed Writer failures straddle the final pass.
 
+Omit every zero count clause in the handover, including empty proof outcomes,
+open-gap states, carried-proof subtotals and rejected drafts. Use a plain absence
+sentence where the headline needs one; unknown is never zero.
+
 Count newly missed and carried gaps separately. A carried gap published this shift counts toward this PR; a `carriedProof` does not. Report earlier proofs only on the carried line, never as work proven tonight. Tonight’s proofs equal tonight’s publications plus withdrawals, local proofs and unknown publication outcomes. Earlier proofs, tonight’s proofs and gaps without proof together account for all tracked gaps. A refused repair alone does not prove withdrawal: match the rejection to the subsequent push of that batch’s revert. Don’t describe a rejected batch with missing evidence as still local.
 
 **After the handover:**
@@ -254,6 +258,27 @@ Name skipped test projects and excluded test files and say “missed by the test
 - **GitHub budget.** Aim for 10,000–15,000 characters on substantial nights, never pad a short night and always stay below 60,000. Omit whole index rows or sections rather than breaking a diff or link. Never link to a local file on GitHub.
 - The tone is plain and a little dry ("Nobody was woken up."), from fixed sentences in the code. No model writes the report.
 - `runs/<night>/report.md` always has everything. `node src/cli.ts report --night <name> [--output <folder>] [--publish]` makes it again from the log, with the same numbers. `--output` redirects every artifact, including traces. Only the shift or explicit `--publish` edits the logged PR in `target.repository`, with `gh pr edit --body-file` and `--repo`. Keep the report on GitHub failure and log the failure. Without a matching PR the report stays local.
+
+### Read-only live screen
+
+`node src/cli.ts watch [--night <name>] [--config <file>]` (also `npm run watch`)
+reads only saved night files and refreshes every two seconds. The default night is
+today's local date. Without explicit settings, `--night demo` reads the same demo
+pointer as `npm run demo`, rereading it when a fresh demo replaces the old one.
+It never opens a logger, queue or lock, calls a service, checks an account or
+repairs a file. Missing/unreadable files are retried. Ctrl+C stops only the screen.
+
+Show the local clock, elapsed time since the first start (including downtime),
+time remaining from the saved closing deadline, plain-code bug/proof/publication
+counts, current job and handoff recipient, and exactly the last ten readable
+`night.log` lines, newest last. Earlier published proofs are not tonight's work;
+withdrawals require the report's revert-push evidence. Health shows heartbeat age,
+Tirion/scanner failure events and the latest recorded SonarQube gate result.
+A heartbeat older than three minutes is red and means `shift not running`;
+shutdown, low-power pause and completed reporting also clear active work.
+Resuming resets that state even when event timestamps tie. A fresh heartbeat is
+only a freshness signal, not process-liveness proof. Use plain Node and ANSI,
+strip untrusted terminal controls, and clip lines to fit an 80-column terminal.
 
 ## 12. Omega notes
 
@@ -286,7 +311,8 @@ Omega's agent memory, kept on disk in `runs/memory.sqlite` (`SqliteMemoryStore.o
 
 ```text
 src/
-  cli.ts          start, status, report, demo
+  cli.ts          start, status, watch, report
+  watch.ts        read-only terminal screen and demo pointer lookup
   config.ts       nightproof.config.json, checked on load
   log.ts          log.jsonl, night.log, heartbeat
   files.ts        safe writes

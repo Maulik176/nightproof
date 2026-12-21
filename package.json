@@ -10,7 +10,8 @@
     "test": "vitest run --coverage",
     "check": "npm run types && npm test",
     "plug-test": "node scripts/plug-test.ts",
-    "demo": "node scripts/demo.ts"
+    "demo": "node scripts/demo.ts",
+    "watch": "node src/cli.ts watch"
   },
   "dependencies": {
     "@future-agi/omega-core": "1.4.0",

@@ -4,6 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { localDateName, main, parseHuntArgs, runCli } from "../src/cli.ts";
 import { loadConfig, projectStateRoot } from "../src/config.ts";
 import { carryGaps } from "../src/night.ts";
+import { watchDirectory, watchNight } from "../src/watch.ts";
+vi.mock("../src/watch.ts", () => ({ watchDirectory: vi.fn(async () => "/read-only-night"), watchNight: vi.fn() }));
 import { readGaps, saveGaps, type Gap } from "../src/sonar/gap-report.ts";
 import { fixture, suggestions } from "./hunt-fixture.ts";
 vi.mock("../src/night.ts", async original => ({ ...await original<typeof import("../src/night.ts")>(), carryGaps: vi.fn() }));
@@ -69,6 +71,23 @@ it("starts a named shift and reads status without starting another", async () =>
   expect(startShift).toHaveBeenCalledWith(expect.anything(), resolve("runs/night-1"), "08:30", ["a", "b"]);
   await runCli(["status"]); expect(status).toHaveBeenCalledWith(resolve("runs"));
   for (const args of [["--night", ".."], ["--oops", "1"], ["--files", "a,"], ["--night", "a", "--night", "b"]]) await expect(runCli(["start", ...args])).rejects.toThrow("Usage");
+});
+it("watches without loading accounts, opening logs or starting a shift, and forwards explicit settings", async () => {
+  vi.mocked(watchNight).mockImplementationOnce(async (directory, night) => {
+    expect(night).toBe("demo"); expect(await directory()).toBe("/read-only-night");
+  });
+  await runCli(["watch", "--night", "demo"]);
+  expect(watchDirectory).toHaveBeenCalledWith(resolve("runs"), "demo", true);
+  expect(loadConfig).not.toHaveBeenCalled(); expect(openLog).not.toHaveBeenCalled();
+  expect(startShift).not.toHaveBeenCalled(); expect(openMemory).not.toHaveBeenCalled();
+  await runCli(["watch"]); expect(watchNight).toHaveBeenLastCalledWith(expect.any(Function), localDateName());
+  vi.mocked(watchNight).mockImplementationOnce(async directory => { await directory(); });
+  await runCli(["watch", "--night", "demo", "--config", "selected.json"]);
+  expect(watchDirectory).toHaveBeenLastCalledWith(expect.stringContaining(".nightproof"), "demo", false);
+  expect(loadConfig).toHaveBeenLastCalledWith("selected.json");
+  for (const args of [["--night"], ["--night", ".."], ["--night", "../elsewhere"], ["--other", "a"], ["--night", "a", "--night", "b"]]) {
+    await expect(runCli(["watch", ...args])).rejects.toThrow("Usage");
+  }
 });
 it("regenerates locally unless asked to publish and forwards the separate output folder", async () => {
   await runCli(["report", "--night", "old", "--output", "preview"]);

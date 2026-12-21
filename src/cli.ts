@@ -20,8 +20,9 @@ import { openIssues } from "./sonar/next-gap.ts";
 
 import { startShift, status } from "./shift.ts";
 import { carryGaps, ShiftError } from "./night.ts";
+import { watchDirectory, watchNight } from "./watch.ts";
 
-const usage = "Usage: node src/cli.ts start --night <name> [--until HH:MM] [--files a,b] | status | hunt <file> [--bugs <positive integer>] | close <gap key> [--night <name>] | publish <file> [--night <name>] | rank [--top 10] | list | report --night <name> [--output <folder>] [--publish] | check | init --target <folder> (all commands accept --config <file>)";
+const usage = "Usage: node src/cli.ts start --night <name> [--until HH:MM] [--files a,b] | status | watch [--night <name>] | hunt <file> [--bugs <positive integer>] | close <gap key> [--night <name>] | publish <file> [--night <name>] | rank [--top 10] | list | report --night <name> [--output <folder>] [--publish] | check | init --target <folder> (all commands accept --config <file>)";
 export function parseHuntArgs(args: string[]): { file: string; count?: number } {
   const [command, file, flag, value] = args;
   if (command !== "hunt" || !file || file.startsWith("-") || ![2, 4].includes(args.length)
@@ -103,6 +104,13 @@ export async function runCli(args: string[]): Promise<void> {
   if (args[0] === "status" && args.length === 1) {
     const root = settings === undefined ? resolve("runs") : projectStateRoot(await loadConfig(settings), settings);
     console.log(await status(root)); return;
+  }
+  if (args[0] === "watch") {
+    if (!(args.length === 1 || args.length === 3 && args[1] === "--night" && /^[a-z\d][\w.-]*$/i.test(args[2]))) throw new Error(usage);
+    const night = args[2] ?? localDateName();
+    const root = settings === undefined ? resolve("runs") : projectStateRoot(await loadConfig(settings), settings);
+    await watchNight(() => watchDirectory(root, night, settings === undefined && night === "demo"), night);
+    return;
   }
   if (args[0] === "report") {
     const flags = args.slice(1), publish = flags.includes("--publish");
