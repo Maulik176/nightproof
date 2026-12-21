@@ -10,8 +10,8 @@ function event(event: string, workItem: string, data?: unknown): LogEvent {
   return { event, workItem, agent: "writer", pid: 1, message: event, time: "2026-12-21T02:07:00Z", data };
 }
 it.each([
-  { planted: 566, caught: 378, published: 160, carried: 12, earlier: 3, withdrawn: 17, local: 0, open: 23 },
-  { planted: 1030, caught: 855, published: 165, carried: 3, earlier: 0, withdrawn: 0, local: 5, open: 8 },
+  { planted: 5, caught: 1, published: 2, carried: 1, earlier: 1, withdrawn: 1, local: 1, open: 1 },
+  { planted: 4, caught: 1, published: 1, carried: 0, earlier: 0, withdrawn: 0, local: 1, open: 1 },
 ])("balances the $planted planted bugs separately from prior proofs and reopened gaps", night => {
   const rows: Row[] = [], gaps: Gap[] = [], events: LogEvent[] = [], withdrawn = new Set<string>();
   const add = (count: number, state: Row["state"], published: boolean, source?: string) => {
@@ -33,12 +33,15 @@ it.each([
   expect(result.counts).toEqual({ published: night.published, withdrawn: night.withdrawn, earlier: night.earlier, local: night.local, unknown: 0 });
   expect(result.publishedCarried).toBe(night.carried);
   expect(result.open).toHaveLength(night.open);
-  expect(Object.values(result.counts).reduce((sum, n) => sum + n, 0)).toBe(result.proofs);
-  expect(result.proofs + result.open.length).toBe(night.planted - night.caught + result.totalCarried);
+  const { published, withdrawn: removed, local, unknown, earlier } = result.counts;
+  expect(result.proofs).toBe(published + removed + local + unknown);
+  expect(result.proofs + earlier + result.open.length).toBe(night.planted - night.caught + result.totalCarried);
 });
 it("does not infer a withdrawal or a local file from an unconfirmed publication", () => {
   const rows: Row[] = [{ key: "a", state: "gave-up", proven: true, published: false }, { key: "b", state: "proven" }];
-  expect(account(rows, [], []).counts).toMatchObject({ unknown: 2, local: 0, withdrawn: 0 });
+  const result = account(rows, [], []);
+  expect(result.counts).toMatchObject({ unknown: 2, local: 0, withdrawn: 0 });
+  expect(result.proofs).toBe(2);
 });
 it("identifies the sandbox from structured stderr or a matching explicit event, not prose or another agent", async () => {
   const dir = await mkdtemp(join(tmpdir(), "diagnostics-"));

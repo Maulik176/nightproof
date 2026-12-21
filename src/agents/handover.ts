@@ -24,17 +24,17 @@ export function account(rows: Row[], gaps: Gap[], events: LogEvent[], replay?: R
   for (const g of gaps) if (g.carriedProof) carried.add(g.key);
   const counts = { published: 0, earlier: 0, withdrawn: 0, local: 0, unknown: 0 };
   const status = new Map<string, Publication>();
-  let publishedCarried = 0, totalCarried = 0, proofs = 0;
+  let publishedCarried = 0, totalCarried = 0;
   const open = rows.filter(row => !proven(row));
   for (const row of rows) {
     if (carried.has(row.key)) totalCarried++;
     if (!proven(row)) continue;
     const result = publication(row, details.get(row.key), replay);
-    proofs++;
     counts[result]++;
     status.set(row.key, result);
     if (result === "published" && carried.has(row.key)) publishedCarried++;
   }
+  const proofs = counts.published + counts.withdrawn + counts.local + counts.unknown;
   return { counts, proofs, open, status, publishedCarried, totalCarried };
 }
 

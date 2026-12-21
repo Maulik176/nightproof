@@ -144,8 +144,9 @@ function timeLines(events: LogEvent[]) {
   const failed = events.filter(e => ["job.wait", "job.failed"].includes(e.event));
   const measured = events.some(e => e.event === "job.started");
   const lost = t.lostMs ? `Lost ${duration(t.lostMs)} to failed attempts: ${mainReasons(failed.map(cause), 6)}.` : "No time lost to failed attempts.";
-  return [`- Ran unattended for ${duration(t.shiftMs)}, ${local(events[0].time)} to ${local(events.at(-1)!.time)}, ${restarts ? plural(restarts, "restart") : "no restarts"}.`,
-    measured ? `- Finished work: ${duration(t.workingMs)}. ${lost} (Times rounded down.)` : "- Finished work and time lost: unknown."];
+  return [`- Shift: ${local(events[0].time)} to ${local(events.at(-1)!.time)}.`,
+    ...(restarts ? [`- ${plural(restarts, "restart")}.`] : []),
+    ...(measured ? [`- Finished work: ${duration(t.workingMs)}.`, `- ${lost}`] : ["- Finished work and time lost: unknown."])];
 }
 
 function tirionPauses(events: LogEvent[]) {
@@ -176,27 +177,28 @@ function setbacks(events: LogEvent[], summary?: Summary, publicView = false) {
   const reached = new Set(events.filter(e => e.event === "job.started" && e.workItem.startsWith("hunt:"))
     .map(e => (e.data as { file?: string })?.file));
   const left = summary?.files?.filter(file => !reached.has(file));
-  const files = left ? ` Files not reached: ${number(left.length)}.` : "";
+  const files = left?.length ? [`- ${plural(left.length, "ranked file")} not reached before closing time.`] : [];
   return [
     `- ${plural(waits.length, "wait")}${waits.length ? `: ${mainReasons(waits.map(cause), 6)}` : ""}. ${plural(holes.length, "log hole")}${holes.length ? ` (${duration(holes.reduce((n, h) => n + h.durationMs, 0))})` : ""}.`,
     ...tirionPauses(events),
     ...(timing.scannerTimeouts ? [`- ${plural(timing.scannerTimeouts, "scanner timeout")}; ${duration(timing.scannerMs)} in scanner stages, including setup.`] : []),
-    (rejected ? `- ${plural(rejected.length, "test draft")} rejected${reasons?.length ? `: ${mainReasons(reasons, 8)}` : ""}.` : "- Test drafts rejected: unknown.") + files,
+    rejected ? `- ${plural(rejected.length, "test draft")} rejected${reasons?.length ? `: ${mainReasons(reasons, 8)}` : ""}.` : "- Test drafts rejected: unknown.",
+    ...files,
   ];
 }
 
 type Card = { gap: Gap; body: string; status: Publication };
 type Accounting = ReturnType<typeof account>;
-function totals(summary: Summary, stats: Accounting, pr: boolean) {
+function totals(stats: Accounting) {
   const { counts: c, proofs, open, totalCarried, publishedCarried } = stats;
   const state = (name: string) => open.filter(g => g.state === name).length;
-  const split = totalCarried ? ` (${plural(c.published - publishedCarried, "new gap")} + ${number(publishedCarried)} carried)` : "";
-  const rest = [c.earlier && `${number(c.earlier)} from earlier nights`, c.withdrawn && `${number(c.withdrawn)} withdrawn`,
+  const split = publishedCarried ? ` (${plural(c.published - publishedCarried, "new gap")} + ${number(publishedCarried)} carried)` : "";
+  const outcomes = [`${number(c.published)} published${split}`, c.withdrawn && `${number(c.withdrawn)} withdrawn`,
     c.local && `${number(c.local)} still local`, c.unknown && `${plural(c.unknown, "publication")} unknown`].filter(Boolean);
   const review = state("might-be-a-bug");
   return [
-    `- **${plural(summary.gaps.length, "gap")} tracked**: ${number(summary.gaps.length - totalCarried)} new + ${number(totalCarried)} carried.`,
-    `- **${number(proofs)} proven, ${number(c.published)} published${pr ? " tonight" : ""}**${split}${rest.length ? `, ${rest.join(", ")}` : ""}.`,
+    ...(totalCarried ? [`- ${plural(totalCarried, "gap")} carried: ${number(c.earlier)} proven on an earlier night.`] : []),
+    `- **${number(proofs)} proven tonight**: ${outcomes.join(", ")}.`,
     `- **${number(open.length)} without proof**: ${plural(state("gave-up"), "gap")} given up, ${number(state("could-not-tell"))} inconclusive, ${number(state("not-reached"))} not reached${review ? `, ${number(review)} for review` : ""}.`,
   ];
 }
@@ -218,18 +220,30 @@ function review(row: Row, gaps: Gap[]) {
   return gap ? `${location(gap)} — ${plain(evidence?.reason ?? gap.userSees)} (source: “${plain(evidence?.output)}”)` : plain(row.key);
 }
 type Context = { config?: NightproofConfig; gaps: Gap[]; stats: Accounting; replay?: Replay; failures: LogEvent[] };
+function delivery({ stats, gaps }: Context) {
+  const count = stats.counts.published;
+  if (!count) return stats.counts.unknown ? "No publication confirmed" : "No tests published";
+  const published = gaps.filter(g => stats.status.get(g.key) === "published");
+  const files = new Set(published.map(g => g.evidence?.findLast(e => e.verdict === "CLOSED")?.testFile));
+  const across = published.length === count && !files.has(undefined) ? ` across ${plural(files.size, "test file")}` : "";
+  return `${plural(count, "test")} published${across}`;
+}
+function headline(events: LogEvent[], context: Context, summary?: Summary) {
+  const status = context.replay?.final?.status ?? gateStatus(events);
+  const rejections = context.replay?.incidents.length ?? events.filter(e => e.event === "publish.gate" && e.message.includes("rejected")).length;
+  const history = status === "passed" && rejections ? ` after ${plural(rejections, "rejection")}` : "";
+  const gate = status === "unknown" ? "SonarQube gate unknown" : `SonarQube ${status}${history}`;
+  const shift = timeAccounting(events).shiftMs;
+  const parts = [summary ? delivery(context) : "Publication unknown", shift > 0 && `${duration(shift)} unattended`, gate];
+  return `**${parts.filter(Boolean).join(" · ")}.**`;
+}
 function screen(events: LogEvent[], context: Context, publicView = false) {
   const { config, gaps, stats, replay, failures } = context;
   const summary = snapshot(events);
   const pr = pullRequest(events, config?.target.repository), empty = emptyFiles(events);
   const display = (events.findLast(e => e.event === "publish.pull-request")?.data as { display?: unknown })?.display;
   let publication = "- No pull request recorded. The report is local only.";
-  if (pr) {
-    const files = new Set(gaps.filter(g => stats.status.get(g.key) === "published").map(g => g.evidence?.findLast(e => e.verdict === "CLOSED")?.testFile));
-    const target = files.size && !files.has(undefined) ? plural(files.size, "test file") : "the changes";
-    const history = replay?.incidents.length ? ` · ${plural(replay.incidents.length, "rejection")} recorded` : "";
-    publication = `Review [${target} in #${pr.id}](${pr.url}/files) · [Commits](${pr.url}/commits) · **Final SonarQube gate: ${replay?.final?.status ?? gateStatus(events)}**${history}.`;
-  }
+  if (pr) publication = `Review [changes in #${pr.id}](${pr.url}/files) · [Commits](${pr.url}/commits)`;
   else if (typeof display === "string") publication = `- ${plain(display)}.`;
   const bugs = summary?.gaps.filter(g => g.state === "might-be-a-bug") ?? [];
   const count = bugCounter(); events.forEach(count);
@@ -242,13 +256,13 @@ function screen(events: LogEvent[], context: Context, publicView = false) {
   const low = events.findLast(e => e.event === "power.low");
   const battery = events.some(e => e.event === "power.source" && (e.data as { battery?: boolean })?.battery);
   const power = low ? plain(low.message.split(".")[0]) + "." : "Ran on battery for part or all of the shift.";
-  return [summary?.interim ? "## Needs you · Interim report" : "## ☕ Morning handover", "",
+  return [headline(events, context, summary), "", ...(summary?.interim ? ["## Needs you · Interim report"] : []),
     publication,
     ...(bugs.length ? [`- Might be a real bug: ${bugs.map(reviewItem).join("; ")}`] : []),
     ...(empty.length ? [`- Needs a person: Breaker returned no usable bugs for ${empty.map(plain).join(", ")}.`] : []),
     "", "## The night", ...timeLines(events),
     `- ${counted ? count() : "Bug counts unknown"}${skips.length && counted ? " by the tests that ran" : ""}.`,
-    ...(summary ? totals(summary, stats, !!pr) : ["- Proof and publication counts unknown."]),
+    ...(summary ? totals(stats) : ["- Proof and publication counts unknown."]),
     "", "## What went wrong", ...setbacks(events, summary, publicView),
     ...(low || (battery && !publicView) ? [`- ${power}`] : []),
     ...(skips.length ? [`- Not run: ${skips.map(plain).join(", ")}.`] : []), ...incident(failures, stats, replay), ""].join("\n");

@@ -35,7 +35,7 @@ it("separates shift time, completed work and failed attempts instead of counting
     event(16, "job.started", "list:a:r1"), event(18, "job.done", "list:a:r1"),
   ].sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
   const text = summarize(rows);
-  expect(text).toMatch(/Ran unattended for 20 min.*Finished work: 4 min.*Lost 12 min/s);
+  expect(text).toMatch(/20 min unattended.*Finished work: 4 min\.\n- Lost 12 min/s);
   expect(text).toContain("1 scanner timeout");
   expect(text).toContain("11 min in scanner stages");
   expect(text).not.toContain("hours worked");
@@ -130,7 +130,8 @@ it("orders sensitive catches and grouped proof cards, protects markup and writes
   await report(f.dir, { config, output: f.output });
   const text = await f.read(), body = await f.read("pull-request.md"), screen = body.split("## SonarQube")[0];
   expect(screen.trim().split("\n").length).toBeLessThanOrEqual(25);
-  expect(screen).toMatch(/Morning handover.*Review.*#7.*gate: passed.*The night.*no restarts.*5 proven.*5 published.*What went wrong/s);
+  expect(screen).toMatch(/^\*\*5 tests published across 1 test file · .*SonarQube passed\.\*\*\n.*Review.*#7.*The night.*5 proven tonight.*5 published.*What went wrong/s);
+  expect(screen).not.toMatch(/after \d+ rejection|carried|earlier night/);
   expect(body).toMatch(/No gate rejection recorded.*Best catches.*login.ts:3.*check.ts:2.*authors.ts:1/s);
   expect(body).toContain("Breaker’s description: Customer 2 pays twice.\n\n```diff\n- return a && b\n+ return a || b\n```");
   expect(body).not.toMatch(/Ignore this|other.ts:4|Check the price|synthetic-secret|@someone|traces\/|report\.md|Why this test/);
@@ -152,8 +153,35 @@ it("puts real bugs before empty hunts, names missing coverage and summarizes rou
   await report(f.dir, { config: { ...config, tests }, output: f.output });
   const screen = (await f.read()).split("<details>")[0];
   expect(screen).toMatch(/#7.*gap-review.*a.ts.*2 restarts.*5 gaps given up.*1 wait.*plan.*2 test drafts rejected.*Too weak/is);
-  for (const part of ["browser", "skip.test.ts", "missed by the tests that ran", "Files not reached"]) expect(screen).toContain(part);
+  for (const part of ["browser", "skip.test.ts", "missed by the tests that ran", "\n- 5 ranked files not reached before closing time.\n"]) expect(screen).toContain(part);
   expect(screen).not.toContain("project's tests");
+});
+
+it("reports an unknown gate and omits an empty ranked-file backlog", () => {
+  const row = { time: "2026-01-01T12:00:00Z", pid: 1, workItem: "hunt:a.js:r1", message: "start" };
+  const events = [{ ...row, event: "job.started", data: { file: "a.js" } },
+    { ...row, time: "2026-01-01T12:05:00Z", event: "shift.summary", data: { gaps: [], files: ["a.js"] } }];
+  const text = summarize(events);
+  expect(text.split("\n")[0]).toBe("**No tests published · 5 min unattended · SonarQube gate unknown.**");
+  expect(text).not.toContain("ranked file");
+  events[1].data.files!.push("b.js");
+  expect(summarize(events)).toContain("\n- 1 ranked file not reached before closing time.\n");
+});
+
+it("keeps a previously published proof on the carried line and counts a newly closed carried gap tonight", async () => {
+  const f = await night(2);
+  const path = join(f.dir, "gaps.json");
+  const gaps = JSON.parse(await readFile(path, "utf8"));
+  gaps[0].carriedProof = "prior";
+  await writeFile(path, JSON.stringify(gaps));
+  const log = await openLog(f.dir);
+  await log.append({ event: "gap.carried", workItem: gaps[1].key, message: "open" });
+  await log.append({ event: "shift.summary", message: "finished", data: { gaps } });
+  await log.close();
+  await report(f.dir, { config, output: f.output });
+  const body = await f.read("pull-request.md");
+  expect(body).toMatch(/^\*\*1 test published across 1 test file/);
+  expect(body).toContain("\n- 2 gaps carried: 1 proven on an earlier night.\n- **1 proven tonight**: 1 published (0 new gaps + 1 carried).\n");
 });
 
 it("does not invent unknown counts for old logs or call GitHub without a PR", async () => {
@@ -228,6 +256,7 @@ it.each([true, false])("ties the closing line to a confirmed later Writer crash,
   await report(f.dir, { config, output: f.output });
   const body = await f.read("pull-request.md");
   expect(body.includes("sandbox failed again")).toBe(later);
+  expect(body).toMatch(/^\*\*No tests published · .*unattended · SonarQube passed after 1 rejection\.\*\*/);
   expect(body).toContain("1 gap given up");
   expect(body).toContain("1 withdrawn");
   expect(body).toContain("Nightproof withdrew 1 proven test in");
