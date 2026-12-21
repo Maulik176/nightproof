@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { lstat, rm } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { cleanEnvironment } from "../environment.ts";
 
@@ -28,13 +28,14 @@ export async function cleanTirionWorkspaces(stateRoot: string, copy?: string, co
   const storage = await run(["storage", "paths", "--json"]);
   const home = storage.data?.tirion_home;
   if (storage.command !== "storage.paths" || typeof home !== "string" || !isAbsolute(home)) throw new Error("Cannot locate Tirion's workspace storage.");
-  const root = join(home, "workspaces");
+  const root = resolve(home, "workspaces");
   if (!(await lstat(root)).isDirectory()) throw new Error("Tirion's workspace storage must not be a symlink.");
   let removed = 0;
   for (const row of selected) {
     if (!/^[a-f0-9]{32}$/.test(row.id)) throw new Error("Invalid Tirion workspace identity.");
-    const name = `${row.label}-${row.id}`, path = join(root, name);
-    if (relative(root, path) !== name) throw new Error("Invalid Tirion workspace folder.");
+    const path = row.state_path;
+    if (typeof path !== "string" || !isAbsolute(path) || path !== resolve(path) || dirname(path) !== root
+      || !basename(path).endsWith(`-${row.id}`)) throw new Error("Invalid Tirion workspace folder.");
     const entry = await lstat(path).catch(error => { if (error.code !== "ENOENT") throw error; });
     if (entry && !entry.isDirectory()) throw new Error("Tirion's workspace folder must not be a symlink.");
     // Delete first: if killed between operations, the registry still proves ownership

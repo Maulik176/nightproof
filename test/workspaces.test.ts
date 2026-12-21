@@ -1,11 +1,11 @@
-import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanTirionWorkspaces } from "../src/brains/workspaces.ts";
 
 let dir: string, home: string, state: string, command: string;
-type Row = { id: string; label: string; paths: string[] };
+type Row = { id: string; label: string; paths: string[]; state_path: string };
 let rows: Row[];
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "nightproof-workspaces-")); home = join(dir, "home"); state = join(dir, "runs");
@@ -19,9 +19,9 @@ beforeEach(async () => {
 });
 afterEach(async () => { vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); });
 async function register(label: string, paths = [join(state, "old-night", "copies", label)]) {
-  const row = { id: String(rows.length + 1).padStart(32, "0"), label, paths };
+  const id = String(rows.length + 1).padStart(32, "0"), path = join(home, "workspaces", `${label.toLowerCase()}-${id}`);
+  const row = { id, label, paths, state_path: path };
   rows.push(row);
-  const path = join(home, "workspaces", `${label}-${row.id}`);
   await mkdir(path); await writeFile(join(home, "registry.json"), JSON.stringify(rows));
   return { row, path };
 }
@@ -33,6 +33,38 @@ it("forgets and deletes only the exact job's workspace, retaining other jobs and
   await expect(readdir(own.path)).rejects.toMatchObject({ code: "ENOENT" });
   expect(await readdir(other.path)).toEqual([]);
   expect(JSON.parse(await readFile(join(home, "registry.json"), "utf8"))).toHaveLength(2);
+});
+it("uses the registered state_path, not a guessed label-based folder", async () => {
+  const own = await register("writer-123-123456-Ab12CD");
+  expect(basename(own.path)).toContain("ab12cd");
+  const registered = join(home, "workspaces", `registered-storage-${own.row.id}`);
+  await rename(own.path, registered);
+  own.row.state_path = registered;
+  await writeFile(join(home, "registry.json"), JSON.stringify(rows));
+  const guessed = join(home, "workspaces", `${own.row.label}-${own.row.id}`);
+  await mkdir(guessed); await writeFile(join(guessed, "keep"), "unrelated");
+  expect(await cleanTirionWorkspaces(state, own.row.paths[0], command)).toBe(1);
+  await expect(readdir(registered)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readFile(join(guessed, "keep"), "utf8")).toBe("unrelated");
+});
+it("refuses absent, malformed, outside, nested, root and mismatched state paths before touching storage", async () => {
+  const own = await register("writer-123-123456-Ab12CD"), root = join(home, "workspaces");
+  for (const path of [undefined, null, {}, 1, "relative", root, join(root, "nested", `copy-${own.row.id}`),
+    join(dir, `outside-${own.row.id}`), join(root, "different-identity"), `${root}/../workspaces/copy-${own.row.id}`]) {
+    await writeFile(join(home, "registry.json"), JSON.stringify([{ ...own.row, state_path: path }]));
+    await expect(cleanTirionWorkspaces(state, undefined, command)).rejects.toThrow("Invalid Tirion workspace folder");
+    expect(await readdir(own.path)).toEqual([]);
+    expect(JSON.parse(await readFile(join(home, "registry.json"), "utf8"))).toHaveLength(1);
+  }
+});
+it("refuses a symlinked storage root and an invalid identity without forgetting aliases", async () => {
+  const own = await register("writer-123-123456-Ab12CD"), root = join(home, "workspaces"), moved = join(home, "moved");
+  await writeFile(join(home, "registry.json"), JSON.stringify([{ ...own.row, id: "../escape" }]));
+  await expect(cleanTirionWorkspaces(state, undefined, command)).rejects.toThrow("identity");
+  await writeFile(join(home, "registry.json"), JSON.stringify(rows));
+  await rename(root, moved); await symlink(moved, root);
+  await expect(cleanTirionWorkspaces(state, undefined, command)).rejects.toThrow("symlink");
+  expect(await readdir(moved)).toHaveLength(1);
 });
 it("sweeps earlier nights but never similarly named workspaces outside this project's state root or shared aliases", async () => {
   await register("breaker-123-123456-Ab12CD");

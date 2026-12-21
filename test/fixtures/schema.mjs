@@ -24,8 +24,9 @@ export function fixtureWorkspaces(args) {
   const index = args.indexOf('--cd');
   if (index >= 0 && process.env.NIGHTPROOF_FIXTURE_TIRION_HOME) {
     const copy = args[index + 1], label = basename(copy), id = createHash('sha256').update(copy).digest('hex').slice(0, 32);
-    mkdirSync(join(root, `${label}-${id}`), { recursive: true });
-    if (!rows.some(row => row.id === id)) rows.push({ id, label, paths: [copy] });
+    const state_path = join(root, `${label.toLowerCase()}-${id}`);
+    mkdirSync(state_path, { recursive: true });
+    if (!rows.some(row => row.id === id)) rows.push({ id, label, paths: [copy], state_path });
     writeFileSync(registry, JSON.stringify(rows));
   }
 }
