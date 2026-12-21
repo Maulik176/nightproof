@@ -2,7 +2,7 @@ import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createWorkQueue, type WorkQueueItem } from "@future-agi/omega-core";
 import { expect, it, vi } from "vitest";
-import { ConnectionLostError, PlanLimitError } from "../src/brains/tirion.ts";
+import { ConnectionLostError, PlanLimitError, TirionRunError } from "../src/brains/tirion.ts";
 import type { LogInput } from "../src/log.ts";
 import type { Gap } from "../src/sonar/gap-report.ts";
 import { startShift, status, workNight } from "../src/shift.ts";
@@ -13,6 +13,8 @@ import { scanMain } from "../src/sonar/scan.ts";
 import * as scanners from "../src/sonar/scanner.ts";
 import { rankFiles } from "../src/sonar/rank.ts";
 import { preflight } from "../src/night.ts";
+import { cleanTirionWorkspaces } from "../src/brains/workspaces.ts";
+vi.mock("../src/brains/workspaces.ts", () => ({ cleanTirionWorkspaces: vi.fn(async () => 0) }));
 vi.mock("../src/night.ts", async original => ({ ...await original<typeof import("../src/night.ts")>(), preflight: vi.fn(async () => {}) }));
 import { readGaps, saveGaps } from "../src/sonar/gap-report.ts";
 vi.mock("../src/flows/hunt.ts", () => ({ hunt: vi.fn() }));
@@ -36,6 +38,7 @@ it("reopens a real disk queue and reports the same verified gap once across rest
     vi.mocked(rankFiles).mockResolvedValue([{ file, score: 1, changed: false, complexity: 1, uncovered: 0, hotspots: 0, ncloc: 20 }]);
     vi.mocked(hunt).mockImplementation(async o => {
       expect(scannerSweep).toHaveBeenCalledWith(dir);
+      expect(cleanTirionWorkspaces).toHaveBeenCalledWith(root);
       const output = { file, bugs: [bug], results: [result], skipped: false, baseline: { state: "passed" as const, ms: 5, output: "" } };
       await mkdir(join(dir, "hunts", "sample"), { recursive: true });
       await writeFile(join(dir, "hunts/sample/referee.json"), JSON.stringify(output));
@@ -236,6 +239,60 @@ it("waits at least a minute when a plan reset is in the past", async () => {
   const n = night(); let first = true;
   await n.run(() => { if (first) { first = false; throw new PlanLimitError(new Date(-1)); } });
   expect(n.now()).toBe(60_000); expect(n.queue.list()[0].attempts).toBe(0);
+});
+it("pauses after three matching failures on different jobs, keeps model-free work going, and probes one close every ten minutes", async () => {
+  const n = night();
+  // All Breaker answers were saved before the Writer outage.
+  for (const file of n.plan.files) {
+    n.queue.enqueue({ kind: "hunt", idempotencyKey: `hunt:${file}:r1`, payload: { file, round: 1 } });
+    const held = n.queue.lease("setup", { idempotencyKey: `hunt:${file}:r1` })!; n.queue.complete(held.leaseId);
+    n.gaps.push({ ...suggestions[2], id: file, key: `gap-${file}-1`, file, line: 3, round: 1, sonarIssue: null, state: "not-reached" });
+  }
+  const closes: number[] = [], calls: string[] = [];
+  await workNight(n.queue, n.plan, "night", async () => n.gaps, async j => {
+    calls.push(j.idempotencyKey);
+    if (j.kind === "close") {
+      closes.push(n.now());
+      if (closes.length <= 4) throw new TirionRunError("terminated by signal 6");
+      n.gaps.find(g => g.key === j.payload.gap)!.state = "proven";
+    }
+  }, { async append(e) { n.events.push(e); } }, n.now, async ms => n.advance(ms), async () => true);
+  expect(closes.slice(0, 5)).toEqual([0, 0, 0, 600_000, 1_200_000]);
+  expect(n.events.filter(e => e.event === "tirion.paused")).toHaveLength(1);
+  expect(n.events.find(e => e.event === "tirion.paused")?.message).toBe("Tirion keeps failing the same way: terminated by signal 6. Pausing fixes and carrying on with work that needs no Tirion.");
+  expect(n.events.find(e => e.event === "tirion.recovered")).toMatchObject({ message: "Tirion is working again", data: { pausedMs: 1_200_000 } });
+  expect(calls.filter(k => k.startsWith("list:"))).toHaveLength(3);
+  expect(n.queue.list({ kind: "close" }).every(j => j.state === "done" && j.attempts <= 1)).toBe(true);
+});
+it("does not trip on different failure kinds, repeated attempts of one job, or failures separated by success", async () => {
+  for (const same of [false, true]) {
+    const n = night();
+    await n.run(j => { if (j.kind === "close" && (same ? j.payload.file === "a" : true)) throw new TirionRunError(same ? "signal 6" : `failure ${j.payload.file}`); });
+    expect(n.events.filter(e => e.event === "tirion.paused")).toEqual([]);
+  }
+});
+it("carries on with saved hunts and publishes proven tests while fixes are paused", async () => {
+  const n = night(); n.plan.files = ["saved", "ready", "new"]; n.plan.end = 300_000;
+  const heldHealth = [{ event: "tirion.health", data: { reason: "signal 6", jobs: ["x", "y", "z"], pausedAt: 0, retryAt: 600_000 } }];
+  for (const key of ["hunt:ready:r1", "list:ready:r1", "close:gap-proven"]) {
+    n.queue.enqueue({ kind: key.split(":")[0], idempotencyKey: key, payload: { file: "ready", round: 1 } });
+    const held = n.queue.lease("setup", { idempotencyKey: key })!; n.queue.complete(held.leaseId);
+  }
+  for (const [id, state] of [["proven", "proven"], ["waiting", "not-reached"]] as const) n.gaps.push({ ...suggestions[2], id, key: `gap-${id}`, file: "ready", round: 1, line: 3, sonarIssue: id, state });
+  const calls: string[] = [];
+  await workNight(n.queue, n.plan, "night", async () => n.gaps, async j => { calls.push(j.idempotencyKey); },
+    { async append(e) { n.events.push(e); } }, n.now, async ms => n.advance(ms), async () => true, undefined, heldHealth,
+    async job => job.kind === "close" || job.kind === "hunt" && job.payload.file !== "saved");
+  expect(calls).toEqual(["hunt:saved:r1", "list:saved:r1", "publish:ready:r1", "report:night"]);
+  expect(n.events.some(e => e.event === "tirion.recovered")).toBe(false);
+});
+it("retains a Tirion pause across restarts, skips new Breaker calls, and caps the probe at closing", async () => {
+  const n = night(); n.plan.end = 300_000;
+  const history = [{ event: "tirion.health", data: { reason: "signal 6", jobs: ["x", "y", "z"], pausedAt: 0, retryAt: 600_000 } }];
+  const calls: string[] = [];
+  await workNight(n.queue, n.plan, "night", async () => n.gaps, async j => { calls.push(j.idempotencyKey); },
+    { async append(e) { n.events.push(e); } }, n.now, async ms => n.advance(ms), async () => true, undefined, history);
+  expect(calls).toEqual(["report:night"]); expect(n.now()).toBe(n.plan.end);
 });
 it("renews the lease during a long job", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });

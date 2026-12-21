@@ -21,7 +21,7 @@ import { coverageSuite } from "../tests/coverage.ts";
 
 const execute = promisify(execFile);
 interface Version { head?: string; scanHead?: string; suite?: boolean; failures?: number; rejected?: boolean; reason?: string; proof?: boolean }
-interface Progress { key: string; gaps: string[]; versions: Version[]; pr?: { number: number; url: string }; outcome?: "proven" | "gave-up"; steps?: string[] }
+interface Progress { key: string; gaps: string[]; versions: Version[]; pr?: { number: number; url: string; display?: string }; outcome?: "proven" | "gave-up"; steps?: string[] }
 interface Options {
   config: NightproofConfig; nightDir: string; file: string; log: HuntLog; memory: HuntMemory;
   batch?: { key: string; round: number; gaps: string[] };
@@ -98,16 +98,17 @@ export async function publish(o: Options) {
     o.print?.(`Nothing new to publish for ${file}.`);
     return state.outcome;
   }
-  const step = async (name: string, detail: string) => {
+  const step = async (name: string, detail: string, display?: string) => {
     const id = `${state.versions.length}:${errorDetails(`${name}: ${detail}`).message}`;
     const plain: Record<string, string> = { guard: "Only test files changed, as allowed", suite: "The whole test suite passed", gate: "SonarQube passed the pull request" };
-    const message = errorDetails(name === "commit" ? `Committed ${detail.slice(0, 8)}` : name === "push" ? `Pushed ${detail.slice(0, 8)}`
-      : detail === "passed" && plain[name] ? plain[name] : `${name}: ${detail}`).message;
+    const message = errorDetails(display ?? (name === "commit" ? `Committed ${detail.slice(0, 8)}` : name === "push" ? `Pushed ${detail.slice(0, 8)}`
+      : detail === "passed" && plain[name] ? plain[name] : `${name}: ${detail}`)).message;
     if (state.steps?.includes(id)) return;
     (state.steps ??= []).push(id);
     await save();
     o.print?.(message);
-    await log.append({ event: `publish.${name.replace(" ", "-")}`, workItem: state.key, message });
+    await log.append({ event: `publish.${name.replace(" ", "-")}`, workItem: state.key, message,
+      ...(display === undefined ? {} : { data: { display: message } }) });
   };
   const guard = async () => {
     await assertBranch();
@@ -233,7 +234,7 @@ export async function publish(o: Options) {
           state.pr = prs[0];
           await save();
         }
-        await step("pull request", state.pr!.url);
+        await step("pull request", state.pr!.url, state.pr!.display);
         const finding = await scan();
         version.rejected = finding.status !== "OK" || finding.issues.length > 0;
         await save();

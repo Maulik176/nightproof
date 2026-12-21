@@ -25,14 +25,8 @@ globalThis.fetch = async (url, options) => {
   }
   return publish(url, options);
 };
-// Never inspect a Linux host's own battery.
-const sys = '/sys/class/power_supply';
-const list = fs.readdir, read = fs.readFile;
-fs.readdir = async (path, ...rest) => path === sys ? ['BAT0'] : list(path, ...rest);
-fs.readFile = async (path, ...rest) => {
-  if (!String(path).startsWith(`${sys}/`)) return read(path, ...rest);
-  return { type: 'Battery', status: 'Discharging', capacity: process.env.PLUG_BATTERY }[path.split('/').at(-1)];
-};
+// Plug tests control power; the demo uses the machine's real power reader.
+if (!process.env.PLUG_DEMO) await import('./power-preload.mjs');
 const append = fs.appendFile;
 fs.appendFile = async function(path, data, ...rest) {
   if (String(path).endsWith('/log.jsonl') && data.trim()) {
@@ -48,10 +42,21 @@ fs.appendFile = async function(path, data, ...rest) {
     }
     if (process.env.PLUG_RECOVERY && e.event === 'log.recovery') {
       await append(path, data.slice(0, 1 + Math.floor(Math.random() * (data.length - 3))));
-      process.send('recovering');
+      process.send?.('recovering');
       await new Promise(() => setInterval(() => {}, 1000));
     }
-    process.send({ event: e.event, workItem: e.workItem });
+    if (e.event === 'job.started' && e.workItem?.startsWith(`${process.env.PLUG_HOLD_JOB}:`)) {
+      // Keep a very fast publish retry from finishing before its scheduled kill.
+      // The first publish is still cut at its commit, and scanner cuts run freely.
+      await append(path, data, ...rest);
+      const stopped = new Promise(done => {
+        for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM']) process.once(signal, done);
+      });
+      process.send?.({ event: e.event, workItem: e.workItem });
+      await stopped;
+      return;
+    }
+    process.send?.({ event: e.event, workItem: e.workItem });
   }
   return append(path, data, ...rest);
 };

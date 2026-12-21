@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { breakerAgent, bugAnswerSchema, buildBreakerPrompt, createBreakerBrain, parseBugs, sourcePath } from "../src/agents/breaker.ts";
@@ -99,7 +99,10 @@ it("prepares the real Tirion transport without putting the source prompt in log 
   const f = await fixture(); directory = f.directory;
   const bin = join(directory, "bin");
   await mkdir(bin);
+  await copyFile(new URL("./fixtures/schema.mjs", import.meta.url), join(bin, "schema.mjs"));
   await writeFile(join(bin, "tirion"), `#!/usr/bin/env node
+    import { fixtureWorkspaces } from './schema.mjs';
+    fixtureWorkspaces(process.argv.slice(2));
     async function answer() {
     let prompt = '';
     for await (const chunk of process.stdin) prompt += chunk;

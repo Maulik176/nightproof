@@ -6,6 +6,23 @@ It writes missing tests and proves that they catch the bugs.
 Plain code decides every verdict, count and status.
 A person reviews and approves one pull request in the morning.
 
+## Try it in 3 minutes
+
+With Node 22.18 or newer and this repo's dependencies installed (`npm ci` once), run:
+
+```sh
+npm run demo
+```
+
+No account, token or network is needed for the demo itself. In about 2–3 minutes,
+the real crew plants three bugs, catches two, proves a test for the missed one,
+publishes to a local bare Git remote, and writes a morning report. The temporary
+folder and live readable log are printed. Press Ctrl+C or kill it, then run the
+same command to resume without repeating finished jobs. Use `npm run demo -- --fresh`
+for a new night. The old reports stay in their printed temporary folders.
+
+Demo mode: Tirion, SonarQube and GitHub are offline stand-ins that give fixed answers. Everything else is the real Nightproof code.
+
 ## Night results
 
 Real unattended runs. The logs are public and exactly as Nightproof wrote them.

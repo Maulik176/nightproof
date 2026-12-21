@@ -31,6 +31,10 @@ if (args[0] === "sessions") {
     setInterval(() => {}, 60_000);
   } else if (prompt === "hang") { /* wait for SIGTERM */ }
   else if (prompt.startsWith("limit")) finish("failed", 1, { error: prompt.replace("limit", "usage_limit_reached") });
+  else if (prompt === "sandbox") {
+    console.error('old output'.repeat(1000) + '\nAssertion failed: push_jne_instr, file serialize.c, line 240; terminated by signal 6');
+    finish('failed', 1);
+  }
   else if (prompt === "disconnect") finish("failed", 75);
   else if (prompt === "bad-json") console.log("not json");
   else if (prompt === "killed") process.kill(process.pid, "SIGKILL");

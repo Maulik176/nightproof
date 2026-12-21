@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { basename } from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 
@@ -18,7 +20,12 @@ if (basename(process.argv[1]) === 'gh') {
   } else if (args[1] === 'list') console.log(JSON.stringify(plan.pr ? [plan.pr] : []));
   else {
     if (plan.pr) process.exit(8);
-    plan.pr = { number: 7, url: 'https://github.com/example/fixture/pull/7' };
+    if (process.env.PLUG_DEMO) {
+      const { stdout } = await promisify(execFile)('git', ['remote', 'get-url', 'origin']);
+      const remote = stdout.trim(), branch = args[args.indexOf('--head') + 1];
+      plan.pr = { number: 7, url: remote,
+        display: `published to the local demo remote ${remote} (stand-in for a GitHub pull request); branch ${branch}` };
+    } else plan.pr = { number: 7, url: 'https://github.com/example/fixture/pull/7' };
     await writeFile(path, JSON.stringify(plan));
     console.log(plan.pr.url);
   }
