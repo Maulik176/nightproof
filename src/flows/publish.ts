@@ -21,7 +21,7 @@ import { coverageSuite } from "../tests/coverage.ts";
 
 const execute = promisify(execFile);
 interface Version { head?: string; scanHead?: string; suite?: boolean; failures?: number; rejected?: boolean; reason?: string; proof?: boolean }
-interface Progress { key: string; gaps: string[]; versions: Version[]; pr?: { number: number; url: string; display?: string }; outcome?: "proven" | "gave-up"; steps?: string[] }
+export interface Progress { key: string; gaps: string[]; versions: Version[]; pr?: { number: number; url: string; display?: string }; outcome?: "proven" | "gave-up"; steps?: string[] }
 interface Options {
   config: NightproofConfig; nightDir: string; file: string; log: HuntLog; memory: HuntMemory;
   batch?: { key: string; round: number; gaps: string[] };

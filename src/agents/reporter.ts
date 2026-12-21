@@ -9,6 +9,7 @@ import { readOptional, safeWriteFile } from "../files.ts";
 import { findHeartbeatHoles, readLog, type LogEvent, type RunLog } from "../log.ts";
 import { readGaps, type Gap } from "../sonar/gap-report.ts";
 import type { BugResult } from "./referee.ts";
+import { readReplay, type Replay } from "./replay.ts";
 
 const number = (n: number) => n.toLocaleString("en-US");
 const plural = (n: number, word: string) => `${number(n)} ${word}${n === 1 ? "" : "s"}`;
@@ -112,6 +113,23 @@ function cause(e: LogEvent) {
   if (/Tirion/.test(e.message)) return "Tirion";
   if (/whole suite/i.test(e.message)) return "full test suite";
   return e.workItem.split(":")[0];
+}
+
+function gateReplay(events: LogEvent[], replay: Replay, url?: string) {
+  const repo = url?.split("/pull/")[0];
+  const revision = (head?: string) => head && repo ? ` [${head.slice(0, 8)}](${repo}/commit/${head})` : "";
+  const lines = ["## SonarQube · the replay"];
+  const { scannerTimeouts, scannerMs } = timeAccounting(events);
+  if (scannerTimeouts) lines.push(`- **${plural(scannerTimeouts, "scanner timeout")}** · ${duration(scannerMs)} in scanner stages, including setup. A timeout is not a gate rejection.`);
+  if (!replay.incidents.length) return [...lines, `- No gate rejection recorded. Final gate: ${replay.final?.status ?? "unknown"}.`].join("\n");
+  for (const story of replay.incidents) {
+    const file = story.file ? ` · ${plain(story.file)}` : "";
+    lines.push("", `### ${local(story.time)}${file}`, `- **SonarQube rejected**${revision(story.head)}. ${story.finding ?? ""}`.trimEnd());
+    if (story.repair) lines.push(`- ${story.repair}${revision(story.repairHead)}`);
+    const undo = story.withdrawn ? `Nightproof withdrew ${plural(story.count!, "proven test")} in${revision(story.withdrawn)}. ` : "";
+    lines.push(`- **${undo}${story.result}**${story.repair ? "" : revision(story.repairHead)}`);
+  }
+  return lines.join("\n");
 }
 
 function gateStatus(events: LogEvent[]) {
@@ -296,7 +314,8 @@ export async function report(nightDir: string, options: Options = {}) {
   const pr = pullRequest(events, repo);
   await mkdir(output, { recursive: true });
   const cards = await proofCards(nightDir, output, events, gaps, config?.report?.sensitive ?? []);
-  const first = screen(events, config, gaps, cards);
+  const replay = await readReplay(nightDir, events, pr?.url);
+  const first = screen(events, config, gaps, cards) + "\n" + gateReplay(events, replay, pr?.url) + "\n";
   const history = [timeline(events), ...warnings.map(w => plain(w.message)), ...(snapshot(events)?.failed ?? []).map(plain)].join("\n");
   const providers = new ProviderRegistry().register({ id: agent.model, supports: ["text"], async generate() {
     return { content: render(first, cards, history) };
