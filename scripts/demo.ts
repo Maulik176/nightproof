@@ -19,7 +19,7 @@ if (!args.length) {
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
 }
 if (!saved) {
-  const f = await offlineShiftFixture("demo", 3);
+  const f = await offlineShiftFixture("demo", 3, 180);
   saved = { directory: f.directory };
   await mkdir(dirname(pointer), { recursive: true });
   await safeWriteFile(pointer, JSON.stringify(saved));
@@ -30,7 +30,7 @@ console.log("External stand-ins take about a minute per answer; the tests and pr
 Object.assign(process.env, identity, {
   PATH: `${join(directory, "bin")}:${process.env.PATH}`,
   SONAR_TOKEN: "offline-fixture", GH_TOKEN: "", GITHUB_TOKEN: "",
-  TIRION_HOME: join(directory, "tirion-home"), PUBLISH_PLAN: join(directory, "plan.json"),
+  TIRION_HOME: join(directory, "tirion-home"), NIGHTPROOF_FIXTURE_TIRION_HOME: join(directory, "tirion-home"), PUBLISH_PLAN: join(directory, "plan.json"),
   PLUG_DEMO: "yes", PLUG_BATTERY: "82", PLUG_TIRION_DELAY_MS: process.env.NIGHTPROOF_DEMO_DELAY_MS ?? "60000",
   PLUG_RECOVERY: "", PLUG_SCAN_PHASE: "", PLUG_PREVIOUS_PIDS: "[]",
 });

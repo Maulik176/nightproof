@@ -13,7 +13,9 @@ beforeEach(async () => {
   command = join(dir, "tirion.mjs");
   await copyFile(new URL("./fixtures/fake-tirion.mjs", import.meta.url), command);
   await copyFile(new URL("./fixtures/schema.mjs", import.meta.url), join(dir, "schema.mjs"));
-  await chmod(command, 0o700); vi.stubEnv("TIRION_HOME", home); rows = [];
+  await chmod(command, 0o700);
+  vi.stubEnv("TIRION_HOME", join(dir, "personal-home"));
+  vi.stubEnv("NIGHTPROOF_FIXTURE_TIRION_HOME", home); rows = [];
 });
 afterEach(async () => { vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); });
 async function register(label: string, paths = [join(state, "old-night", "copies", label)]) {

@@ -27,6 +27,9 @@ it("runs the real demo, survives a kill, and finishes each job only once", async
     const killed = await launch(true, true);
     directory = JSON.parse(await readFile(pointer, "utf8")).directory;
     expect(killed.signal, killed.output).toBe("SIGKILL");
+    // The normal fixed-answer stand-in takes 60 seconds, unlike this accelerated test.
+    const config = JSON.parse(await readFile(join(directory!, "nightproof.config.json"), "utf8"));
+    expect(config.tirionTimeoutSeconds).toBeGreaterThan(60);
     expect(killed.output.split("\n")[0]).toBe("Demo mode: Tirion, SonarQube and GitHub are offline stand-ins that give fixed answers. Everything else is the real Nightproof code.");
     const resumed = await launch();
     expect(resumed.code, resumed.output).toBe(0);

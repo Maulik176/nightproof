@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path';
 
 // Fixture maintenance never reads the real Tirion home.
 export function fixtureWorkspaces(args) {
-  const home = process.env.TIRION_HOME || join(dirname(process.argv[1]), 'tirion-home');
+  const home = process.env.NIGHTPROOF_FIXTURE_TIRION_HOME || join(dirname(process.argv[1]), 'tirion-home');
   const root = join(home, 'workspaces'), registry = join(home, 'registry.json');
   mkdirSync(root, { recursive: true });
   let rows = existsSync(registry) ? JSON.parse(readFileSync(registry, 'utf8')) : [];
@@ -22,7 +22,7 @@ export function fixtureWorkspaces(args) {
   }
   if (args[0] === 'sessions') process.exit(0);
   const index = args.indexOf('--cd');
-  if (index >= 0 && process.env.TIRION_HOME) {
+  if (index >= 0 && process.env.NIGHTPROOF_FIXTURE_TIRION_HOME) {
     const copy = args[index + 1], label = basename(copy), id = createHash('sha256').update(copy).digest('hex').slice(0, 32);
     mkdirSync(join(root, `${label}-${id}`), { recursive: true });
     if (!rows.some(row => row.id === id)) rows.push({ id, label, paths: [copy] });

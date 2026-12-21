@@ -154,6 +154,7 @@ it("distinguishes connection loss, malformed output, incomplete work and an abru
 
 it.each(["ok", "sandbox"])("cleans only its synthetic workspace after %s, preserves diagnostics, and explains sandbox exhaustion", async prompt => {
   const home = join(night, "synthetic-home"); vi.stubEnv("TIRION_HOME", home);
+  vi.stubEnv("NIGHTPROOF_FIXTURE_TIRION_HOME", home);
   copy = join(night, "copies", "writer-123-123456-Ab12CD"); await mkdir(copy);
   const run = setup(prompt).brain.generate(request);
   if (prompt === "sandbox") {

@@ -39,7 +39,7 @@ try {
     const child = fork(join(fixtures, "shift-worker.ts"), [], {
       cwd: f.directory, execArgv: ["--import", join(fixtures, "shift-preload.mjs")], stdio: ["ignore", "ignore", "inherit", "ipc"],
       env: { ...process.env, ...identity, GH_TOKEN: "", GITHUB_TOKEN: "", SONAR_TOKEN: "offline-fixture", PATH: `${bins}:${process.env.PATH}`,
-        PUBLISH_PLAN: plan, PLUG_BATTERY: low ? "15" : "82", PLUG_RECOVERY: cut?.recovery ? "yes" : "",
+        NIGHTPROOF_FIXTURE_TIRION_HOME: join(f.directory, "tirion-home"), PUBLISH_PLAN: plan, PLUG_BATTERY: low ? "15" : "82", PLUG_RECOVERY: cut?.recovery ? "yes" : "",
         PLUG_SCAN_PHASE: cut?.scan ? phase : "", PLUG_PREVIOUS_PIDS: JSON.stringify(previous),
         PLUG_HOLD_JOB: cut && !cut.scan && phase === "publish" && interruptedCommit ? "publish" : "" },
     });
@@ -108,6 +108,8 @@ try {
   for (const signal of ["SIGHUP", "SIGINT"].slice(0, Math.max(0, Math.min(2, kills - 1)))) assert.ok(events.some(e => e.message === `stopped by ${signal}`));
   assert.deepEqual(await readdir(join(dir, "copies")), []); assert.equal(await sweepCopies(f.target, dir), 0);
   assert.deepEqual(await readdir(join(dir, "scanners")), []);
+  assert.deepEqual(await readdir(join(f.directory, "tirion-home", "workspaces")), [], "left a Tirion workspace behind");
+  assert.deepEqual(JSON.parse(await readFile(join(f.directory, "tirion-home", "registry.json"), "utf8")), [], "left a Tirion workspace registered");
   const published = JSON.parse(await readFile(plan, "utf8"));
   assert.equal(published.scans.length, 1, "repeated a finished publish scan");
   assert.equal(published.gh.filter((args: string[]) => args[0] === "pr" && args[1] === "create").length, 1, "repeated PR creation");
