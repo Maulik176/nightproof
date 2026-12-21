@@ -1,0 +1,5 @@
+
+> plug-test
+> node scripts/plug-test.ts --kills 100
+
+Passed: 108 interruptions (eight during list/publish scans), five jobs finished once, one commit, one proven gap, no leftover workers or scanners.
