@@ -1,0 +1,3 @@
+# User crontab, local time. Adjust these paths and supply credentials outside this file.
+PATH=/usr/local/bin:/usr/bin:/bin
+0 22 * * * cd /srv/nightproof && exec node src/cli.ts start --until 06:30 --night "$(date +\%Y-\%m-\%d)" >> "$HOME/nightproof.log" 2>&1
