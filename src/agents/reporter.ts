@@ -11,6 +11,7 @@ import { readGaps, type Gap } from "../sonar/gap-report.ts";
 import type { BugResult } from "./referee.ts";
 import { account, writerFailures, type Publication, type Row } from "./handover.ts";
 import { readReplay, type Replay } from "./replay.ts";
+import { failureGroups } from "./failures.ts";
 
 const number = (n: number) => n.toLocaleString("en-US");
 const plural = (n: number, word: string) => `${number(n)} ${word}${n === 1 ? "" : "s"}`;
@@ -44,7 +45,7 @@ export function bugCounter() {
 }
 
 /** Job boundaries measure work, not elapsed shift time or a retry's eventual outcome. */
-export function timeAccounting(events: LogEvent[]) {
+export function timeAccounting(events: LogEvent[], timeouts?: Set<LogEvent>) {
   const holes = findHeartbeatHoles(events);
   const elapsed = (start: number, end: number) => Math.max(0, end - start - holes.reduce((total, hole) => {
     const began = Date.parse(hole.began);
@@ -64,6 +65,7 @@ export function timeAccounting(events: LogEvent[]) {
         // Older scanners did not distinguish errors from the ten-minute deadline.
         const legacyTimeout = event.message.includes("SonarQube scanner failed or timed out") && ms >= 600_000;
         if (event.message.includes("SonarQube scanner timed out after five minutes") || legacyTimeout) {
+          timeouts?.add(event);
           scannerTimeouts++;
           scannerMs += elapsed(attempt.scanner ?? attempt.start, time);
         }
@@ -104,14 +106,15 @@ function mainReasons(reasons: string[], limit = 3) {
   for (const reason of reasons) counts.set(reason, (counts.get(reason) ?? 0) + 1);
   return [...counts].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([why, n]) => `${plain(why)} (${n})`).join("; ");
 }
-function cause(e: LogEvent) {
-  if (/plan.*reset/i.test(e.message)) return "plan limit";
-  if (/scanner/i.test(e.message)) return "scanner";
-  if (/offline|connection/i.test(e.message)) return "connection";
-  if (/Breaker/.test(e.message)) return "Breaker";
-  if (/Tirion/.test(e.message)) return "Tirion";
-  if (/whole suite/i.test(e.message)) return "full test suite";
-  return e.workItem.split(":")[0];
+function failureLines(events: LogEvent[], failures: LogEvent[]) {
+  const timeouts = new Set<LogEvent>();
+  timeAccounting(events, timeouts);
+  return failureGroups(events, timeouts, failures).map(({ cause, count, dominant, unknown }) => {
+    const total = cause === "Unknown cause" ? `Unknown cause: ${plural(count, "failed attempt")}` : `${plain(cause)} failed ${plural(count, "time")}`;
+    if (!dominant) return `- ${total}; ${unknown ? "fault unknown" : "no single dominant fault"}.`;
+    const share = dominant.count === count ? "" : `${number(dominant.count)} due to `;
+    return `- ${total}; ${share}${dominant.fault} from ${local(dominant.since)}.`;
+  });
 }
 
 function gateReplay(events: LogEvent[], replay: Replay, url?: string) {
@@ -119,7 +122,7 @@ function gateReplay(events: LogEvent[], replay: Replay, url?: string) {
   const revision = (head?: string) => head && repo ? ` [${head.slice(0, 8)}](${repo}/commit/${head})` : "";
   const lines = ["## SonarQube · the replay"];
   const { scannerTimeouts, scannerMs } = timeAccounting(events);
-  if (scannerTimeouts) lines.push(`- **${plural(scannerTimeouts, "scanner timeout")}** · ${duration(scannerMs)} in scanner stages, including setup. A timeout is not a gate rejection.`);
+  if (scannerTimeouts) lines.push(`- **Scanner timeouts** cost ${duration(scannerMs)} in scanner stages, including setup. A timeout is not a gate rejection.`);
   if (!replay.incidents.length) return [...lines, `- No gate rejection recorded. Final gate: ${replay.final?.status ?? "unknown"}.`].join("\n");
   for (const story of replay.incidents) {
     const file = story.file ? ` · ${plain(story.file)}` : "";
@@ -141,9 +144,8 @@ function gateStatus(events: LogEvent[]) {
 function timeLines(events: LogEvent[]) {
   if (!events.length) return ["- Unattended time, finished work and lost time: unknown."];
   const t = timeAccounting(events), restarts = events.filter(e => e.event === "resumed").length;
-  const failed = events.filter(e => ["job.wait", "job.failed"].includes(e.event));
   const measured = events.some(e => e.event === "job.started");
-  const lost = t.lostMs ? `Lost ${duration(t.lostMs)} to failed attempts: ${mainReasons(failed.map(cause), 6)}.` : "No time lost to failed attempts.";
+  const lost = t.lostMs ? `Lost ${duration(t.lostMs)} to failed attempts.` : "No time lost to failed attempts.";
   return [`- Shift: ${local(events[0].time)} to ${local(events.at(-1)!.time)}.`,
     ...(restarts ? [`- ${plural(restarts, "restart")}.`] : []),
     ...(measured ? [`- Finished work: ${duration(t.workingMs)}.`, `- ${lost}`] : ["- Finished work and time lost: unknown."])];
@@ -164,9 +166,8 @@ function tirionPauses(events: LogEvent[]) {
   return reasons.length ? [`- Tirion paused for ${duration(total)}: ${mainReasons(reasons)}${start !== undefined ? "; still paused at closing" : ""}.`] : [];
 }
 
-function setbacks(events: LogEvent[], summary?: Summary, publicView = false) {
-  const holes = findHeartbeatHoles(events), waits = events.filter(e => e.event === "job.wait");
-  const timing = timeAccounting(events), rejected = summary?.rejected;
+function setbacks(events: LogEvent[], failures: LogEvent[], summary?: Summary, publicView = false) {
+  const holes = findHeartbeatHoles(events), rejected = summary?.rejected;
   const labels: Record<string, string> = {
     "The new test did not fail with the bug": "did not catch the planted bug",
     "Test exported behaviour, not source text or process output": "checked source or process output",
@@ -179,9 +180,9 @@ function setbacks(events: LogEvent[], summary?: Summary, publicView = false) {
   const left = summary?.files?.filter(file => !reached.has(file));
   const files = left?.length ? [`- ${plural(left.length, "ranked file")} not reached before closing time.`] : [];
   return [
-    `- ${plural(waits.length, "wait")}${waits.length ? `: ${mainReasons(waits.map(cause), 6)}` : ""}. ${plural(holes.length, "log hole")}${holes.length ? ` (${duration(holes.reduce((n, h) => n + h.durationMs, 0))})` : ""}.`,
+    ...failureLines(events, failures),
+    ...(holes.length ? [`- ${plural(holes.length, "log hole")} (${duration(holes.reduce((n, h) => n + h.durationMs, 0))}).`] : []),
     ...tirionPauses(events),
-    ...(timing.scannerTimeouts ? [`- ${plural(timing.scannerTimeouts, "scanner timeout")}; ${duration(timing.scannerMs)} in scanner stages, including setup.`] : []),
     rejected ? `- ${plural(rejected.length, "test draft")} rejected${reasons?.length ? `: ${mainReasons(reasons, 8)}` : ""}.` : "- Test drafts rejected: unknown.",
     ...files,
   ];
@@ -202,17 +203,12 @@ function totals(stats: Accounting) {
     `- **${number(open.length)} without proof**: ${plural(state("gave-up"), "gap")} given up, ${number(state("could-not-tell"))} inconclusive, ${number(state("not-reached"))} not reached${review ? `, ${number(review)} for review` : ""}.`,
   ];
 }
-function incident(failures: LogEvent[], stats: Accounting, replay?: Replay) {
-  if (!failures.length) return [];
-  const keys = new Set(failures.map(e => e.workItem.slice(6)));
-  const abandoned = stats.open.filter(g => g.state === "gave-up" && keys.has(g.key)).length;
-  const first = failures[0].time, last = failures.at(-1)!.time;
-  const lines = [`- **${local(first)} · Writer’s sandbox** failed on ${plural(failures.length, "attempt")} across ${plural(keys.size, "gap")}; ${number(abandoned)} given up. Check workspace cleanup before the next shift.`];
-  const final = replay?.final;
-  if (final?.status === "passed" && first < final.time && final.time < last) {
-    lines.push("", `**The PR passed at ${local(final.time)}. The Writer’s sandbox failed again at ${local(last)}.**`);
+function incident(failures: LogEvent[], replay?: Replay) {
+  const final = replay?.final, last = failures.at(-1)?.time;
+  if (last && final?.status === "passed" && failures[0].time < final.time && final.time < last) {
+    return ["", `**The PR passed at ${local(final.time)}. The Writer’s sandbox failed again at ${local(last)}.**`];
   }
-  return lines;
+  return [];
 }
 function review(row: Row, gaps: Gap[]) {
   const gap = gaps.find(g => g.key === row.key);
@@ -263,9 +259,9 @@ function screen(events: LogEvent[], context: Context, publicView = false) {
     "", "## The night", ...timeLines(events),
     `- ${counted ? count() : "Bug counts unknown"}${skips.length && counted ? " by the tests that ran" : ""}.`,
     ...(summary ? totals(stats) : ["- Proof and publication counts unknown."]),
-    "", "## What went wrong", ...setbacks(events, summary, publicView),
+    "", "## What went wrong", ...setbacks(events, failures, summary, publicView),
     ...(low || (battery && !publicView) ? [`- ${power}`] : []),
-    ...(skips.length ? [`- Not run: ${skips.map(plain).join(", ")}.`] : []), ...incident(failures, stats, replay), ""].join("\n");
+    ...(skips.length ? [`- Not run: ${skips.map(plain).join(", ")}.`] : []), ...incident(failures, replay), ""].join("\n");
 }
 
 export function summarize(events: LogEvent[]) {

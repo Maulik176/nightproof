@@ -36,9 +36,21 @@ it("separates shift time, completed work and failed attempts instead of counting
   ].sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
   const text = summarize(rows);
   expect(text).toMatch(/20 min unattended.*Finished work: 4 min\.\n- Lost 12 min/s);
-  expect(text).toContain("1 scanner timeout");
-  expect(text).toContain("11 min in scanner stages");
+  expect(text).toContain("SonarQube scanner failed 1 time; scanner timeout from");
+  expect(timeAccounting(rows).scannerMs).toBe(11 * 60_000);
+  expect(text).not.toMatch(/\d+ waits?\b/);
   expect(text).not.toContain("hours worked");
+});
+it("reports one line per cause with a majority fault and no retry subtotal", () => {
+  const messages = ["Tirion exit 1", "Tirion sandbox compiler failed", "Tirion sandbox compiler failed", "Breaker returned no structurally valid bugs", "Publish whole suite failed", "unclassified"];
+  const text = summarize(messages.map((message, i) => ({ event: i % 2 ? "job.failed" : "job.wait", workItem: "close:x", message,
+    time: new Date(2026, 0, 1, 5, i).toISOString(), pid: 1 })));
+  expect(text.match(/Tirion failed/g)).toHaveLength(1);
+  expect(text).toContain("Tirion failed 3 times; 2 due to sandbox compiler failure from 05:01.");
+  expect(text).toContain("Breaker failed 1 time; no usable bugs from 05:03.");
+  expect(text).toContain("Test suite failed 1 time; fault unknown.");
+  expect(text).toContain("Unknown cause: 1 failed attempt; fault unknown.");
+  expect(text).not.toMatch(/\d+ waits?\b/);
 });
 it.each([true, false])("reports why Tirion paused and the full duration, recovered=%s", recovered => {
   const event = (minute: number, kind: string, data = {}) => ({ time: new Date(Date.UTC(2026, 11, 19, 20, minute)).toISOString(), pid: 1, workItem: "night", message: kind, event: kind, data });
@@ -73,7 +85,7 @@ it("replays distinct verdicts, final states, failures and rejection reasons from
     await log.append({ event: "shift.summary", message: "Finished", data: { gaps: [{ state: "not-reached" }, { state: "proven", published: true }, { state: "proven" }, { state: "proven", published: false }, { state: "gave-up", proven: true, published: false }], rejected: ["assertion did not fail"], failed: ["publish: unavailable"] } });
     await log.close(); await report(dir);
     const text = await readFile(join(dir, "report.md"), "utf8");
-    for (const part of ["2 planted, 1 caught, 1 missed", "4 proven", "1 published", "2 publications unknown", "1 not reached", "1 restart", "1 wait", "1 test draft rejected", "assertion did not fail", "publish: unavailable"]) expect(text).toContain(part);
+    for (const part of ["2 planted, 1 caught, 1 missed", "4 proven", "1 published", "2 publications unknown", "1 not reached", "1 restart", "Unknown cause: 1 failed attempt", "1 test draft rejected", "assertion did not fail", "publish: unavailable"]) expect(text).toContain(part);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -152,7 +164,7 @@ it("puts real bugs before empty hunts, names missing coverage and summarizes rou
   const tests = { ...config.tests, skippedProjects: [{ name: "browser", reason: "offline" }], excludedFiles: ["skip.test.ts"] };
   await report(f.dir, { config: { ...config, tests }, output: f.output });
   const screen = (await f.read()).split("<details>")[0];
-  expect(screen).toMatch(/#7.*gap-review.*a.ts.*2 restarts.*5 gaps given up.*1 wait.*plan.*2 test drafts rejected.*Too weak/is);
+  expect(screen).toMatch(/#7.*gap-review.*a.ts.*2 restarts.*5 gaps given up.*Tirion failed 1 time.*plan limit.*2 test drafts rejected.*Too weak/is);
   for (const part of ["browser", "skip.test.ts", "missed by the tests that ran", "\n- 5 ranked files not reached before closing time.\n"]) expect(screen).toContain(part);
   expect(screen).not.toContain("project's tests");
 });
