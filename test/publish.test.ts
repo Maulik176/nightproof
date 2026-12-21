@@ -113,6 +113,15 @@ it("publishes one proven file, pins the scan, preserves tags and comments once",
   expect((await run("git", ["-C", f.target, "branch", "--show-current"])).stdout.trim()).toBe("main");
 }, 30_000);
 
+it("uses a local publication receipt's display text without inventing a GitHub link", async () => {
+  const f = await setup();
+  const display = `published to the local demo remote ${f.bare} (stand-in for a GitHub pull request); branch nightproof/night`;
+  await f.update({ pr: { number: 7, url: f.bare, display } });
+  expect(await publish(f)).toBe("proven");
+  expect(f.print.mock.calls.flat()).toContain(display);
+  expect(f.events.find(e => e.event === "publish.pull-request")?.message).toBe(display);
+  expect(JSON.stringify((await f.plan()).comments)).not.toContain("github.com/example/fixture/pull/7");
+});
 it("publishes against a default branch other than main", async () => {
   const f = await setup();
   await run("git", ["-C", f.target, "branch", "-m", "develop"]);

@@ -16,6 +16,15 @@ it("lists unresolved empty Breaker files for a person without flagging a recover
   expect(legacy).toContain("Needs a person: Breaker returned no usable bugs for old.ts.");
   expect(summarize([{ ...base, event: "hunt.failed", workItem: "not-a-hunt", data: { message: "Breaker returned no structurally valid bugs" } }])).not.toContain("Needs a person");
 });
+it("reports a recorded local publication without inventing a GitHub URL or trusting markup", () => {
+  const display = "published to the local demo remote /tmp/demo/origin.git (stand-in for a GitHub pull request); branch nightproof/demo";
+  const event = { time: "2026-12-19T20:00:00Z", pid: 1, workItem: "night", event: "publish.pull-request", message: display, data: { display } };
+  const text = summarize([event]);
+  expect(text).toContain(display);
+  expect(text).not.toContain("https://github.com/");
+  expect(text).not.toContain("No pull request recorded");
+  expect(summarize([{ ...event, data: { display: "<script>@someone" } }])).toContain("&#60;script&#62;&#64;someone");
+});
 it("separates shift time, completed work and failed attempts instead of counting waits as work", () => {
   const event = (minute: number, kind: string, workItem = "night", message = kind) => ({ event: kind, workItem, message, time: new Date(Date.UTC(2026, 11, 19, 20, minute)).toISOString(), pid: 1 });
   const rows = [

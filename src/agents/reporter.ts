@@ -181,6 +181,10 @@ function screen(events: LogEvent[], config?: NightproofConfig, gaps: Gap[] = [],
   const pending = closed?.filter(g => g.published === false).length;
   const extra = [pending && `${pending} still local`, unknown && `${plural(unknown, "publication")} unknown`].filter(Boolean);
   const pr = pullRequest(events, config?.target.repository), empty = emptyFiles(events);
+  const display = (events.findLast(e => e.event === "publish.pull-request")?.data as { display?: unknown })?.display;
+  let publication = "- No pull request recorded. The report is local only.";
+  if (pr) publication = `- Review [pull request #${pr.id}](${pr.url}).`;
+  else if (typeof display === "string") publication = `- ${plain(display)}.`;
   const bugs = summary?.gaps.filter(g => g.state === "might-be-a-bug") ?? [];
   const count = bugCounter(); events.forEach(count);
   const counted = events.some(e => e.event === "bug.checked" || e.event === "bug.resumed") || summary?.files !== undefined;
@@ -193,7 +197,7 @@ function screen(events: LogEvent[], config?: NightproofConfig, gaps: Gap[] = [],
   const battery = events.some(e => e.event === "power.source" && (e.data as { battery?: boolean })?.battery);
   const power = low ? plain(low.message.split(".")[0]) + "." : "Ran on battery for part or all of the shift.";
   return [summary?.interim ? "## Needs you · Interim report" : "## Needs you",
-    pr ? `- Review [pull request #${pr.id}](${pr.url}).` : "- No pull request recorded. The report is local only.",
+    publication,
     ...(bugs.length ? [`- Might be a real bug: ${bugs.map(g => review(g, gaps)).join("; ")}`] : []),
     ...(empty.length ? [`- Needs a person: Breaker returned no usable bugs for ${empty.map(plain).join(", ")}.`] : []),
     "", "## The night", ...timeLines(events),

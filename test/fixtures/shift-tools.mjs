@@ -6,6 +6,7 @@ import { checkOutputSchema } from './schema.mjs';
 
 const args = process.argv.slice(2);
 if (basename(process.argv[1]) === 'pmset') {
+  if (process.env.PLUG_BATTERY === 'none') process.exit(1);
   console.log(`Now drawing from 'Battery Power'\n ${process.env.PLUG_BATTERY}%; discharging`);
 } else if (['caffeinate', 'systemd-inhibit'].includes(basename(process.argv[1]))) {
   process.stdin.resume();

@@ -13,7 +13,7 @@ export async function offlineShiftFixture(name: string, bugs = 1, tirionTimeoutS
   await mkdir(dir, { recursive: true }); await mkdir(bins);
   for (const file of ["shift-tools.mjs", "schema.mjs", "publish-tools.mjs"]) await copyFile(join(fixtures, file), join(bins, file));
   await chmod(join(bins, "shift-tools.mjs"), 0o700);
-  for (const file of ["tirion", "gh", "pmset", "caffeinate", "systemd-inhibit"]) await symlink("shift-tools.mjs", join(bins, file));
+  for (const file of ["tirion", "gh", "caffeinate", "systemd-inhibit", ...(name === "demo" ? [] : ["pmset"])]) await symlink("shift-tools.mjs", join(bins, file));
   await writeFile(join(f.target, ".gitignore"), "node_modules\ncoverage/\n.scannerwork/\n");
   await writeFile(join(f.target, "vitest.config.js"), "export default {test:{include:['*.test.{js,ts}'],maxWorkers:1}};");
   await f.git("add", ".gitignore", "vitest.config.js");

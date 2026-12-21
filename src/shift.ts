@@ -42,7 +42,8 @@ export async function startShift(config: NightproofConfig, nightDir: string, unt
       if (e.event === "heartbeat") clock.beat = Date.parse(e.time);
       if (e.event === "heartbeat.hole") clock.holes++;
       if (humanEvent(e)) {
-        print(`${readable(e).slice(0, 160)}${file && !e.message.includes(file) ? `  ${file}` : ""}  |  ${tally}`);
+        const line = readable(e);
+        print(`${e.event === "publish.pull-request" ? line : line.slice(0, 160)}${file && !e.message.includes(file) ? `  ${file}` : ""}  |  ${tally}`);
       }
     });
     dispose = installTirionShutdown([], log, stopRunningTests);

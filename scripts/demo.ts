@@ -31,7 +31,7 @@ Object.assign(process.env, identity, {
   PATH: `${join(directory, "bin")}:${process.env.PATH}`,
   SONAR_TOKEN: "offline-fixture", GH_TOKEN: "", GITHUB_TOKEN: "",
   TIRION_HOME: join(directory, "tirion-home"), NIGHTPROOF_FIXTURE_TIRION_HOME: join(directory, "tirion-home"), PUBLISH_PLAN: join(directory, "plan.json"),
-  PLUG_DEMO: "yes", PLUG_BATTERY: "82", PLUG_TIRION_DELAY_MS: process.env.NIGHTPROOF_DEMO_DELAY_MS ?? "60000",
+  PLUG_DEMO: "yes", PLUG_TIRION_DELAY_MS: process.env.NIGHTPROOF_DEMO_DELAY_MS ?? "60000",
   PLUG_RECOVERY: "", PLUG_SCAN_PHASE: "", PLUG_PREVIOUS_PIDS: "[]",
 });
 await import(new URL("../test/fixtures/shift-preload.mjs", import.meta.url).href);
