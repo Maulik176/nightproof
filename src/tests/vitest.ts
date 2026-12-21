@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 import { realpath, rename } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -156,12 +157,23 @@ async function runOnce(copy: string, commands: Pick<NightproofConfig["tests"], K
     try { process.kill(-child.pid, 0); return true; }
     catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
   };
-  const signalGroup = (signal: NodeJS.Signals) => {
+  const liveGroup = async () => {
+    if (!groupExists()) return false;
+    const { stdout } = await promisify(execFile)("ps", ["-A", "-o", "pid=,pgid=,stat="], { timeout: graceMs });
+    return stdout.trim().split("\n").some(line => {
+      const [pid, group, state] = line.trim().split(/\s+/);
+      return Number(pid) > 0 && Number(group) === child.pid && state && !state.startsWith("Z");
+    });
+  };
+  const signalGroup = async (signal: NodeJS.Signals) => {
     if (!child.pid) return;
     try { process.kill(-child.pid, signal); }
     catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
-        commandError = new TestCommandError("Unable to stop test process group.");
+      // On macOS killpg can report EPERM for a group whose last live member
+      // exited after our probe (zombies can keep the group visible). Recheck,
+      // but never swallow a permission failure while a live member remains.
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH" && await liveGroup()) {
+        commandError = new TestCommandError("Unable to stop test process group.", { cause: error });
         child.kill(signal);
       }
     }
@@ -170,14 +182,14 @@ async function runOnce(copy: string, commands: Pick<NightproofConfig["tests"], K
   function terminate(): Promise<void> {
     // Keep escalation alive even when the group leader exits before its descendants.
     cleanup ??= Promise.resolve().then(async () => {
-      if (!groupExists()) return;
-      signalGroup("SIGTERM");
+      if (!await liveGroup()) return;
+      await signalGroup("SIGTERM");
       const deadline = performance.now() + graceMs;
-      while (groupExists() && performance.now() < deadline) {
+      while (await liveGroup() && performance.now() < deadline) {
         await new Promise<void>(done => setTimeout(done, Math.min(25, Math.max(1, deadline - performance.now()))));
       }
-      if (groupExists()) {
-        signalGroup("SIGKILL");
+      if (await liveGroup()) {
+        await signalGroup("SIGKILL");
         // Escaped descendants can retain inherited descriptors. Never wait forever on EOF.
         closePipes();
       }

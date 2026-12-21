@@ -64,6 +64,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await stopRunningTests();
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
   await rm(copy, { recursive: true, force: true });
 });
 
@@ -236,6 +237,35 @@ it.each(["heartbeat", "overrun"])("discards a sleeping test before returning its
     if (cause === "heartbeat") clock.holes++;
     expect((await run).state).toBe("passed"); expect(clock.discard).toHaveBeenCalledOnce();
   } finally { elapsed.mockRestore(); }
+});
+it("does not mistake an exited or zombie-only process group for a cleanup failure", async () => {
+  const kill = process.kill.bind(process);
+  const calls: string[] = [];
+  vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+    if (pid < 0) {
+      // macOS can retain a zombie group after a successful runner exits.
+      if (signal === 0) return true;
+      calls.push(String(signal));
+      throw Object.assign(new Error("gone group"), { code: "EPERM" });
+    }
+    return kill(pid, signal);
+  });
+  expect((await runTests(copy, commands(`${base} args`), "full", "")).state).toBe("passed");
+  expect(calls).toEqual([]); // No live member in ps: never send a signal.
+});
+it("keeps a real permission error when a live process group cannot be stopped", async () => {
+  const kill = process.kill.bind(process);
+  const script = join(copy, "denied.mjs");
+  await writeFile(script, `import { writeFileSync } from 'node:fs'; writeFileSync('ready-denied', JSON.stringify({pid:process.pid})); setInterval(() => {}, 60000);`);
+  const pending = runTests(copy, commands(`${JSON.stringify(process.execPath)} ${JSON.stringify(script)}`), "full", "", { timeoutMs: 500 });
+  const rejected = expect(pending).rejects.toThrow("Unable to stop test process group.");
+  const group = await ready("denied");
+  const spy = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+    if (pid === -group.pid && signal === "SIGTERM") throw Object.assign(new Error("permission denied"), { code: "EPERM" });
+    return kill(pid, signal);
+  });
+  try { await rejected; }
+  finally { spy.mockRestore(); try { kill(-group.pid, "SIGKILL"); } catch { /* Already stopped. */ } }
 });
 it("a deadline is failed even when a TERM handler exits zero", async () => {
   const script = join(copy, "cooperative.mjs");
