@@ -1,294 +1,133 @@
 # Nightproof
 
-Nightproof is a night crew for teams shipping AI-written code.
-It plants realistic bugs in a copy of a project to find gaps in its tests.
-It writes missing tests and proves that they catch the bugs.
-Plain code decides every verdict, count and status.
-A person reviews and approves one pull request in the morning.
+**It works the night shift. You sleep.**
 
-## Try it in 3 minutes
+[76% of developers and engineering managers in Sonar’s survey](https://www.sonarsource.com/blog/state-of-code-developer-survey-report-2027/) say they generate AI code faster than they can verify it.<br>
+A green suite still leaves a question: if someone broke this line tomorrow, would a test notice?<br>
+Nightproof breaks it in a disposable copy tonight. In the morning you review a pull request of regression tests, not changes to production code.
 
-With Node 22.18 or newer and this repo's dependencies installed (`npm ci` once), run:
+[Demo video: coming Dec 23](#demo-video) · [`npm run demo`](docs/OPERATIONS.md#local-demo) (no account, about 3 minutes) · [SonarQube on main](https://sonarcloud.io/dashboard?id=Maulik176_nightproof)
 
-```sh
-npm run demo
+## The idea in 15 seconds
+
+1. **SonarQube points to risky files.** Nightproof ranks changed code, uncovered lines, complexity and security hotspots.
+2. **Breaker plants plausible mistakes with Tirion.** For example, [use `slotScopeIds[0]` instead of `slotScopeIds[i]`](runs/2026-12-21-vue/pull-request.md#best-catches). Nested content can lose styles.
+3. **Referee runs the project’s own tests.** For each miss, Writer uses Tirion to write a test. Referee makes it pass on the original code and fail with the bug. A model never decides the verdict.
+4. **SonarQube gates one pull request.** Reporter turns the evidence into a [morning handover](runs/2026-12-21-vue/pull-request.md). You decide what to merge.
+
+## The night we took back 17 tests
+
+At [04:18](runs/2026-12-21-vue/night.log#L1007-L1014), SonarQube [rejected a batch on the Vue PR](https://github.com/Maulik176/nightproof-vue/commit/5d6cbc1c8269142bfb32d89d195766c06e8d0580). It wanted parameterized tests. Referee needed a directly named test to prove each gap and refused Writer’s repair. Nightproof [withdrew 12 tests](https://github.com/Maulik176/nightproof-vue/commit/8c53ea0e57388f5f72969954701b72e66bac2693).
+
+At [05:49](runs/2026-12-21-vue/night.log#L1375-L1382), [another batch failed](https://github.com/Maulik176/nightproof-vue/commit/f3e0996ba287db5923216adc320e659da23e20c8). This time Writer’s repair **missed the very bug the test was meant to catch**. Referee refused it. The crew [withdrew five more](https://github.com/Maulik176/nightproof-vue/commit/13f3d9e5ca39779f919b3212db1331dc4b9c5364).
+
+[Both re-scans passed](runs/2026-12-21-vue/pull-request.md#sonarqube--the-replay). The gate stayed put. The tests came out.
+
+## Two unattended nights
+
+| Result | [Night 1: hono][hono] | [Night 2: Vue][vue] |
+|---|---:|---:|
+| Local dates (IST) | [Dec 19–20, 2026][hono] | [Dec 21, 2026][vue] |
+| Unattended | [8 h 41 min](runs/2026-12-19/log.jsonl) | [8 h 14 min](runs/2026-12-21-vue/log.jsonl) |
+| Log start → end | [23:54](runs/2026-12-19/night.log#L1) → [08:36](runs/2026-12-19/night.log#L3071) | [00:16](runs/2026-12-21-vue/night.log#L1) → [08:31](runs/2026-12-21-vue/night.log#L2163) |
+| Source files hunted | [69][hono] | [38][vue] |
+| Bugs planted | [1,030][h-report] | [566][v-report] |
+| Caught by existing tests | [855][h-report] | [378][v-report] |
+| Missed by existing tests | [175][h-report] | [188][v-report] |
+| Tests proven that night | [170][h-report] | [177][v-report] |
+| Tests published | [165 in 60 files][h-pr] | [160 in 30 files][v-pr] |
+| Morning pull request | [hono #6][h-pr] | [Vue #4][v-pr] |
+
+These are **planted mutations**, not defects found in either framework. Vue ran [unit tests, excluding browser, end-to-end and one spec file](runs/2026-12-21-vue/pull-request.md#what-went-wrong). Elapsed time includes failed attempts. The clocks above hide seconds.
+
+[Five hono proofs stayed local][h-report]. Vue’s [177 proofs = 160 published + 17 withdrawn][v-report]. Published tests can close gaps carried over from earlier runs. [Recount the nights](runs/README.md#recount-both-nights) or inspect individual attempts for [hono](runs/2026-12-19/gaps.json) and [Vue](runs/2026-12-21-vue/gaps.json).
+
+## Architecture
+
+```mermaid
+flowchart LR
+  S[SonarQube measures] --> R[Ranked files] --> Q[Omega shift]
+  Q --> B[Breaker] & F[Referee] & W[Writer] & H[Reporter]
+  B --> T[Tirion]
+  W --> T
+  T --> C[Disposable target copy]
+  F -->|runs tests| C
+  C -->|proven tests| P[One pull request]
+  P --> G{SonarQube gate}
+  G -->|rejection| W
+  G -->|result| H
+  F -->|proofs| H
+  H --> M[Morning report in PR]
 ```
 
-No account, token or network is needed for the demo itself. In about 2–3 minutes,
-the real crew plants three bugs, catches two, proves a test for the missed one,
-publishes to a local bare Git remote, and writes a morning report. The temporary
-folder and live readable log are printed. Press Ctrl+C or kill it, then run the
-same command to resume without repeating finished jobs. Use `npm run demo -- --fresh`
-for a new night. The old reports stay in their printed temporary folders.
+## How Tirion and SonarQube are used
 
-Demo mode: Tirion, SonarQube and GitHub are offline stand-ins that give fixed answers. Everything else is the real Nightproof code.
+| What it does | Where in the code | Proof |
+|---|---|---|
+| Tirion supplies Breaker’s mutations and Writer’s test edits. | [Provider](src/brains/tirion.ts) · [Breaker](src/agents/breaker.ts) · [Writer](src/agents/writer.ts) | [Mutation handoff](runs/2026-12-21-vue/night.log#L19-L23) · [Draft and proof](runs/2026-12-21-vue/night.log#L43-L46) |
+| Tirion wrote all of Nightproof’s code. | [Source](src) · [Tests](test) | [Build history, models and recorded times](docs/BUILT-WITH-TIRION.md) |
+| SonarQube supplies the measures for file ranking. | [Scoring and sort](src/sonar/rank.ts#L10-L24) | [Saved risk order](runs/2026-12-19/rank.json) |
+| SonarQube holds missed mutations as issues on the target’s `main`. | [Issue import](src/sonar/gap-report.ts) · [Selection](src/sonar/next-gap.ts) | [Main scan and work list](runs/2026-12-21-vue/night.log#L38-L44) |
+| SonarQube checks each target PR revision and gates Nightproof’s own PRs. | [Publish guard](src/flows/publish.ts) · [CI](.github/workflows/check.yml#L22-L29) | [Vue replay][v-replay] · [Nightproof PR check](https://github.com/Maulik176/nightproof/pull/18#issuecomment-7904854552) |
+| Findings changed our code: unreliable sorting and process lookup through `PATH`. | [Ranking](src/sonar/rank.ts) · [Scanner](src/sonar/scanner.ts) | [PR #5](https://github.com/Maulik176/nightproof/pull/5): [failed](https://github.com/Maulik176/nightproof/runs/155075238658) → [fix](https://github.com/Maulik176/nightproof/commit/8fa4ec5759c4c2844176e52bbd561b742c6231e0). [PR #17](https://github.com/Maulik176/nightproof/pull/17): [failed](https://github.com/Maulik176/nightproof/runs/156545619499) → [fix](https://github.com/Maulik176/nightproof/commit/813b525c0d86c06d0de901f23e3ceac3c5b3f977). |
 
-## Night results
+## How Omega is used
 
-Real unattended runs. The logs are public and exactly as Nightproof wrote them.
+| What it does | Where in the code | Proof |
+|---|---|---|
+| Four named agents hand off written results: Breaker, Referee, Writer and Reporter. | [Hunt](src/flows/hunt.ts) · [Close](src/flows/close.ts) | [Breaker → Referee → Reporter](runs/2026-12-21-vue/night.log#L20-L36) · [Writer → Referee → Reporter](runs/2026-12-21-vue/night.log#L86-L89) |
+| Saves queue progress and resumes interrupted work without repeating finished jobs. | [Queue](src/shift.ts#L57-L72) · [Recovery assertions](scripts/plug-test.ts#L95-L118) | [`--kills 100`: 108 interruptions, five jobs completed once each](runs/plug-test-100.log) |
+| Breaker remembers past attempts. Writer remembers why drafts were rejected. | [Memory](src/memory.ts) · [Feedback](src/flows/close.ts#L51-L67) | [Reopen and recall tests](test/memory.test.ts#L34-L65) · [Rejected draft and retry](runs/2026-12-21-vue/night.log#L86-L89) |
+| Nightproof records queue steps and handoffs in readable local time. | [Logger](src/log.ts) | [A complete test-to-PR sequence](runs/2026-12-21-vue/night.log#L43-L59) |
 
-| | Night 1: Dec 19 to 20, 2026, on a copy of hono |
+## For the judges
+
+| Requirement | Check it |
 |---|---|
-| Ran unattended | **8 h 41 min**, 23:54 to 08:36 IST, in one process with no restart |
-| Files hunted | 69 |
-| Realistic bugs planted | 1,030 |
-| Caught by hono's own tests | 855 |
-| **Missed by hono's own tests** | **175** |
-| New tests proven to catch a missed bug | 170, of which 165 were published before closing time |
-| Weak tests rejected by Referee | 27 |
-| SonarQube's quality gate | Passed on the night's [pull request](https://github.com/Maulik176/nightproof-hono/pull/6): 60 files, 60 commits, only tests |
-| Proof | [Readable log](runs/2026-12-19/night.log), [full log with a heartbeat every minute](runs/2026-12-19/log.jsonl), [every gap and its proof](runs/2026-12-19/gaps.json), [morning report](runs/2026-12-19/report.md) |
+| 6+ hours unattended | [Two shifts, timestamps and heartbeat journals](runs/README.md) |
+| Pull the plug | [Interruption harness](scripts/plug-test.ts) · [Result](runs/plug-test-100.log) |
+| Tirion as the main development tool | [Merged PRs and session records](docs/BUILT-WITH-TIRION.md) |
+| Unchanged SonarQube gate passing on `main` | [Passing main scan](https://github.com/Maulik176/nightproof/runs/156617519590) · [CI waits for the gate](.github/workflows/check.yml#L24-L29) |
+| Omega agents | [Handoffs](runs/2026-12-21-vue/night.log#L19-L46) |
+| Morning report | [Read the handover](runs/2026-12-21-vue/pull-request.md) · [Inspect the full evidence](runs/2026-12-21-vue/report.md) |
 
-**What went wrong that night:** the SonarQube scanner hung 16 times and cost 161 minutes.
-The crew timed out, carried on, and the cause is [fixed](https://github.com/Maulik176/nightproof/pull/9).
-Five proven tests missed closing time. Breaker returned no bugs for two login-token files,
-`jwt.ts` and `jws.ts`, so a person has to look at those. More detail is in [runs](runs/README.md).
+## We found a bug in Tirion
 
-## Run a night and read the morning report
+During Night 2, disposable workspaces accumulated on the Mac. Our [incident estimate](runs/README.md#sandbox-incident) was roughly 675 crew jobs across runs and a sandbox profile of about 400 KB. Every shell command in the affected Writer sessions aborted in `serialize.c`. The Vue shift itself had completed 276 queue jobs before the [07:37 failure](runs/2026-12-21-vue/night.log#L1885-L1887).
 
-```sh
-node src/cli.ts start --night 2026-12-20
-node src/cli.ts report --night 2026-12-20 --output /tmp/morning-preview
-```
+The [handover records 56 sandbox failures](runs/2026-12-21-vue/pull-request.md#what-went-wrong). [PR #17](https://github.com/Maulik176/nightproof/pull/17) changed Nightproof to [remove the disposable Tirion workspace after each job](src/brains/tirion.ts#L252-L260) and sweep leftovers at startup.
 
-The shift updates the target pull request at closing. **Morning handover** separates
-what this PR published from earlier proofs, withdrawals and unfinished work.
-The SonarQube replay links rejected revisions and shows whether a repair or
-withdrawal passed. Best catches pair Breaker’s description with the planted diff.
-Set `report.sensitive` to relative source folders to put their catches first.
-Expand the published test index on GitHub. The complete `report.md`, proof cards,
-local-time timeline and JSON traces stay local even if the update fails.
-The manual `report` command never contacts GitHub unless you add `--publish`.
-Omit `--output` to regenerate in the night's own folder.
+## Run it every night
 
-You can start on battery. Nightproof keeps the computer awake during a shift
-when macOS or Linux allows it; no separate `caffeinate` command is needed.
-A laptop runs only as long as its battery, and a closed lid still puts a Mac
-to sleep. Tests interrupted by sleep are discarded and repeated. At 15% or
-less on battery the shift pauses at a saved step and writes an interim report.
-Plug in and run the same `start` command to continue without repeating finished jobs.
-
-## Supported projects and limits
-
-- JavaScript and TypeScript Git repositories hosted on GitHub, with a committed
-  root `package.json` and dependencies already installed.
-- A single package, or npm, pnpm and Yarn workspaces using **node_modules**.
-  Yarn Plug'n'Play, Bun/Deno projects and non-GitHub publishing are unsupported.
-  Hoisted, scoped and pnpm virtual-store workspace links stay inside each copy.
-- Vitest and Jest run through one root configuration, which must include the
-  workspace packages and generated Nightproof tests. Vitest keeps its existing
-  `*.nightproof.test.ts`/`tsx` names and behavior. Jest uses `*.nightproof.test.mjs`
-  for JavaScript (including CommonJS source) and `ts`/`tsx` for TypeScript, with
-  explicit imports from `@jest/globals`. Jest's commands enable Node's VM modules;
-  TypeScript Jest projects must already have a working transformer configured. Browser mode and external services are
-  not provisioned by Nightproof; the installed test environment must work locally.
-- Coverage must be LCOV at `coverage/lcov.info`. Type checking is optional.
-  Init detects conventional root tsconfigs; complex build scripts and per-package
-  compiler orchestration need command settings, not changes to Nightproof.
-- Commands are argument lists, not shell programs: no pipelines, environment
-  assignment or redirection. Use existing project scripts only when they forward
-  runner arguments correctly, or set direct local runner commands.
-- A failed or unsupported setup gets an actionable diagnostic, not a promise that
-  Nightproof can adapt any build system. The smoke mutation is a readiness check,
-  not a claim about the strength of the entire test suite.
-- Nightproof's process-group and worker cleanup currently support macOS and Linux,
-  not Windows. Source files and dependencies must not rely on links outside the
-  checkout for first-party workspace code.
-
-## Configuration
-
-From Nightproof's folder, initialize each project into its own external settings file:
+[Configure and check the target](docs/OPERATIONS.md#connect-a-project), then use the [launchd plist](docs/schedule/nightproof.plist) or [cron line](docs/schedule/nightproof.cron) on a team machine or self-hosted runner. [GitHub-hosted jobs stop at six hours](https://docs.github.com/en/actions/reference/limits).
 
 ```sh
-node src/cli.ts init --target ../my-project --config projects/my-project.json
-node src/cli.ts check --config projects/my-project.json
+node src/cli.ts start --until 06:30 --night "$(date +%Y-%m-%d)"
 ```
 
-Install and commit the target first. `init` detects npm/pnpm/Yarn, the test tool,
-its configuration and named test projects, a root tsconfig, source folders,
-GitHub origin and default branch (origin HEAD, then GitHub metadata). It reads
-SonarQube names from `sonar-project.properties` when present. It asks only for
-missing settings, never a token. It creates the file exclusively outside the
-target, never overwrites it, then runs `check`; a failed check leaves the settings
-available for correction. Missing metadata needs an interactive terminal.
+[Scheduling and recovery](docs/schedule/README.md) · [Configuration and individual commands](docs/OPERATIONS.md)
 
-Alternatively, copy `nightproof.config.example.json` to `nightproof.config.json`
-and fill in the values for the target project. `loadConfig()` in `src/config.ts` reads that file
-(or an explicit path) and reports all field problems in one error.
-`tests.tool` is `vitest` or `jest` and defaults to Vitest for existing settings; detected `tests.config`
-and `tests.projects` document the runner setup, while the four command settings
-are the executable source of truth. A root runner config must include all desired
-workspace projects. `target.packageManager` records detection; Nightproof uses
-installed local executables, never an implicit package-manager install.
+## Honest limits
 
-- `target.folder` must exist; relative paths start at the config file's folder.
-  `target.repository` is the only allowed GitHub destination, in `owner/name` form.
-  Optional `target.defaultBranch` selects the base for admission, publishing and
-  SonarQube reads/scans; omitted means `main` for existing settings.
-  Optional `target.sources` lists relative source folders.
-- `tests.related`, `tests.full` and `tests.file` are commands for the target's
-  test runner. The two file-specific commands must contain the `{file}` placeholder.
-  `tests.coverage` runs the full suite and must produce `coverage/lcov.info` (LCOV).
-  Optional `tests.types` checks the target including its tests, for example `node_modules/.bin/tsc -p tsconfig.spec.json --noEmit`. After the runtime proofs pass, a type error naming the new test rejects it; unrelated failures are logged. Loading configuration never runs these commands.
-- `closingTime` is local wall-clock time in 24-hour `HH:mm` form.
-  `bugsPerFile`, `maxRounds` and `tirionTimeoutSeconds` are positive whole numbers;
-  the timeout is in seconds.
-- `models.everyday`, `models.stronger` and `models.providerProfile` are Tirion ids.
-  The example uses `gpt-6.1-terra`, `gpt-6.2-astra` and `chatgpt`.
-- `sonarqube.projectKey`, `sonarqube.organisation` and `sonarqube.url` name the
-  target's SonarQube project and HTTP(S) base address. Keep its token in
-  `SONAR_TOKEN`, not in the config. Optional `sonarqube.tsconfigPath` points to
-  the target's test-inclusive tsconfig, relative to its root; omit it for JavaScript.
-  Nightproof never assumes a particular tsconfig filename.
+- JavaScript and TypeScript with Vitest or Jest. The root runner must discover tests beside the source. Layouts confined to a test subfolder, such as axios, aren’t supported yet. Browser and end-to-end suites aren’t run.
+- Use an awake macOS or Linux machine. Keep the laptop lid open. At [15% battery](src/power.ts#L63-L65) the shift pauses; plug in and reuse the original night name.
+- A passing test proves detection of a specific mutation, not complete coverage. [Timeouts and skipped work](docs/OPERATIONS.md#inspect-individual-stages) affect the results.
 
-### More than one project
+## Which project is judged?
 
-Every command accepts `--config <file>`, before or after its other arguments.
-Without it, Nightproof still reads `nightproof.config.json` and uses `runs/`.
-With it, all nights, copies, scanner receipts, carried gaps and `memory.sqlite`
-live beside that settings file under `.nightproof/<project-identity>/`.
-The identity includes the settings path, checkout, GitHub destination and SonarQube
-project, so changing projects cannot reuse another project's evidence or memory.
-Keep each project's settings at a stable path and use `--config` consistently;
-legacy `runs/` is not imported into a selected project's state.
+[**Nightproof**](https://sonarcloud.io/dashboard?id=Maulik176_nightproof) is the submission. It uses the unchanged built-in **Sonar way** gate. [nightproof-hono][h-pr] and [nightproof-vue][v-pr] are test-target copies. Their [stricter gate](docs/DESIGN.md#10-sonarqube) also rejects new issues.
 
-```sh
-node src/cli.ts hunt src/example.ts --config projects/example.json
-node src/cli.ts status --config projects/example.json
-node src/cli.ts report --night 2026-12-20 --config projects/example.json
-```
+## AI tools used
 
-### Check a project before a night
+[Tirion](docs/BUILT-WITH-TIRION.md) wrote all the code with GPT-6.1 Sol, GPT-6.2 Astra and GPT-6.3 Astra. The overnight crew used [GPT-6.1 Terra](nightproof.config.json#L24-L25) as its everyday model. Claude (Anthropic) helped with planning, research and reviews.
 
-```sh
-node src/cli.ts check --config projects/example.json
-```
+<a id="demo-video"></a>
+**Demo video: coming Dec 23.** Until then, [run the offline demo](docs/OPERATIONS.md#local-demo). After `npm ci`, it uses a local Git remote and stand-ins for Tirion, SonarQube and GitHub.
 
-`check` makes a temporary standalone clone of the committed project, links its
-installed dependencies through isolated containers, runs clean tests and fresh
-LCOV coverage, then changes one covered arithmetic/comparison/boolean expression.
-Plain code picks the expression; a test failure must catch it without a compile
-error or timeout. A missed mutation is a failed check, not a model's opinion.
-The clone, coverage, caches and mutation are removed afterwards; the target's
-files and Git worktree registrations are left alone. Nothing is installed.
-
-The same command reports Tirion installation (`--version`), GitHub login and
-repository access, and SonarQube token/project read access. It does not spend a
-model turn or prove the provider's quota, scanner availability or push permission.
-Every failed check prints a plain sentence with a fix and exits nonzero.
-Keep credentials in the environment or the tools' own login stores, never settings.
-
-## Hunt one file
-
-The committed `nightproof.config.json` targets `../nightproof-hono`. Install the
-target's dependencies and commit its source first: each attempt uses a detached
-copy of its current commit, not uncommitted changes. Run:
-
-```sh
-node src/cli.ts hunt src/path/to/file.ts --bugs 15
-```
-
-`--bugs` defaults to `bugsPerFile`. Breaker may return fewer usable suggestions;
-extra suggestions are ignored and malformed rows are dropped with a log entry.
-Referee runs both related tests and the full suite on the clean project first.
-If either fails or cannot start, the file is skipped without inventing verdicts.
-Each bug gets its own copy: failing related tests catch it first; otherwise the
-whole suite decides whether it is caught or a gap. Invalid replacements and
-changes that no longer compile are unusable. A test command that cannot start
-after planting is an error, never a caught verdict.
-
-Each first clean test command has a ten-minute startup deadline. Each planted
-test command gets five times its own clean-run duration, with a 30-second minimum. A timeout counts as caught with the reason "the tests never
-finished". Tests run in their own process groups; timeouts and shutdown send
-SIGTERM, then SIGKILL after five seconds if needed. Tests and Tirion do not inherit
-`SONAR_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`. Failure logs redact token values.
-
-Test commands run without a shell. Quote words containing spaces in the config;
-`{file}` must be one standalone argument and is substituted literally.
-
-Logs go to `runs/<local-date>/`; `hunts/<file-hash>-r1/` holds agent answers, handoff
-receipts, the latest Omega checkpoint and per-bug Referee progress. The workflow
-API accepts that checkpoint to resume at the first unchecked bug without repeating
-completed tests or memory writes. Run one hunt at a time per date.
-Breaker recalls up to 50 previous records for the file from `runs/memory.sqlite`;
-plain code writes each bug and Referee result with a restart-safe record key. Memory, project
-copies and Tirion session storage stay local; night logs remain committable.
-This command does not yet write tests, scan SonarQube or open a pull request.
-
-## SonarQube work list
-
-Set `SONAR_TOKEN` in the environment, then run:
-
-```sh
-node src/cli.ts rank --top 10
-node src/cli.ts list
-```
-
-`rank` shows source files with at least 20 lines of code, excluding tests. Each
-line explains the score: cognitive complexity + uncovered lines + 25 per security
-hotspot. Files changed since the previous night's saved ranking come first.
-`--top` defaults to 10; the full ranking and commit are saved in `rank.json`.
-
-`hunt` gives Breaker the file's uncovered lines. Without `SONAR_TOKEN`, hunting
-still works and the log explicitly records that those lines are unknown.
-
-`list` imports the saved Referee gaps, including checked results from interrupted
-hunts, and prints the open SonarQube work list in priority order. It refuses unless
-the target checkout is on `main` and clean, including untracked files. It removes
-stale LCOV, runs `tests.coverage`, and requires a fresh, nonempty report before
-launching the pinned scanner. Coverage and `.scannerwork/` must be ignored in the
-target. No shell is used. Processing is polled for up to ten minutes before issue
-keys are saved in `runs/<night>/gaps.json`. A failed scan can be retried without
-resetting gap keys, states or known issue keys.
-
-The generic report uses Nightproof's `gap` rule and keeps terminal issues visible
-on main. `nextGap()` selects the highest-priority open issue for Writer, skipping
-`proven`, `might-be-a-bug`, `could-not-tell` and `gave-up` tags. This is the work-list
-handoff. Run `node src/cli.ts close <gap key> [--night <name>]` to write and prove one test. The night defaults to today's local date.
-Tests use saved answers and a fake scanner, never SonarQube or Tirion.
-
-## Publish one file
-
-```sh
-node src/cli.ts publish src/path/to/file.ts --night <name>
-```
-
-Set `SONAR_TOKEN` and authenticate `gh` first. The command refuses missing tokens
-or `target.repository` before changing anything. It uses `runs/<night>/worktree`
-on `nightproof/<night>`, leaving the target checkout alone. Run one publish at a
-time per night. Each version prints suite, guard, commit, push, pull request and
-gate progress. Only Nightproof test paths may differ from `main` before a push.
-
-The full suite produces fresh coverage. Git trailers, remote heads, PR lookup
-and per-commit scanner receipts make restarts safe. SonarQube must finish that
-exact commit's analysis; an older PR gate is never enough. A red gate or an open
-issue in any Nightproof test goes to Writer as a verified rejection. Referee
-re-proves the replacement against every proven gap in the file before a second
-commit and scan. A second rejection restores this job's previous file in a new
-revert commit and marks its gaps `gave-up`. Network, scanner, GitHub and API
-errors remain retryable and never cause a revert or a `gave-up` verdict.
-
-Accepted gaps keep their open issues, tagged `proven`, with a PR and commit
-comment. Publishing never pushes to `main`, force-pushes, merges, or closes the
-pull request. A person reviews and merges it.
-
-## Run logs
-
-`openLog(runDirectory, workItem = "night")` in `src/log.ts` opens one writer for a
-run. `append({ event, message, agent?, workItem?, data? })` writes both `log.jsonl`
-and `night.log`. Every record includes an ISO timestamp, process id and work item;
-individual events can override the run's work item. The logger writes a heartbeat
-on opening and every minute after that. Always await `close()` to stop its timer
-and drain pending writes; `flush()`, `close()` and `error` expose write failures.
-
-`readLog(runDirectory)` returns events and explicit warnings for a broken final
-record. Reopening preserves the original bytes and appends a recovery marker,
-so later records remain readable. Unexplained interior corruption is an error.
-`findHeartbeatHoles(events)` returns `{ began, durationMs }` for each gap between
-heartbeats: the hole begins when the next heartbeat was due, allowing 30 seconds
-of scheduling jitter. Holes are also written as events in both logs, including
-after a restart. Only one logger may own a run directory at a time.
-
-## How this was built
-
-Tirion writes the code. SonarQube checks every change. Claude helps with planning, review, documents and the video.
+[hono]: runs/README.md#night-1-hono
+[vue]: runs/README.md#night-2-vue
+[h-report]: runs/2026-12-19/report.md
+[v-report]: runs/2026-12-21-vue/pull-request.md#the-night
+[v-replay]: runs/2026-12-21-vue/pull-request.md#sonarqube--the-replay
+[h-pr]: https://github.com/Maulik176/nightproof-hono/pull/6
+[v-pr]: https://github.com/Maulik176/nightproof-vue/pull/4

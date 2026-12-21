@@ -50,6 +50,12 @@ The night folders preserve the supplied artifacts byte for byte. The readable lo
 - At [04:18](2026-12-21-vue/night.log#L1007-L1014) and [05:49](2026-12-21-vue/night.log#L1375-L1382), SonarQube rejected the PR. Referee refused both repairs. The crew withdrew 12 tests, then 5. [Both re-scans passed](2026-12-21-vue/pull-request.md#sonarqube--the-replay).
 - [Sandbox failures started at 07:37](2026-12-21-vue/pull-request.md#what-went-wrong). The shift ended with 14 gaps given up without proof, 1 inconclusive and 8 not reached. Browser and end-to-end suites and `computed.spec.ts` did not run.
 
+### Sandbox incident
+
+At `2026-12-21T02:07:49.548Z` (07:37 IST) the Writer hit a macOS sandbox compiler failure. The operator estimated roughly 675 accumulated crew jobs and a profile around 400 KB. The public journals measure jobs, not profile bytes or registered workspaces. Up to that instant the [hono journal](2026-12-19/log.jsonl) records 407 `job.started` and 372 `job.done` events; [Vue](2026-12-21-vue/log.jsonl) adds 279 starts and 276 completions. That is 686 attempts across the two shifts, including retries, not 675 completed jobs on Vue.
+
+The [public report](2026-12-21-vue/pull-request.md#what-went-wrong) identifies 56 sandbox failures. A local check of the affected Writer session records found 56 `job_finished` events of kind `shell`, all failed with `serialize.c` in stderr. Other tools, including file reads, still worked. The private session transcripts aren’t part of this archive. [How the report matches diagnostics](../src/agents/handover.ts#L40-L68) · [Workspace cleanup](../src/brains/workspaces.ts) · [Recovery change](https://github.com/Maulik176/nightproof/pull/17)
+
 ### Recount both nights
 
 Count distinct source paths in `bug.checked` events. Count `caught` and `gap` verdicts as planted, excluding `unusable` candidates. To check file counts directly, run `grep -c 'Finished hunt for' runs/*/night.log` from the repo root for the published nights. Durations use the timestamps down to milliseconds, rounded down to whole minutes; the readable clock hides seconds.
