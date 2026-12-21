@@ -87,7 +87,7 @@ Referee **does temporarily edit production source in disposable copies** to plan
 
 At [04:18](runs/2026-12-21-vue/night.log#L1007-L1014), SonarQube stopped publication. It [rejected a batch on the Vue PR](https://github.com/Maulik176/nightproof-vue/commit/5d6cbc1c8269142bfb32d89d195766c06e8d0580). It wanted parameterized tests: one shared test run with several sets of inputs. Referee needed a directly named test to prove each gap and refused Writer’s repair—the revised tests Writer drafted to satisfy SonarQube. Nightproof [withdrew 12 tests](https://github.com/Maulik176/nightproof-vue/commit/8c53ea0e57388f5f72969954701b72e66bac2693).
 
-At [05:49](runs/2026-12-21-vue/night.log#L1375-L1382), the gate intervened again. Then [another batch failed](https://github.com/Maulik176/nightproof-vue/commit/f3e0996ba287db5923216adc320e659da23e20c8). This time Writer’s repair **missed the very bug the test was meant to catch**. Referee refused it. The crew [withdrew five more](https://github.com/Maulik176/nightproof-vue/commit/13f3d9e5ca39779f919b3212db1331dc4b9c5364).
+At [05:49](runs/2026-12-21-vue/night.log#L1375-L1382), SonarQube's gate [rejected another batch](https://github.com/Maulik176/nightproof-vue/commit/f3e0996ba287db5923216adc320e659da23e20c8). This time Writer’s repair **missed the very bug the test was meant to catch**. Referee refused it. The crew [withdrew five more](https://github.com/Maulik176/nightproof-vue/commit/13f3d9e5ca39779f919b3212db1331dc4b9c5364).
 
 [Both re-scans passed](runs/2026-12-21-vue/pull-request.md#sonarqube--the-replay). The gate stayed put. The tests came out.
 
@@ -148,14 +148,14 @@ Tirion usage counts against your own model plan. There is no guessed price here;
 
 ```mermaid
 flowchart LR
-  S[Measures] --> R[Ranked files] --> Q[Shift]
-  Q --> B[Breaker] & F[Referee] & W[Writer] & H[Reporter]
+  S[SonarQube measures] --> R[Ranked files] --> Q[Omega shift]
+  Q --> B["Breaker (Omega)"] & F["Referee (Omega)"] & W["Writer (Omega)"] & H["Reporter (Omega)"]
   B --> T[Tirion]
   W --> T
   T --> C[Disposable copy]
   F -->|runs tests| C
   C -->|proven tests| P[One pull request]
-  P --> G{Gate}
+  P --> G{SonarQube gate}
   G -->|rejection| W
   G -->|result| H
   F -->|proofs| H
@@ -227,7 +227,7 @@ The table links Breaker’s earlier handoff. This consecutive excerpt shows Writ
 <img src="docs/images/plug-pull-resume.gif" width="800" alt="Real hono run interrupted by closing the shift window at 19:51, then resumed with two jobs already finished">
 
 <table>
-<tr><td><em><a href="runs/README.md">Real hono run, Dec 20: the shift's window is closed mid-job at 19:51;</a> the same command resumes it: <a href="runs/plug-test-100.log">'Resumed with 2 jobs already finished.'</a></em></td></tr>
+<tr><td><em><a href="runs/README.md">Real hono run, Dec 20</a>: the shift's window is closed mid-job at 19:51; the same command resumes it: 'Resumed with 2 jobs already finished.' · 100 hard kills: <a href="runs/plug-test-100.log">runs/plug-test-100.log</a></em></td></tr>
 </table>
 
 ## We found a bug in Tirion
