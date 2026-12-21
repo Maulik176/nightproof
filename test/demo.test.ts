@@ -58,7 +58,7 @@ it.each(["64", "none"])("uses the machine power reader (%s), publishes locally, 
     } finally { queue.close?.(); }
     const report = await readFile(join(night, "report.md"), "utf8");
     expect(report).toContain("3 planted, 2 caught, 1 missed");
-    expect(report).toContain("1 proven, 1 published");
+    expect(report).toContain("1 proven tonight**: 1 published");
     expect(report).not.toContain("github.com/example/fixture/pull/7");
     expect(report).toContain("published to the local demo remote");
     expect(report).toContain("origin.git");

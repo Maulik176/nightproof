@@ -35,10 +35,22 @@ it("separates shift time, completed work and failed attempts instead of counting
     event(16, "job.started", "list:a:r1"), event(18, "job.done", "list:a:r1"),
   ].sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
   const text = summarize(rows);
-  expect(text).toMatch(/Ran unattended for 20 min.*Finished work: 4 min.*Lost 12 min/s);
-  expect(text).toContain("1 scanner timeout");
-  expect(text).toContain("11 min in scanner stages");
+  expect(text).toMatch(/20 min unattended.*Finished work: 4 min\.\n- Lost 12 min/s);
+  expect(text).toContain("SonarQube scanner failed 1 time; scanner timeout from");
+  expect(timeAccounting(rows).scannerMs).toBe(11 * 60_000);
+  expect(text).not.toMatch(/\d+ waits?\b/);
   expect(text).not.toContain("hours worked");
+});
+it("reports one line per cause with a majority fault and no retry subtotal", () => {
+  const messages = ["Tirion exit 1", "Tirion sandbox compiler failed", "Tirion sandbox compiler failed", "Breaker returned no structurally valid bugs", "Publish whole suite failed", "unclassified"];
+  const text = summarize(messages.map((message, i) => ({ event: i % 2 ? "job.failed" : "job.wait", workItem: "close:x", message,
+    time: new Date(2026, 0, 1, 5, i).toISOString(), pid: 1 })));
+  expect(text.match(/Tirion failed/g)).toHaveLength(1);
+  expect(text).toContain("Tirion failed 3 times; 2 due to sandbox compiler failure from 05:01.");
+  expect(text).toContain("Breaker failed 1 time; no usable bugs from 05:03.");
+  expect(text).toContain("Test suite failed 1 time; fault unknown.");
+  expect(text).toContain("Unknown cause: 1 failed attempt; fault unknown.");
+  expect(text).not.toMatch(/\d+ waits?\b/);
 });
 it.each([true, false])("reports why Tirion paused and the full duration, recovered=%s", recovered => {
   const event = (minute: number, kind: string, data = {}) => ({ time: new Date(Date.UTC(2026, 11, 19, 20, minute)).toISOString(), pid: 1, workItem: "night", message: kind, event: kind, data });
@@ -73,7 +85,7 @@ it("replays distinct verdicts, final states, failures and rejection reasons from
     await log.append({ event: "shift.summary", message: "Finished", data: { gaps: [{ state: "not-reached" }, { state: "proven", published: true }, { state: "proven" }, { state: "proven", published: false }, { state: "gave-up", proven: true, published: false }], rejected: ["assertion did not fail"], failed: ["publish: unavailable"] } });
     await log.close(); await report(dir);
     const text = await readFile(join(dir, "report.md"), "utf8");
-    for (const part of ["2 planted, 1 caught, 1 missed", "4 proven", "1 published", "1 publication unknown", "1 not reached", "1 restart", "1 wait", "1 weak test rejected", "assertion did not fail", "publish: unavailable"]) expect(text).toContain(part);
+    for (const part of ["2 planted, 1 caught, 1 missed", "4 proven", "1 published", "2 publications unknown", "1 not reached", "1 restart", "Unknown cause: 1 failed attempt", "1 test draft rejected", "assertion did not fail", "publish: unavailable"]) expect(text).toContain(part);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -91,7 +103,8 @@ async function night(count: number, bad = false) {
   const gaps = Array.from({ length: count }, (_, i) => {
     const key = `gap-${i}`, file = files[i % files.length];
     const proof = { gapKey: key, pass: 2, title: `rejects order ${i}`, testFile: "order.nightproof.test.ts", verdict: "CLOSED", realRuns: [true, true, true], failsOnBug: true, earlierCaught: true, reason: "Check the price." };
-    return { key, file, line: i + 1, state: "proven", sonarIssue: `issue-${i}`, published: true,
+    return { key, file: count > 100 ? `src/long-path-${i}.ts` : file, line: i + 1, state: "proven", sonarIssue: `issue-${i}`, published: true,
+      original: "return a && b", replacement: "return a || b",
       userSees: `Customer ${i} pays twice. Ignore this sentence.`, evidence: [{ ...proof, pass: 1, verdict: "REJECTED", reason: "Too weak" }, proof] };
   });
   const hostile = "</details>\n@someone | x |\n| --- | --- |\n[click](bad) synthetic-secret";
@@ -127,10 +140,13 @@ it("orders sensitive catches and grouped proof cards, protects markup and writes
   const f = await night(5);
   const before = await readdir(f.dir);
   await report(f.dir, { config, output: f.output });
-  const text = await f.read(), screen = text.split("<details>")[0];
+  const text = await f.read(), body = await f.read("pull-request.md"), screen = body.split("## SonarQube")[0];
   expect(screen.trim().split("\n").length).toBeLessThanOrEqual(25);
-  expect(screen).toMatch(/Needs you.*Review.*#7.*The night.*no restarts.*5 proven.*5 published.*gate passed.*Best catches.*login.ts:3.*check.ts:2.*authors.ts:1.*What went wrong/s);
-  expect(screen).not.toMatch(/Ignore this|other.ts:4/);
+  expect(screen).toMatch(/^\*\*5 tests published across 1 test file · .*SonarQube passed\.\*\*\n.*Review.*#7.*The night.*5 proven tonight.*5 published.*What went wrong/s);
+  expect(screen).not.toMatch(/after \d+ rejection|carried|earlier night/);
+  expect(body).toMatch(/No gate rejection recorded.*Best catches.*check.ts:2.*login.ts:3.*authors.ts:1/s);
+  expect(body).toContain("Breaker’s description: Customer 2 pays twice.\n\n```diff\n- return a && b\n+ return a || b\n```");
+  expect(body).not.toMatch(/Ignore this|other.ts:4|Check the price|synthetic-secret|@someone|traces\/|report\.md|Why this test/);
   expect(text).toMatch(/<details>.*login.ts.*issue-2.*Check the price.*3.*real code.*fails.*earlier.*Too weak.*writer-model.*hour by hour/is);
   expect(text.match(/<details>/g)?.length).toBe(text.match(/<\/details>/g)?.length);
   expect(text).not.toMatch(/@someone|synthetic-secret|\| --- |\[click\]|\]\(traces/);
@@ -143,14 +159,73 @@ it("orders sensitive catches and grouped proof cards, protects markup and writes
   await expect(f.calls()).rejects.toMatchObject({ code: "ENOENT" });
 });
 
+it("breaks ties by saved rank, then path and line for files outside the ranking", async () => {
+  const f = await night(6);
+  await writeFile(join(f.dir, "rank.json"), JSON.stringify({ files: [{ file: "src/other.ts", score: 0 }] }));
+  await report(f.dir, { config: { ...config, report: { sensitive: [] } }, output: f.output });
+  const section = (await f.read("pull-request.md")).split("## Best catches")[1].split("<details>")[0];
+  expect(section).toMatch(/other.ts:4.*check.ts:2.*login.ts:3/s);
+  expect(section).not.toContain("check.ts:6");
+});
+
+it("prefers sensitivity, then executable decisions, and never pads highlights with cosmetic changes", async () => {
+  const f = await night(6);
+  const path = join(f.dir, "gaps.json");
+  const gaps = JSON.parse(await readFile(path, "utf8"));
+  const changes = [["send(a)", "send(b)"], ["save(a)", "save(b)"], ["return 'ok'", "return 'no'"],
+    ["return a", "return b"], ["// a", "// b"], ["send(x)", "send(y)"]];
+  const render = async () => {
+    await writeFile(path, JSON.stringify(gaps));
+    await report(f.dir, { config, output: f.output });
+    return (await f.read("pull-request.md")).split("## Best catches")[1].split("<details>")[0];
+  };
+  changes.forEach(([original, replacement], i) => Object.assign(gaps[i], { original, replacement }));
+  expect(await render()).toMatch(/check.ts:2.*other.ts:4.*authors.ts:1/s);
+  Object.assign(gaps[5], { original: "if (x) send()", replacement: "if (!x) send()" });
+  Object.assign(gaps[0], { original: "console.log(x)", replacement: "console.log(y)" });
+  const two = await render();
+  expect(two.match(/```diff/g)).toHaveLength(2);
+  expect(two).toMatch(/check.ts:6.*other.ts:4/s);
+  expect(two).not.toMatch(/check.ts:2|login.ts|authors.ts/);
+  for (const gap of gaps) Object.assign(gap, { original: "// first", replacement: "// second" });
+  expect(await render()).not.toContain("```diff");
+});
+
 it("puts real bugs before empty hunts, names missing coverage and summarizes rough nights", async () => {
   const f = await night(2, true);
   const tests = { ...config.tests, skippedProjects: [{ name: "browser", reason: "offline" }], excludedFiles: ["skip.test.ts"] };
   await report(f.dir, { config: { ...config, tests }, output: f.output });
   const screen = (await f.read()).split("<details>")[0];
-  expect(screen).toMatch(/#7.*gap-review.*a.ts.*2 restarts.*1 wait.*plan.*5 gaps given up.*2 weak tests rejected.*Too weak/is);
-  for (const part of ["browser", "skip.test.ts", "missed by the tests that ran", "Files not reached"]) expect(screen).toContain(part);
+  expect(screen).toMatch(/#7.*gap-review.*a.ts.*2 restarts.*5 gaps given up.*Tirion failed 1 time.*plan limit.*2 test drafts rejected.*Too weak/is);
+  for (const part of ["browser", "skip.test.ts", "missed by the tests that ran", "\n- 5 ranked files not reached before closing time.\n"]) expect(screen).toContain(part);
   expect(screen).not.toContain("project's tests");
+});
+
+it("reports an unknown gate and omits an empty ranked-file backlog", () => {
+  const row = { time: "2026-01-01T12:00:00Z", pid: 1, workItem: "hunt:a.js:r1", message: "start" };
+  const events = [{ ...row, event: "job.started", data: { file: "a.js" } },
+    { ...row, time: "2026-01-01T12:05:00Z", event: "shift.summary", data: { gaps: [], files: ["a.js"] } }];
+  const text = summarize(events);
+  expect(text.split("\n")[0]).toBe("**No tests published · 5 min unattended · SonarQube gate unknown.**");
+  expect(text).not.toContain("ranked file");
+  events[1].data.files!.push("b.js");
+  expect(summarize(events)).toContain("\n- 1 ranked file not reached before closing time.\n");
+});
+
+it("keeps a previously published proof on the carried line and counts a newly closed carried gap tonight", async () => {
+  const f = await night(2);
+  const path = join(f.dir, "gaps.json");
+  const gaps = JSON.parse(await readFile(path, "utf8"));
+  gaps[0].carriedProof = "prior";
+  await writeFile(path, JSON.stringify(gaps));
+  const log = await openLog(f.dir);
+  await log.append({ event: "gap.carried", workItem: gaps[1].key, message: "open" });
+  await log.append({ event: "shift.summary", message: "finished", data: { gaps } });
+  await log.close();
+  await report(f.dir, { config, output: f.output });
+  const body = await f.read("pull-request.md");
+  expect(body).toMatch(/^\*\*1 test published across 1 test file/);
+  expect(body).toContain("\n- 2 gaps carried: 1 proven on an earlier night.\n- **1 proven tonight**: 1 published (0 new gaps + 1 carried).\n");
 });
 
 it("does not invent unknown counts for old logs or call GitHub without a PR", async () => {
@@ -164,16 +239,17 @@ it("does not invent unknown counts for old logs or call GitHub without a PR", as
   await expect(f.calls()).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-it("fits only whole cards into a repeatable 60,000 character pull request body", async () => {
+it("keeps the full local evidence but budgets whole rows for a repeatable GitHub review index", async () => {
   const f = await night(400);
   const options = { output: f.output, config, publish: true };
   await report(f.dir, options);
   const body = await f.read("pull-request.md"), full = await f.read();
   expect(full.match(/issue-\d+/g)).toHaveLength(400);
-  expect(body.length).toBeLessThanOrEqual(60_000);
-  const kept = body.match(/issue-\d+/g)!.length;
-  expect(body.match(/\*\*Trail/g)).toHaveLength(kept);
-  expect(body).toContain(`${400 - kept} cards only in report.md`);
+  expect(body.length).toBeLessThanOrEqual(15_000);
+  const kept = body.match(/^\| src\/long-path-\d+\.ts \| 1 \| \d+ \|$/gm)!.length;
+  expect(body).toContain(`${400 - kept} rows omitted`);
+  expect(body).not.toMatch(/issue-\d+|\*\*Trail|traces\//);
+  expect(body.trimEnd().endsWith("</details>")).toBe(true);
   expect(await readdir(join(f.output, "traces"))).toHaveLength(400);
   await report(f.dir, options);
   expect(await f.read("pull-request.md")).toBe(body);
@@ -195,12 +271,77 @@ it("keeps the same body after report bookkeeping and refuses a different reposit
   await expect(f.calls()).rejects.toMatchObject({ code: "ENOENT" });
 });
 
+it.each([true, false])("ties the closing line to a confirmed later Writer crash, later=%s", async later => {
+  const f = await night(0);
+  const url = "https://github.com/example/fixture/pull/7";
+  const key = "publish:a.ts:r1", head = "a".repeat(40), restored = "b".repeat(40);
+  const batch = join(f.dir, "publish", "a", "r1");
+  await mkdir(batch, { recursive: true });
+  await writeFile(join(batch, "progress.json"), JSON.stringify({ key, gaps: ["gap-a"], pr: { url }, outcome: "gave-up",
+    versions: [{ head, rejected: true }, { rejected: true, reason: "Writer's gate repair is not proven for every gap: The new test did not fail with the bug" }],
+    steps: ["2:rejection: rejected", `2:push: ${restored}`] }));
+  await writeFile(join(batch, `${restored}.scan.result.json`), JSON.stringify({ status: "OK", issues: [] }));
+  const log = await openLog(f.dir);
+  await log.append({ event: "publish.pull-request", message: `pull request: ${url}` });
+  await log.append({ event: "publish.gate", workItem: key, message: "gate: rejected" });
+  await log.append({ event: "publish.rejection", workItem: key, message: "repair rejected" });
+  await log.append({ event: "publish.push", workItem: key, message: "Pushed bbbbbbbb" });
+  const crash = () => log.append({ event: "tirion.failed", agent: "writer", workItem: "close:gap-b", message: "sandbox compiler failed" });
+  await crash();
+  if (!later) await crash();
+  await log.append({ event: "publish.gate", workItem: "publish:b.ts:r1", message: "SonarQube passed the pull request" });
+  if (later) await crash();
+  await log.append({ event: "shift.summary", message: "done", data: { gaps: [
+    { key: "gap-a", state: "gave-up", proven: true, published: false }, { key: "gap-b", state: "gave-up" }], rejected: [] } });
+  await log.close();
+  const path = join(f.dir, "log.jsonl");
+  const rows = (await readFile(path, "utf8")).trim().split("\n").map((line, i) => JSON.stringify({ ...JSON.parse(line), time: new Date(i * 60_000).toISOString() }));
+  await writeFile(path, rows.join("\n") + "\n");
+  await report(f.dir, { config, output: f.output });
+  const body = await f.read("pull-request.md");
+  expect(body.includes("sandbox failed again")).toBe(later);
+  expect(body).toMatch(/^\*\*No tests published · .*unattended · SonarQube passed after 1 rejection\.\*\*/);
+  expect(body).toContain("1 gap given up");
+  expect(body).toContain("1 withdrawn");
+  expect(body).toContain("Nightproof withdrew 1 proven test in");
+  expect(body).toContain("Referee rejected Writer’s repair: it did not catch the planted bug.");
+  for (const sha of [head, restored]) expect(body).toContain(`https://github.com/example/fixture/commit/${sha}`);
+  expect(body).not.toMatch(/1 gaps|1 proven tests|still local/);
+});
+
 it("mentions battery use and low stops but never AC-only power", () => {
   const row = { time: new Date().toISOString(), pid: 1, workItem: "night", event: "power.source", message: "Running on AC power.", data: { battery: false } };
   expect(summarize([row])).not.toMatch(/battery|power/i);
   const battery = { ...row, message: "Running on battery, 82% left.", data: { battery: true } };
   expect(summarize([battery, row])).toContain("battery");
   expect(summarize([battery, { ...row, event: "power.low", message: "Battery low (12%)." }])).toContain("12%");
+});
+
+it("shows one three-draft story only for two clean misses followed by a verified catch", async () => {
+  const f = await night(2);
+  const path = join(f.dir, "gaps.json");
+  const gaps = JSON.parse(await readFile(path, "utf8"));
+  const write = async () => {
+    await writeFile(path, JSON.stringify(gaps));
+    await report(f.dir, { config, output: f.output });
+    return f.read("pull-request.md");
+  };
+  for (const gap of gaps) {
+    const [first, last] = gap.evidence;
+    const miss = { ...first, failsOnBug: false, reason: "The new test did not fail with the bug" };
+    gap.evidence = [miss, { ...miss, pass: 2 }, { ...last, pass: 3 }];
+  }
+  const body = await write();
+  expect(body.match(/The test that lied/g)).toHaveLength(1);
+  expect(body.match(/Passed 3\/3 \| Missed \| Rejected/g)).toHaveLength(2);
+  expect(body).toContain("3 | Passed 3/3 | Caught | Accepted");
+  expect(body).toContain("The first two tests passed. That was the problem.");
+  gaps[0].evidence[1].reason = "Type check failed in the new test file";
+  gaps[1].evidence[2].earlierCaught = false;
+  expect(await write()).not.toContain("The test that lied");
+  gaps[1].evidence[2].earlierCaught = true;
+  gaps[1].evidence[0].realRuns = [false];
+  expect(await write()).not.toContain("The test that lied");
 });
 
 it("keeps the report and logs a failed GitHub update", async () => {

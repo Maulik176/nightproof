@@ -9,6 +9,10 @@ import { readOptional, safeWriteFile } from "../files.ts";
 import { findHeartbeatHoles, readLog, type LogEvent, type RunLog } from "../log.ts";
 import { readGaps, type Gap } from "../sonar/gap-report.ts";
 import type { BugResult } from "./referee.ts";
+import { account, writerFailures, type Publication, type Row } from "./handover.ts";
+import { readReplay, type Replay } from "./replay.ts";
+import { failureGroups } from "./failures.ts";
+import { mutationKind } from "./catches.ts";
 
 const number = (n: number) => n.toLocaleString("en-US");
 const plural = (n: number, word: string) => `${number(n)} ${word}${n === 1 ? "" : "s"}`;
@@ -42,7 +46,7 @@ export function bugCounter() {
 }
 
 /** Job boundaries measure work, not elapsed shift time or a retry's eventual outcome. */
-export function timeAccounting(events: LogEvent[]) {
+export function timeAccounting(events: LogEvent[], timeouts?: Set<LogEvent>) {
   const holes = findHeartbeatHoles(events);
   const elapsed = (start: number, end: number) => Math.max(0, end - start - holes.reduce((total, hole) => {
     const began = Date.parse(hole.began);
@@ -62,6 +66,7 @@ export function timeAccounting(events: LogEvent[]) {
         // Older scanners did not distinguish errors from the ten-minute deadline.
         const legacyTimeout = event.message.includes("SonarQube scanner failed or timed out") && ms >= 600_000;
         if (event.message.includes("SonarQube scanner timed out after five minutes") || legacyTimeout) {
+          timeouts?.add(event);
           scannerTimeouts++;
           scannerMs += elapsed(attempt.scanner ?? attempt.start, time);
         }
@@ -73,11 +78,9 @@ export function timeAccounting(events: LogEvent[]) {
   return { shiftMs, workingMs, lostMs, scannerMs, scannerTimeouts };
 }
 
-type Row = Pick<Gap, "key" | "state"> & { proven?: boolean; published?: boolean };
 type Summary = { interim?: boolean; gaps: Row[]; failed?: string[]; rejected?: string[]; files?: string[] };
 type Options = { config?: NightproofConfig; output?: string; publish?: boolean; log?: Pick<RunLog, "append"> };
 const snapshot = (events: LogEvent[]) => events.findLast(e => e.event === "shift.summary")?.data as Summary | undefined;
-const proven = (g: Row) => g.proven ?? g.state === "proven";
 const location = (g: Gap) => `${plain(g.file)}:${g.line}`;
 
 function emptyFiles(events: LogEvent[]) {
@@ -104,14 +107,32 @@ function mainReasons(reasons: string[], limit = 3) {
   for (const reason of reasons) counts.set(reason, (counts.get(reason) ?? 0) + 1);
   return [...counts].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([why, n]) => `${plain(why)} (${n})`).join("; ");
 }
-function cause(e: LogEvent) {
-  if (/plan.*reset/i.test(e.message)) return "plan limit";
-  if (/scanner/i.test(e.message)) return "scanner";
-  if (/offline|connection/i.test(e.message)) return "connection";
-  if (/Breaker/.test(e.message)) return "Breaker";
-  if (/Tirion/.test(e.message)) return "Tirion";
-  if (/whole suite/i.test(e.message)) return "full test suite";
-  return e.workItem.split(":")[0];
+function failureLines(events: LogEvent[], failures: LogEvent[]) {
+  const timeouts = new Set<LogEvent>();
+  timeAccounting(events, timeouts);
+  return failureGroups(events, timeouts, failures).map(({ cause, count, dominant, unknown }) => {
+    const total = cause === "Unknown cause" ? `Unknown cause: ${plural(count, "failed attempt")}` : `${plain(cause)} failed ${plural(count, "time")}`;
+    if (!dominant) return `- ${total}; ${unknown ? "fault unknown" : "no single dominant fault"}.`;
+    const share = dominant.count === count ? "" : `${number(dominant.count)} due to `;
+    return `- ${total}; ${share}${dominant.fault} from ${local(dominant.since)}.`;
+  });
+}
+
+function gateReplay(events: LogEvent[], replay: Replay, url?: string) {
+  const repo = url?.split("/pull/")[0];
+  const revision = (head?: string) => head && repo ? ` [${head.slice(0, 8)}](${repo}/commit/${head})` : "";
+  const lines = ["## SonarQube · the replay"];
+  const { scannerTimeouts, scannerMs } = timeAccounting(events);
+  if (scannerTimeouts) lines.push(`- **Scanner timeouts** cost ${duration(scannerMs)} in scanner stages, including setup. A timeout is not a gate rejection.`);
+  if (!replay.incidents.length) return [...lines, `- No gate rejection recorded. Final gate: ${replay.final?.status ?? "unknown"}.`].join("\n");
+  for (const story of replay.incidents) {
+    const file = story.file ? ` · ${plain(story.file)}` : "";
+    lines.push("", `### ${local(story.time)}${file}`, `- **SonarQube rejected**${revision(story.head)}. ${story.finding ?? ""}`.trimEnd());
+    if (story.repair) lines.push(`- ${story.repair}${revision(story.repairHead)}`);
+    const undo = story.withdrawn ? `Nightproof withdrew ${plural(story.count!, "proven test")} in${revision(story.withdrawn)}. ` : "";
+    lines.push(`- **${undo}${story.result}**${story.repair ? "" : revision(story.repairHead)}`);
+  }
+  return lines.join("\n");
 }
 
 function gateStatus(events: LogEvent[]) {
@@ -124,11 +145,11 @@ function gateStatus(events: LogEvent[]) {
 function timeLines(events: LogEvent[]) {
   if (!events.length) return ["- Unattended time, finished work and lost time: unknown."];
   const t = timeAccounting(events), restarts = events.filter(e => e.event === "resumed").length;
-  const failed = events.filter(e => ["job.wait", "job.failed"].includes(e.event));
   const measured = events.some(e => e.event === "job.started");
-  const lost = t.lostMs ? `Lost ${duration(t.lostMs)} to failed attempts: ${mainReasons(failed.map(cause), 6)}.` : "No time lost to failed attempts.";
-  return [`- Ran unattended for ${duration(t.shiftMs)}, ${local(events[0].time)} to ${local(events.at(-1)!.time)}, ${restarts ? plural(restarts, "restart") : "no restarts"}.`,
-    measured ? `- Finished work: ${duration(t.workingMs)}. ${lost}` : "- Finished work and time lost: unknown."];
+  const lost = t.lostMs ? `Lost ${duration(t.lostMs)} to failed attempts.` : "No time lost to failed attempts.";
+  return [`- Shift: ${local(events[0].time)} to ${local(events.at(-1)!.time)}.`,
+    ...(restarts ? [`- ${plural(restarts, "restart")}.`] : []),
+    ...(measured ? [`- Finished work: ${duration(t.workingMs)}.`, `- ${lost}`] : ["- Finished work and time lost: unknown."])];
 }
 
 function tirionPauses(events: LogEvent[]) {
@@ -146,71 +167,107 @@ function tirionPauses(events: LogEvent[]) {
   return reasons.length ? [`- Tirion paused for ${duration(total)}: ${mainReasons(reasons)}${start !== undefined ? "; still paused at closing" : ""}.`] : [];
 }
 
-function setbacks(events: LogEvent[], summary?: Summary) {
-  const holes = findHeartbeatHoles(events), waits = events.filter(e => e.event === "job.wait");
-  const timing = timeAccounting(events), rejected = summary?.rejected;
+function setbacks(events: LogEvent[], failures: LogEvent[], summary?: Summary, publicView = false) {
+  const holes = findHeartbeatHoles(events), rejected = summary?.rejected;
   const labels: Record<string, string> = {
-    "The new test did not fail with the bug": "passed even with the bug",
+    "The new test did not fail with the bug": "did not catch the planted bug",
     "Test exported behaviour, not source text or process output": "checked source or process output",
     "Type check failed in the new test file": "failed type checking",
+    "Use a single directly named test": "invalid test structure",
   };
-  const reasons = rejected?.map(r => r.replace(/^gap-[\w-]+, pass \d+: /, "")).map(r => labels[r] ?? r);
+  const reasons = rejected?.map(r => r.replace(/^gap-[\w-]+, pass \d+: /, "")).map(r => labels[r] ?? (publicView ? "other Referee rejection" : r));
   const reached = new Set(events.filter(e => e.event === "job.started" && e.workItem.startsWith("hunt:"))
     .map(e => (e.data as { file?: string })?.file));
   const left = summary?.files?.filter(file => !reached.has(file));
-  const state = (name: string) => summary?.gaps.filter(g => g.state === name && !proven(g)).length ?? "unknown";
+  const files = left?.length ? [`- ${plural(left.length, "ranked file")} not reached before closing time.`] : [];
   return [
-    `- ${plural(waits.length, "wait")}${waits.length ? `: ${mainReasons(waits.map(cause), 6)}` : ""}. ${plural(holes.length, "log hole")}${holes.length ? ` (${duration(holes.reduce((n, h) => n + h.durationMs, 0))})` : ""}.`,
+    ...failureLines(events, failures),
+    ...(holes.length ? [`- ${plural(holes.length, "log hole")} (${duration(holes.reduce((n, h) => n + h.durationMs, 0))}).`] : []),
     ...tirionPauses(events),
-    ...(timing.scannerTimeouts ? [`- ${plural(timing.scannerTimeouts, "scanner timeout")}; ${duration(timing.scannerMs)} in scanner stages, including setup.`] : []),
-    `- ${state("gave-up")} gaps given up, ${state("could-not-tell")} inconclusive, ${state("not-reached")} not reached. Files not reached: ${left?.length ?? "unknown"}.`,
-    rejected ? `- ${plural(rejected.length, "weak test")} rejected${reasons?.length ? `: ${mainReasons(reasons)}` : ""}.` : "- Weak tests rejected: unknown.",
+    rejected ? `- ${plural(rejected.length, "test draft")} rejected${reasons?.length ? `: ${mainReasons(reasons, 8)}` : ""}.` : "- Test drafts rejected: unknown.",
+    ...files,
   ];
 }
 
-type Card = { gap: Gap; body: string };
+type Card = { gap: Gap; body: string; status: Publication };
+type Accounting = ReturnType<typeof account>;
+function totals(stats: Accounting) {
+  const { counts: c, proofs, open, totalCarried, publishedCarried } = stats;
+  const state = (name: string) => open.filter(g => g.state === name).length;
+  const split = publishedCarried ? ` (${plural(c.published - publishedCarried, "new gap")} + ${number(publishedCarried)} carried)` : "";
+  const outcomes = [`${number(c.published)} published${split}`, c.withdrawn && `${number(c.withdrawn)} withdrawn`,
+    c.local && `${number(c.local)} still local`, c.unknown && `${plural(c.unknown, "publication")} unknown`].filter(Boolean);
+  const review = state("might-be-a-bug");
+  return [
+    ...(totalCarried ? [`- ${plural(totalCarried, "gap")} carried: ${number(c.earlier)} proven on an earlier night.`] : []),
+    `- **${number(proofs)} proven tonight**: ${outcomes.join(", ")}.`,
+    `- **${number(open.length)} without proof**: ${plural(state("gave-up"), "gap")} given up, ${number(state("could-not-tell"))} inconclusive, ${number(state("not-reached"))} not reached${review ? `, ${number(review)} for review` : ""}.`,
+  ];
+}
+function incident(failures: LogEvent[], replay?: Replay) {
+  const final = replay?.final, last = failures.at(-1)?.time;
+  if (last && final?.status === "passed" && failures[0].time < final.time && final.time < last) {
+    return ["", `**The PR passed at ${local(final.time)}. The Writer’s sandbox failed again at ${local(last)}.**`];
+  }
+  return [];
+}
 function review(row: Row, gaps: Gap[]) {
   const gap = gaps.find(g => g.key === row.key);
   const evidence = gap?.evidence?.find(e => e.verdict === "might-be-a-bug");
   return gap ? `${location(gap)} — ${plain(evidence?.reason ?? gap.userSees)} (source: “${plain(evidence?.output)}”)` : plain(row.key);
 }
-function screen(events: LogEvent[], config?: NightproofConfig, gaps: Gap[] = [], cards: Card[] = []) {
-  const summary = snapshot(events), closed = summary?.gaps.filter(proven);
-  const published = closed?.filter(g => g.published).length;
-  const unknown = closed?.filter(g => g.published === undefined).length;
-  const pending = closed?.filter(g => g.published === false).length;
-  const extra = [pending && `${pending} still local`, unknown && `${plural(unknown, "publication")} unknown`].filter(Boolean);
+type Context = { config?: NightproofConfig; gaps: Gap[]; stats: Accounting; replay?: Replay; failures: LogEvent[] };
+function delivery({ stats, gaps }: Context) {
+  const count = stats.counts.published;
+  if (!count) return stats.counts.unknown ? "No publication confirmed" : "No tests published";
+  const published = gaps.filter(g => stats.status.get(g.key) === "published");
+  const files = new Set(published.map(g => g.evidence?.findLast(e => e.verdict === "CLOSED")?.testFile));
+  const across = published.length === count && !files.has(undefined) ? ` across ${plural(files.size, "test file")}` : "";
+  return `${plural(count, "test")} published${across}`;
+}
+function headline(events: LogEvent[], context: Context, summary?: Summary) {
+  const status = context.replay?.final?.status ?? gateStatus(events);
+  const rejections = context.replay?.incidents.length ?? events.filter(e => e.event === "publish.gate" && e.message.includes("rejected")).length;
+  const history = status === "passed" && rejections ? ` after ${plural(rejections, "rejection")}` : "";
+  const gate = status === "unknown" ? "SonarQube gate unknown" : `SonarQube ${status}${history}`;
+  const shift = timeAccounting(events).shiftMs;
+  const parts = [summary ? delivery(context) : "Publication unknown", shift > 0 && `${duration(shift)} unattended`, gate];
+  return `**${parts.filter(Boolean).join(" · ")}.**`;
+}
+function screen(events: LogEvent[], context: Context, publicView = false) {
+  const { config, gaps, stats, replay, failures } = context;
+  const summary = snapshot(events);
   const pr = pullRequest(events, config?.target.repository), empty = emptyFiles(events);
   const display = (events.findLast(e => e.event === "publish.pull-request")?.data as { display?: unknown })?.display;
   let publication = "- No pull request recorded. The report is local only.";
-  if (pr) publication = `- Review [pull request #${pr.id}](${pr.url}).`;
+  if (pr) publication = `Review [changes in #${pr.id}](${pr.url}/files) · [Commits](${pr.url}/commits)`;
   else if (typeof display === "string") publication = `- ${plain(display)}.`;
   const bugs = summary?.gaps.filter(g => g.state === "might-be-a-bug") ?? [];
   const count = bugCounter(); events.forEach(count);
   const counted = events.some(e => e.event === "bug.checked" || e.event === "bug.resumed") || summary?.files !== undefined;
   const skips = [...(config?.tests.skippedProjects ?? []).map(p => p.name), ...config?.tests.excludedFiles ?? []];
-  const catches = cards.slice(0, 3).map(({ gap }) => {
-    const sentence = gap.userSees.split(/(?<=[.!?])\s/)[0];
-    return `- ${plain(sentence)}${/[.!?]$/.test(sentence) ? "" : "."} — ${location(gap)}`;
-  });
+  const reviewItem = (g: Row) => {
+    const gap = gaps.find(item => item.key === g.key);
+    return publicView && gap ? location(gap) : review(g, gaps);
+  };
   const low = events.findLast(e => e.event === "power.low");
   const battery = events.some(e => e.event === "power.source" && (e.data as { battery?: boolean })?.battery);
   const power = low ? plain(low.message.split(".")[0]) + "." : "Ran on battery for part or all of the shift.";
-  return [summary?.interim ? "## Needs you · Interim report" : "## Needs you",
+  return [headline(events, context, summary), "", ...(summary?.interim ? ["## Needs you · Interim report"] : []),
     publication,
-    ...(bugs.length ? [`- Might be a real bug: ${bugs.map(g => review(g, gaps)).join("; ")}`] : []),
+    ...(bugs.length ? [`- Might be a real bug: ${bugs.map(reviewItem).join("; ")}`] : []),
     ...(empty.length ? [`- Needs a person: Breaker returned no usable bugs for ${empty.map(plain).join(", ")}.`] : []),
     "", "## The night", ...timeLines(events),
     `- ${counted ? count() : "Bug counts unknown"}${skips.length && counted ? " by the tests that ran" : ""}.`,
-    `- Tests: ${closed?.length ?? "unknown"} proven, ${published ?? "unknown"} published${extra.length ? ` (${extra.join(", ")})` : ""}. SonarQube gate ${gateStatus(events)}.`,
-    "", "## Best catches", ...(catches.length ? catches : ["- No proven catch with recorded details."]),
-    "", "## What went wrong", ...setbacks(events, summary),
-    ...(battery || low ? [`- ${power}`] : []),
-    ...(skips.length ? [`- Not run: ${skips.map(plain).join(", ")}.`] : []), ""].join("\n");
+    ...(summary ? totals(stats) : ["- Proof and publication counts unknown."]),
+    "", "## What went wrong", ...setbacks(events, failures, summary, publicView),
+    ...(low || (battery && !publicView) ? [`- ${power}`] : []),
+    ...(skips.length ? [`- Not run: ${skips.map(plain).join(", ")}.`] : []), ...incident(failures, replay), ""].join("\n");
 }
 
 export function summarize(events: LogEvent[]) {
-  return screen(events) + "\n" + (snapshot(events)?.failed ?? []).map(plain).join("\n");
+  const stats = account(snapshot(events)?.gaps ?? [], [], events);
+  return screen(events, { stats, gaps: [], failures: [] }) + "\n" + (snapshot(events)?.failed ?? []).map(plain).join("\n");
 }
 
 function timeline(events: LogEvent[]) {
@@ -230,7 +287,11 @@ function timeline(events: LogEvent[]) {
 }
 
 type Trace = Record<string, { model?: string; answer?: { reason?: string }; receipt?: unknown }>;
-async function makeCard(dir: string, output: string, gap: Gap, row: Row, events: LogEvent[]): Promise<Card> {
+const publicationLabels: Record<Publication, string> = {
+  published: "Published tonight.", earlier: "Published on an earlier night.", withdrawn: "Withdrawn.",
+  local: "Still local.", unknown: "Publication unknown.",
+};
+async function makeCard(dir: string, output: string, gap: Gap, status: Publication, events: LogEvent[]): Promise<Card> {
   const name = `${gap.key}.json`, source = join(dir, "traces", name);
   const trace: Trace = JSON.parse(await readOptional(source) ?? "{}");
   const attempts = gap.evidence ?? [], proof = attempts.findLast(e => e.verdict === "CLOSED");
@@ -243,46 +304,126 @@ async function makeCard(dir: string, output: string, gap: Gap, row: Row, events:
   const json = JSON.stringify({ ...trace, attempts, handoffs }, (_, value) => typeof value === "string" ? errorDetails(value).message : value, 2);
   await safeWriteFile(join(output, "traces", name), json);
   const verified = proof?.realRuns?.length && proof.realRuns.every(Boolean) && proof.failsOnBug && proof.earlierCaught;
-  const result = verified ? `${proof.realRuns.length} passes on real code, fails with the bug, earlier gaps still caught` : "details unknown";
-  return { gap, body: [
+  const result = verified ? `${proof.realRuns.length === 1 ? "1 pass" : `${proof.realRuns.length} passes`} on real code, fails with the bug, earlier gaps still caught` : "details unknown";
+  return { gap, status, body: [
     `#### ${location(gap)} · ${plain(gap.key)} · SonarQube: ${plain(gap.sonarIssue ?? undefined)}`,
     `- **Bug:** ${plain(gap.userSees)}`,
     `- **Test:** ${plain(proof?.title)} · ${plain(proof?.testFile)}`,
     `- **Why this test:** ${plain(writer?.answer?.reason ?? proof?.reason)}`,
-    `- **Proof:** ${result}. ${row.published ? "Published after the gate passed." : "Publication not confirmed."}`,
+    `- **Proof:** ${result}. ${publicationLabels[status]}`,
     `- **Trail:** ${trail.join("; ") || "unknown"}. Local trace: traces/${name}`, "",
   ].join("\n") };
 }
 
-async function proofCards(dir: string, output: string, events: LogEvent[], gaps: Gap[], sensitive: string[]) {
-  const rows = new Map(snapshot(events)?.gaps.filter(proven).map(row => [row.key, row]));
+function sensitiveFile(file: string, sensitive: string[]) {
+  return Number(sensitive.some(p => file === p || file.startsWith(`${p.replace(/\/$/, "")}/`)));
+}
+async function proofCards(dir: string, output: string, events: LogEvent[], { gaps, config, stats }: Context) {
+  const sensitive = config?.report?.sensitive ?? [];
+  const rows = stats.status;
   const rank = JSON.parse(await readOptional(join(dir, "rank.json")) ?? "{}") as { files?: {file: string; score: number}[] };
   const scores = new Map(rank.files?.map(r => [r.file, r.score]));
-  const priority = (file: string) => Number(sensitive.some(p => file === p || file.startsWith(`${p.replace(/\/$/, "")}/`)));
+  const priority = (file: string) => sensitiveFile(file, sensitive);
   const selected = gaps.filter(g => rows.has(g.key) && /^gap-[\w-]+$/.test(g.key));
   selected.sort((a, b) => priority(b.file) - priority(a.file) || (scores.get(b.file) ?? -1) - (scores.get(a.file) ?? -1)
     || a.file.localeCompare(b.file) || a.line - b.line);
   if (selected.length) await mkdir(join(output, "traces"), { recursive: true });
   const cards: Card[] = [];
   for (const gap of selected) cards.push(await makeCard(dir, output, gap, rows.get(gap.key)!, events));
-  return cards;
+  const files = rank.files?.map(r => r.file) ?? snapshot(events)?.files ?? [];
+  return { cards, order: new Map(files.map((file, index) => [file, index])) };
 }
 
 const fold = (title: string, body: string) => `\n<details>\n<summary>${title}</summary>\n\n${body}\n\n</details>\n`;
-function render(first: string, cards: Card[], history: string, limit = Infinity) {
-  const title = "Proven tests by file";
-  const hours = fold("The night hour by hour · local time", history);
-  const footer = hours.length + first.length < limit - 500 ? hours : "\nFull timeline only in report.md.\n";
-  const budget = limit - first.length - footer.length - fold(title, "").length - 100;
-  let body = "", kept = 0, file = "";
+function fullReport(first: string, cards: Card[], history: string) {
+  let body = "", file = "";
   for (const card of cards) {
-    const heading = file === card.gap.file ? "" : `### ${plain(card.gap.file)}\n\n`;
-    const next = `${heading}${card.body}\n`;
-    if (body.length + next.length > budget) break;
-    body += next; file = card.gap.file; kept++;
+    if (file !== card.gap.file) body += `### ${plain(card.gap.file)}\n\n`;
+    body += `${card.body}\n`;
+    file = card.gap.file;
   }
-  const omitted = cards.length - kept;
-  return first + (omitted ? `\n${omitted} cards only in report.md.\n` : "") + (kept ? fold(title, body) : "") + footer;
+  return first + (body ? fold("Proven tests by file", body) : "") + fold("The night hour by hour · local time", history);
+}
+
+function draftStory(cards: Card[]) {
+  for (const { gap, status } of cards) {
+    const drafts = gap.evidence ?? [];
+    if (status !== "published" || drafts.length !== 3) continue;
+    if (!drafts.every((d, i) => d.pass === i + 1 && d.realRuns?.length === 3 && d.realRuns.every(Boolean))) continue;
+    const misses = drafts.slice(0, 2).every(d => d.verdict === "REJECTED" && d.failsOnBug === false && d.reason === "The new test did not fail with the bug");
+    const last = drafts[2];
+    if (!misses || last.verdict !== "CLOSED" || !last.failsOnBug || !last.earlierCaught) continue;
+    return ["## The test that lied", "", location(gap), "",
+      "| Writer’s draft | Original code | Planted bug | Referee |", "|---|---|---|---|",
+      ...drafts.map(d => `| ${d.pass} | Passed ${d.realRuns.length}/3 | ${d.failsOnBug ? "Caught" : "Missed"} | ${d.verdict === "CLOSED" ? "Accepted" : "Rejected"} |`),
+      "", "**The first two tests passed. That was the problem.**"].join("\n");
+  }
+  return "";
+}
+
+function bestCatches(cards: Card[], order: Map<string, number>, sensitive: string[] = []) {
+  const lines = ["## Best catches"];
+  const files = new Set<string>();
+  const diff = (value: string, sign: string) => errorDetails(value).message.split(/\r\n?|\n/).map(line => `${sign} ${line}`).join("\n");
+  const candidates = cards.flatMap(({ gap, status }) => {
+    if (status !== "published" || !gap.original || !gap.replacement) return [];
+    const change = `${diff(gap.original, "-")}\n${diff(gap.replacement, "+")}`;
+    if (change.length > 1200) return [];
+    const kind = mutationKind(gap);
+    if (kind === "cosmetic") return [];
+    return [{ gap, change, sensitive: sensitiveFile(gap.file, sensitive), preferred: Number(kind === "behavior") }];
+  });
+  // Saved order includes changed-file priority, which sorting by raw score alone would lose.
+  const rank = (gap: Gap) => order.get(gap.file) ?? order.size;
+  candidates.sort((a, b) => b.sensitive - a.sensitive || b.preferred - a.preferred || rank(a.gap) - rank(b.gap)
+    || a.gap.file.localeCompare(b.gap.file, "en") || a.gap.line - b.gap.line || a.gap.key.localeCompare(b.gap.key, "en"));
+  for (const { gap, change } of candidates) {
+    if (files.has(gap.file)) continue;
+    const sentence = gap.userSees.split(/(?<=[.!?])\s/)[0];
+    files.add(gap.file);
+    lines.push("", `**${location(gap)}** · Breaker’s description: ${plain(sentence)}`, "", "```diff", change, "```");
+    if (files.size === 3) break;
+  }
+  if (!files.size) lines.push("No published catch qualified for a highlight.");
+  return lines.join("\n");
+}
+
+function proofIndex(cards: Card[], replay: Replay, url: string) {
+  const groups = new Map<string, Gap[]>();
+  for (const { gap, status } of cards) {
+    if (status !== "published") continue;
+    const id = `${gap.file}:${replay.revisions.get(gap.key) ?? ""}`;
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id)!.push(gap);
+  }
+  return [...groups.values()].map(group => {
+    const gap = group[0], head = replay.revisions.get(gap.key);
+    const path = gap.evidence?.findLast(e => e.verdict === "CLOSED")?.testFile;
+    const safe = path && !path.startsWith("/") && !path.split("/").includes("..");
+    const repo = url.split("/pull/")[0];
+    const link = head && safe ? `[${plain(gap.file)}](${repo}/blob/${head}/${path.split("/").map(encodeURIComponent).join("/")})` : plain(gap.file);
+    return `| ${link} | ${group.length} | ${group.map(g => g.line).join(", ")} |`;
+  });
+}
+
+// Budget whole sections and index rows; never splice a Markdown link, fence or disclosure.
+function preview(first: string, sections: string[], rows: string[]) {
+  const budget = 15_000;
+  let body = first.split("\n").map(line => line.length > 1200 ? `${line.slice(0, 1200)}…` : line).join("\n");
+  for (const part of sections) {
+    if (body.length + part.length < budget - 200) body += `\n${part}\n`;
+    else body += "\nAdditional evidence omitted for length.\n";
+  }
+  if (!rows.length) return body;
+  let table = "| Source → regression tests | Proofs | Source lines |\n|---|---:|---|";
+  let kept = 0;
+  for (const row of rows) {
+    if (body.length + table.length + row.length > budget - 200) break;
+    table += `\n${row}`;
+    kept++;
+  }
+  const more = kept < rows.length ? ` · ${plural(rows.length - kept, "row")} omitted` : "";
+  return body + fold(`Published tests by source file${more}`, table);
 }
 
 const agent: AgentSpec = { id: "reporter", name: "Reporter", model: "plain-code", tools: [], instructions: "Count the night log." };
@@ -295,11 +436,15 @@ export async function report(nightDir: string, options: Options = {}) {
   const gaps = await readGaps(nightDir), repo = config?.target.repository;
   const pr = pullRequest(events, repo);
   await mkdir(output, { recursive: true });
-  const cards = await proofCards(nightDir, output, events, gaps, config?.report?.sensitive ?? []);
-  const first = screen(events, config, gaps, cards);
+  const replay = await readReplay(nightDir, events, pr?.url);
+  const stats = account(snapshot(events)?.gaps ?? [], gaps, events, replay);
+  const context = { config, gaps, stats, replay, failures: await writerFailures(nightDir, events) };
+  const { cards, order } = await proofCards(nightDir, output, events, context);
+  const sections = [gateReplay(events, replay, pr?.url), draftStory(cards), bestCatches(cards, order, config?.report?.sensitive)].filter(Boolean);
+  const first = [screen(events, context), ...sections, ""].join("\n\n");
   const history = [timeline(events), ...warnings.map(w => plain(w.message)), ...(snapshot(events)?.failed ?? []).map(plain)].join("\n");
   const providers = new ProviderRegistry().register({ id: agent.model, supports: ["text"], async generate() {
-    return { content: render(first, cards, history) };
+    return { content: fullReport(first, cards, history) };
   } });
   const run = await new OmegaRuntime({ providers }).run(agent, { input: "Report" });
   if (typeof run.content !== "string") throw new Error("Reporter did not produce text.");
@@ -311,8 +456,7 @@ export async function report(nightDir: string, options: Options = {}) {
     await log?.append({ event: "report.local", message });
     return message;
   }
-  const preview = first.split("\n").map(line => line.length > 2000 ? `${line.slice(0, 2000)}… See report.md.` : line).join("\n");
-  await safeWriteFile(body, render(preview, cards, history, 60_000));
+  await safeWriteFile(body, preview(screen(events, context, true), sections, proofIndex(cards, replay, pr.url!)));
   if (!options.publish) return saved;
   try {
     await promisify(execFile)("gh", ["pr", "edit", pr.id, "--body-file", body, "--repo", repo], { timeout: 120_000, killSignal: "SIGKILL" });
