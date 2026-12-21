@@ -32,7 +32,7 @@ async function processIdentity(pid: number): Promise<Identity | undefined> {
     return { pid, pgid: Number(fields[2]), startTime: `${boot}:${fields[19]}` };
   }
   if (process.platform !== "darwin") throw new Error("Unsupported scanner process inventory platform.");
-  const { stdout } = await execute("ps", ["-p", String(pid), "-o", "stat=,pgid=,lstart="], {
+  const { stdout } = await execute("/bin/ps", ["-p", String(pid), "-o", "stat=,pgid=,lstart="], {
     timeout: 5000, env: cleanEnvironment({ LC_ALL: "C" }),
   }).catch(error => { if (error.code === 1) return { stdout: "" }; throw error; });
   const [state, group, ...start] = stdout.trim().split(/\s+/);
@@ -59,7 +59,7 @@ function killGroup(pid: number) {
     if ((error as NodeJS.ErrnoException).code === "ESRCH") return;
     // A second shutdown stop can race with the last member's exit. macOS may
     // return EPERM for that zombie-only group; don't strand its receipt.
-    if ((error as NodeJS.ErrnoException).code === "EPERM" && !liveGroup(execFileSync("ps", ["-A", "-o", "pgid=,stat="], {
+    if ((error as NodeJS.ErrnoException).code === "EPERM" && !liveGroup(execFileSync("/bin/ps", ["-A", "-o", "pgid=,stat="], {
       encoding: "utf8", timeout: 5000, maxBuffer: 8 * 1024 * 1024,
     }), pid)) return;
     throw error;
@@ -68,7 +68,7 @@ function killGroup(pid: number) {
 async function waitForGroup(pid: number) {
   const deadline = performance.now() + 5000;
   for (;;) {
-    const { stdout } = await execute("ps", ["-A", "-o", "pgid=,stat="], { timeout: 5000, maxBuffer: 8 * 1024 * 1024 });
+    const { stdout } = await execute("/bin/ps", ["-A", "-o", "pgid=,stat="], { timeout: 5000, maxBuffer: 8 * 1024 * 1024 });
     if (!liveGroup(stdout, pid)) return;
     if (performance.now() >= deadline) throw new Error("Scanner process group did not stop; retaining its identity.");
     await sleep(20);
