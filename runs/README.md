@@ -2,6 +2,8 @@
 
 The night folders preserve the supplied artifacts byte for byte. The readable logs use IST (UTC+05:30); the JSON journals use UTC. Reports can be regenerated from saved evidence. The [interruption test](plug-test-100.log) is a separate offline run.
 
+The clock tables below show **IST (UTC+05:30), including dates**. External UTC timestamps were converted without rounding seconds. Each external row shows the earliest and latest available record inside that shift’s exact journal interval, not a claim that another service observed its start and end. SonarQube times are the target’s default-branch (`main`) analysis `date` from `api/project_analyses/search`, not PR gate completion times. Git commit dates are supplied by Git clients; they are not independent server clocks. GitHub `PushEvent.created_at` is a separate server record. Records were checked on December 21, 2026; event retention can change.
+
 ## Night 1: hono
 
 **Ran unattended for 8 h 41 min (the rule is 6 hours).** It started on Dec 19, 2026 at 23:54 and finished on Dec 20 at 08:36 (IST), in one process with no restart. [log.jsonl](2026-12-19/log.jsonl) has a heartbeat every minute, with none missing.
@@ -19,6 +21,17 @@ The night folders preserve the supplied artifacts byte for byte. The readable lo
 | [report.md](2026-12-19/report.md) | The morning report as it was written that morning |
 | [gaps.json](2026-12-19/gaps.json) | Every gap, its state and its proof |
 | [rank.json](2026-12-19/rank.json) | The file order, from SonarQube's measures |
+
+### Checked by other clocks
+
+| Clock | Earliest available time (IST) | Latest available time (IST) |
+|---|---|---|
+| `night.log` boundary lines | [Dec 19, 23:54 · `Started the night shift.`](2026-12-19/night.log#L1) | [Dec 20, 08:36 · `Finished report.`](2026-12-19/night.log#L3071) |
+| SonarQube target analyses (`date`) | [Dec 20, 00:10:31](https://sonarcloud.io/api/project_analyses/search?project=Maulik176_nightproof-hono&from=2026-12-19&to=2026-12-20&ps=100) | [Dec 20, 08:20:51](https://sonarcloud.io/api/project_analyses/search?project=Maulik176_nightproof-hono&from=2026-12-19&to=2026-12-20&ps=100) |
+| Git commits on [PR #6](https://github.com/Maulik176/nightproof-hono/pull/6) (`committer.date`) | [Dec 20, 00:13:20 · `7b2914a`](https://api.github.com/repos/Maulik176/nightproof-hono/commits/7b2914ae8560f890462021e2f2f7b38f3618e10a) | [Dec 20, 08:23:19 · `2de9555`](https://api.github.com/repos/Maulik176/nightproof-hono/commits/2de95554c810d29099f502f991aa09f759bb932d) |
+| Retained GitHub pushes to `nightproof/2026-12-19` (`created_at`) | [Dec 20, 00:37:26 · event `30801334970`](https://api.github.com/repos/Maulik176/nightproof-hono/events?per_page=100&page=1) | [Dec 20, 08:23:23 · event `30843298313`](https://api.github.com/repos/Maulik176/nightproof-hono/events?per_page=100&page=1) |
+
+GitHub returned `pushedDate: null` for every PR commit. Its retained event pages contain pushes for this branch, but no push record for the opening commit `7b2914a`; 00:37:26 is the earliest **available** push, not an estimated initial push. The SonarQube endpoint also returns analyses outside the shift; those are excluded here. For the rows above, look for analysis keys `6eeb3516-664a-46e1-aa93-ceadbdb3cd0d` and `42284d0d-7127-4c18-8e17-cfdfe68b6133`.
 
 ### What went wrong
 
@@ -44,6 +57,17 @@ The night folders preserve the supplied artifacts byte for byte. The readable lo
 | [report.md](2026-12-21-vue/report.md) | Full proof cards and timeline; trace paths refer to the run machine |
 | [pull-request.md](2026-12-21-vue/pull-request.md) | Short handover with links to the rejected changes, reverts and tests |
 | [gaps.json](2026-12-21-vue/gaps.json) | Mutations, attempts, proof results and SonarQube issue keys |
+
+### Checked by other clocks
+
+| Clock | Earliest available time (IST) | Latest available time (IST) |
+|---|---|---|
+| `night.log` boundary lines | [Dec 21, 00:16 · `Started the night shift.`](2026-12-21-vue/night.log#L1) | [Dec 21, 08:31 · `Finished report.`](2026-12-21-vue/night.log#L2163) |
+| SonarQube target analyses (`date`) | [Dec 21, 00:22:14](https://sonarcloud.io/api/project_analyses/search?project=Maulik176_nightproof-vue&from=2026-12-20&to=2026-12-21&ps=100) | [Dec 21, 08:25:02](https://sonarcloud.io/api/project_analyses/search?project=Maulik176_nightproof-vue&from=2026-12-20&to=2026-12-21&ps=100) |
+| Git commits on [PR #4](https://github.com/Maulik176/nightproof-vue/pull/4) (`committer.date`) | [Dec 21, 00:25:32 · `ecc752b`](https://api.github.com/repos/Maulik176/nightproof-vue/commits/ecc752b927da2fd742a13a2f3e0b7cf61cfdbefd) | [Dec 21, 08:23:57 · `7eca33e`](https://api.github.com/repos/Maulik176/nightproof-vue/commits/7eca33e0c956fcbbd129bf9660d4ccbbe96ea9f9) |
+| GitHub push time for `nightproof/2026-12-21-vue` | [Not available in retained events](https://api.github.com/repos/Maulik176/nightproof-vue/events?per_page=100) | [Not available in retained events](https://api.github.com/repos/Maulik176/nightproof-vue/events?per_page=100) |
+
+GitHub returned `pushedDate: null` for every PR commit and no matching `PushEvent` in the retained repository events. Commit times are **not** substituted for the missing push times. The SonarQube endpoint includes pre-shift analyses; those are excluded here. The analysis keys for the two times shown are `8ca44842-3241-4def-8aa0-0a8d7032b192` and `2fa0be38-5311-400c-a1f2-8af1ad2368dd`.
 
 ### What went wrong
 
