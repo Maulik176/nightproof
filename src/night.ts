@@ -101,10 +101,9 @@ export async function sweepTemps(dir: string) {
 }
 
 export interface Plan { files: string[]; rounds: number; end: number; carried: string[]; folder: string; projectKey: string }
-export async function prepareNight(config: NightproofConfig, dir: string, until: string, selected: string[] | undefined, log: HuntLog): Promise<Plan> {
-  const path = join(dir, "shift.json"), saved = await readOptional(path);
-  if (saved) return JSON.parse(saved);
-  const end = nextClosing(until), folder = config.target.folder, projectKey = config.sonarqube.projectKey;
+/** Preserve the same open gaps before either a new shift or a standalone main scan. */
+export async function carryGaps(config: NightproofConfig, dir: string) {
+  const folder = config.target.folder, projectKey = config.sonarqube.projectKey;
   const git = async (...args: string[]) => (await exec("git", ["-C", folder, ...args], { maxBuffer: 32 * 1024 * 1024, timeout: 120_000, killSignal: "SIGKILL" })).stdout;
   const history = [];
   for (const e of await readdir(dirname(dir), { withFileTypes: true })) {
@@ -143,6 +142,15 @@ export async function prepareNight(config: NightproofConfig, dir: string, until:
     }
   }
   await saveGaps(dir, [...gaps.values()]);
+  return { gaps, history };
+}
+
+export async function prepareNight(config: NightproofConfig, dir: string, until: string, selected: string[] | undefined, log: HuntLog): Promise<Plan> {
+  const path = join(dir, "shift.json"), saved = await readOptional(path);
+  if (saved) return JSON.parse(saved);
+  const end = nextClosing(until), folder = config.target.folder, projectKey = config.sonarqube.projectKey;
+  const { gaps, history } = await carryGaps(config, dir);
+  const git = async (...args: string[]) => (await exec("git", ["-C", folder, ...args], { maxBuffer: 32 * 1024 * 1024, timeout: 120_000, killSignal: "SIGKILL" })).stdout;
   let files: string[] | undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
     try { files = (await rankFiles(config, dir)).map(r => r.file); break; }

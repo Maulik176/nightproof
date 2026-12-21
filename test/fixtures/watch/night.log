@@ -1,0 +1,15 @@
+20:00  system  Started the night shift.
+20:00  system  Kept gap-old from an earlier night.
+20:00  system  Earlier bug result
+20:00  system  Starting hunt for price.js.
+20:00  breaker  Breaker gave Referee 3 bugs in price.js
+20:00  referee  price.js: caught a
+20:00  referee  price.js: missed b
+20:00  system  Resumed b
+20:00  system  Unusable c
+20:00  system  Finished hunt for price.js.
+20:00  writer  Tirion failed
+20:00  system  Scanner failed
+20:00  system  SonarQube passed the pull request
+20:00  system  Starting close for price.js.
+20:00  writer  writer to referee for price.js: test ready

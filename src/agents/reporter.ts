@@ -19,7 +19,7 @@ const plural = (n: number, word: string) => `${number(n)} ${word}${n === 1 ? "" 
 function duration(ms: number) {
   const minutes = Math.floor(ms / 60_000);
   if (!minutes && ms) return "under a minute";
-  return `${minutes >= 60 ? `${Math.floor(minutes / 60)} h ` : ""}${minutes % 60} min`;
+  return [minutes >= 60 && `${Math.floor(minutes / 60)} h`, minutes % 60 && `${minutes % 60} min`].filter(Boolean).join(" ") || "no time";
 }
 const local = (time: string) => new Date(time).toTimeString().slice(0, 5);
 // Keep untrusted prose on one line and out of GitHub's markup and mention parsers.
@@ -29,7 +29,7 @@ function plain(value?: string) {
 }
 
 /** Share the same replay rules between the live display and the morning report. */
-export function bugCounter() {
+export function bugTally() {
   const seen = new Set<string>();
   let caught = 0, missed = 0;
   return (event?: LogEvent) => {
@@ -41,7 +41,15 @@ export function bugCounter() {
         if (result.state === "caught") caught++; else missed++;
       }
     }
-    return `${number(caught + missed)} planted, ${number(caught)} caught, ${number(missed)} missed`;
+    return { planted: caught + missed, caught, missed };
+  };
+}
+
+export function bugCounter(omitZero = false) {
+  const tally = bugTally();
+  return (event?: LogEvent) => {
+    const counts = tally(event);
+    return Object.entries(counts).filter(([, count]) => !omitZero || count).map(([label, count]) => `${number(count)} ${label}`).join(", ") || "No bugs planted";
   };
 }
 
@@ -149,7 +157,7 @@ function timeLines(events: LogEvent[]) {
   const lost = t.lostMs ? `Lost ${duration(t.lostMs)} to failed attempts.` : "No time lost to failed attempts.";
   return [`- Shift: ${local(events[0].time)} to ${local(events.at(-1)!.time)}.`,
     ...(restarts ? [`- ${plural(restarts, "restart")}.`] : []),
-    ...(measured ? [`- Finished work: ${duration(t.workingMs)}.`, `- ${lost}`] : ["- Finished work and time lost: unknown."])];
+    ...(measured ? [t.workingMs ? `- Finished work: ${duration(t.workingMs)}.` : "- No completed work recorded.", `- ${lost}`] : ["- Finished work and time lost: unknown."])];
 }
 
 function tirionPauses(events: LogEvent[]) {
@@ -184,7 +192,7 @@ function setbacks(events: LogEvent[], failures: LogEvent[], summary?: Summary, p
     ...failureLines(events, failures),
     ...(holes.length ? [`- ${plural(holes.length, "log hole")} (${duration(holes.reduce((n, h) => n + h.durationMs, 0))}).`] : []),
     ...tirionPauses(events),
-    rejected ? `- ${plural(rejected.length, "test draft")} rejected${reasons?.length ? `: ${mainReasons(reasons, 8)}` : ""}.` : "- Test drafts rejected: unknown.",
+    ...(rejected ? rejected.length ? [`- ${plural(rejected.length, "test draft")} rejected: ${mainReasons(reasons!, 8)}.`] : [] : ["- Test drafts rejected: unknown."]),
     ...files,
   ];
 }
@@ -194,14 +202,19 @@ type Accounting = ReturnType<typeof account>;
 function totals(stats: Accounting) {
   const { counts: c, proofs, open, totalCarried, publishedCarried } = stats;
   const state = (name: string) => open.filter(g => g.state === name).length;
-  const split = publishedCarried ? ` (${plural(c.published - publishedCarried, "new gap")} + ${number(publishedCarried)} carried)` : "";
-  const outcomes = [`${number(c.published)} published${split}`, c.withdrawn && `${number(c.withdrawn)} withdrawn`,
+  const split = publishedCarried ? ` (${[c.published > publishedCarried && plural(c.published - publishedCarried, "new gap"), `${number(publishedCarried)} carried`].filter(Boolean).join(" + ")})` : "";
+  const outcomes = [c.published && `${number(c.published)} published${split}`, c.withdrawn && `${number(c.withdrawn)} withdrawn`,
     c.local && `${number(c.local)} still local`, c.unknown && `${plural(c.unknown, "publication")} unknown`].filter(Boolean);
   const review = state("might-be-a-bug");
   return [
-    ...(totalCarried ? [`- ${plural(totalCarried, "gap")} carried: ${number(c.earlier)} proven on an earlier night.`] : []),
-    `- **${number(proofs)} proven tonight**: ${outcomes.join(", ")}.`,
-    `- **${number(open.length)} without proof**: ${plural(state("gave-up"), "gap")} given up, ${number(state("could-not-tell"))} inconclusive, ${number(state("not-reached"))} not reached${review ? `, ${number(review)} for review` : ""}.`,
+    ...(totalCarried ? [`- ${plural(totalCarried, "gap")} carried${c.earlier ? `: ${number(c.earlier)} proven on an earlier night` : ""}.`] : []),
+    ...(proofs ? [`- **${number(proofs)} proven tonight**: ${outcomes.join(", ")}.`] : []),
+    ...(open.length ? [`- **${number(open.length)} without proof**: ${[
+      state("gave-up") && `${plural(state("gave-up"), "gap")} given up`,
+      state("could-not-tell") && `${number(state("could-not-tell"))} inconclusive`,
+      state("not-reached") && `${number(state("not-reached"))} not reached`,
+      review && `${number(review)} for review`,
+    ].filter(Boolean).join(", ")}.`] : []),
   ];
 }
 function incident(failures: LogEvent[], replay?: Replay) {
@@ -243,7 +256,7 @@ function screen(events: LogEvent[], context: Context, publicView = false) {
   if (pr) publication = `Review [changes in #${pr.id}](${pr.url}/files) · [Commits](${pr.url}/commits)`;
   else if (typeof display === "string") publication = `- ${plain(display)}.`;
   const bugs = summary?.gaps.filter(g => g.state === "might-be-a-bug") ?? [];
-  const count = bugCounter(); events.forEach(count);
+  const count = bugCounter(true); events.forEach(count);
   const counted = events.some(e => e.event === "bug.checked" || e.event === "bug.resumed") || summary?.files !== undefined;
   const skips = [...(config?.tests.skippedProjects ?? []).map(p => p.name), ...config?.tests.excludedFiles ?? []];
   const reviewItem = (g: Row) => {
@@ -281,7 +294,7 @@ function timeline(events: LogEvent[]) {
   return [...hours].map(([hour, rows]) => {
     const jobs = rows.filter(e => e.event === "job.done").map(e => e.workItem.split(":")[0]);
     const setbacks = rows.filter(e => ["resumed", "job.wait", "job.failed", "test.discarded"].includes(e.event));
-    return `- **${hour}** · ${plural(jobs.length, "job")} finished${jobs.length ? `: ${mainReasons(jobs, 5)}` : ""}` +
+    return `- **${hour}** · ${jobs.length ? `${plural(jobs.length, "job")} finished: ${mainReasons(jobs, 5)}` : "No jobs finished"}` +
       setbacks.map(e => `\n  - ${local(e.time)} ${plain(e.message)}`).join("");
   }).join("\n");
 }

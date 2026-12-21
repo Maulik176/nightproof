@@ -7,6 +7,7 @@ A green suite still leaves a question: if someone broke this line tomorrow, woul
 Nightproof breaks it in a disposable copy tonight. In the morning you review a pull request of regression tests, not changes to production code.
 
 [Demo video: coming Dec 23](#demo-video) · [`npm run demo`](docs/OPERATIONS.md#local-demo) (no account, about 3 minutes) · [SonarQube on main](https://sonarcloud.io/dashboard?id=Maulik176_nightproof)
+Watch the crew work live in a second window: `npm run watch -- --night demo`.
 
 ## The idea in 15 seconds
 
@@ -104,6 +105,7 @@ The [handover records 56 sandbox failures](runs/2026-12-21-vue/pull-request.md#w
 ```sh
 node src/cli.ts start --until 06:30 --night "$(date +%Y-%m-%d)"
 ```
+Watch a real night in a second window: `npm run watch -- --night "$(date +%Y-%m-%d)"`.
 
 [Scheduling and recovery](docs/schedule/README.md) · [Configuration and individual commands](docs/OPERATIONS.md)
 

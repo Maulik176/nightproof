@@ -1,0 +1,17 @@
+{"time":"2026-12-21T20:00:00.000Z","pid":123,"event":"heartbeat","workItem":"night","message":"Heartbeat"}
+{"time":"2026-12-21T20:00:01.000Z","pid":123,"event":"started","workItem":"night","message":"Started the night shift."}
+{"time":"2026-12-21T20:00:02.000Z","pid":123,"event":"gap.carried","workItem":"gap-old","message":"Kept gap-old from an earlier night."}
+{"time":"2026-12-21T20:00:03.000Z","pid":123,"event":"bug.resumed","workItem":"hunt:price.js:r1","message":"Earlier bug result","data":{"result":{"bugId":"old","state":"gap"}}}
+{"time":"2026-12-21T20:00:04.000Z","pid":123,"event":"job.started","workItem":"hunt:price.js:r1","message":"Starting hunt for price.js.","data":{"file":"price.js"}}
+{"time":"2026-12-21T20:00:05.000Z","pid":123,"event":"handoff","agent":"breaker","workItem":"hunt:price.js:r1","message":"Breaker gave Referee 3 bugs in price.js","data":{"to":{"id":"referee"}}}
+{"time":"2026-12-21T20:00:06.000Z","pid":123,"event":"bug.checked","agent":"referee","workItem":"a","message":"price.js: caught a","data":{"result":{"bugId":"a","state":"caught"}}}
+{"time":"2026-12-21T20:00:07.000Z","pid":123,"event":"bug.checked","agent":"referee","workItem":"b","message":"price.js: missed b","data":{"result":{"bugId":"b","state":"gap"}}}
+{"time":"2026-12-21T20:00:08.000Z","pid":123,"event":"bug.resumed","workItem":"b","message":"Resumed b","data":{"result":{"bugId":"b","state":"gap"}}}
+{"time":"2026-12-21T20:00:09.000Z","pid":123,"event":"bug.checked","workItem":"c","message":"Unusable c","data":{"result":{"bugId":"c","state":"unusable"}}}
+{"time":"2026-12-21T20:00:10.000Z","pid":123,"event":"job.done","workItem":"hunt:price.js:r1","message":"Finished hunt for price.js."}
+{"time":"2026-12-21T20:00:11.000Z","pid":123,"event":"tirion.failed","agent":"writer","workItem":"close:gap-b","message":"Tirion failed"}
+{"time":"2026-12-21T20:00:12.000Z","pid":123,"event":"sonar.scanner.failed","workItem":"night","message":"Scanner failed"}
+{"time":"2026-12-21T20:00:13.000Z","pid":123,"event":"publish.gate","workItem":"publish:price.js:r1","message":"SonarQube passed the pull request"}
+{"time":"2026-12-21T20:00:14.000Z","pid":123,"event":"job.started","workItem":"close:gap-b","message":"Starting close for price.js.","data":{"file":"price.js"}}
+{"time":"2026-12-21T20:00:15.000Z","pid":123,"event":"handoff","agent":"writer","workItem":"close:gap-b","message":"writer to referee for price.js: test ready","data":{"to":{"id":"referee"}}}
+{"time":"2026-12-21T20:01:00.000Z","pid":123,"event":"heartbeat","workItem":"night","message":"Heartbeat"}
