@@ -10,6 +10,7 @@ import type { RunLog } from "../log.ts";
 import { errorDetails } from "../errors.ts";
 import { cleanEnvironment } from "../environment.ts";
 import { stopRunningScanners } from "../sonar/scanner.ts";
+import { cleanTirionWorkspaces } from "./workspaces.ts";
 
 type Log = Pick<RunLog, "append">;
 export interface PreparedTirionRun {
@@ -96,10 +97,10 @@ async function saveDiagnostics(run: SubagentRunResult, plan: PreparedTirionRun, 
   for (const secret of [plan.prompt, answer]) {
     if (typeof secret === "string" && secret) text = text.replaceAll(secret, "[REDACTED]");
   }
-  const lines = errorDetails(text).message.trimEnd().split(/\r?\n/).slice(-50)
+  const lines = errorDetails(text).message.trimEnd().split(/\r?\n/)
     .map(line => /^\s*(?:export )?\w+=/.test(line) || /\b(?:prompt|final_text|env|environment)\b["']?\s*[:=]/i.test(line) ? "[REDACTED]" : line);
   await mkdir(folder, { recursive: true });
-  await safeWriteFile(path, lines.join("\n"));
+  await safeWriteFile(path, lines.join("\n").slice(-4000));
   return path;
 }
 
@@ -115,7 +116,12 @@ function answer(run: SubagentRunResult): ModelResponse {
   const diagnostic = `${JSON.stringify([payload.error, outcome.reason])}\n${run.stderr}`;
   if (/\busage_limit_reached\b/i.test(diagnostic)) throw new PlanLimitError(resetTime(diagnostic), detail);
   if (run.exitCode === 75) throw new ConnectionLostError(`Tirion connection lost${detail}`);
-  throw new TirionRunError(`Tirion did not complete (exit ${run.exitCode})${detail}`);
+  const signal = /(?:terminated by signal|SIG(?:ABRT|SEGV)|signal)\s*(\d+)?/i.exec(diagnostic);
+  const reason = diagnostic.includes("serialize.c") ? "sandbox compiler failed (serialize.c)"
+    : signal ? (signal[1] ? `terminated by signal ${signal[1]}` : signal[0])
+    : errorDetails(payload.error || outcome.reason || run.stderr.trim().split(/\r?\n/).at(-1) || `exit ${run.exitCode}`).message
+      .replace(/sess_[\w-]+/g, "session").replace(/\s+/g, " ").slice(0, 180);
+  throw new TirionRunError(`Tirion did not complete (exit ${run.exitCode}): ${reason}`);
 }
 
 const graceMs = 5_000;
@@ -243,8 +249,17 @@ export function createTirionBrain(id: string, prepare: Prepare, command = "tirio
         const path = result && await saveDiagnostics(result, plan, dirname(storage)).catch(() => undefined);
         await plan.log.append({ event: "tirion.failed", agent: request.agent.id, workItem: item,
           message: errorDetails(error).message + (path ? `; diagnostics saved to ${path}` : ""), data: { path } });
+        if (result?.stderr.includes("serialize.c")) {
+          await plan.log.append({ event: "tirion.sandbox.full", message: "Tirion's sandbox has too many old workspaces" });
+          try { await cleanTirionWorkspaces(dirname(dirname(dirname(copy))), undefined, command); }
+          catch (cleanup) { await plan.log.append({ event: "tirion.cleanup.failed", message: `Could not clean Tirion's workspaces: ${errorDetails(cleanup).message}` }); }
+        }
         throw error;
-      } finally { running.delete(run); activeBrains.delete(handle); }
+      } finally {
+        try { await cleanTirionWorkspaces(dirname(dirname(dirname(copy))), copy, command); }
+        catch (error) { await plan.log.append({ event: "tirion.cleanup.failed", message: `Could not clean Tirion's workspace: ${errorDetails(error).message}` }); }
+        running.delete(run); activeBrains.delete(handle);
+      }
     },
     async stop() {
       shutdown.abort();

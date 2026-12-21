@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -118,7 +118,7 @@ it.each([
   expect(time).toBeLessThanOrEqual(Date.now() + delay);
 });
 
-it("saves the last 50 diagnostic lines only and names the redacted file on failure", async () => {
+it("saves up to the last 4,000 diagnostic characters and names the redacted file on failure", async () => {
   vi.stubEnv("GH_TOKEN", "synthetic-secret");
   await writeFile(command, `#!/usr/bin/env node
     import { text } from 'node:stream/consumers';
@@ -138,7 +138,7 @@ it("saves the last 50 diagnostic lines only and names the redacted file on failu
   expect(path.startsWith(join(night, "tirion-failures") + "/")).toBe(true);
   expect(event.message).toContain(path);
   const lines = (await readFile(path, "utf8")).trim().split("\n");
-  expect(lines).toHaveLength(50);
+  expect(lines.join("\n").length).toBeLessThanOrEqual(4000);
   expect(lines.join("\n")).not.toMatch(/private|synthetic-secret/);
   expect(lines).toContain("diagnostic 60");
   expect(lines.join("\n")).toContain("[REDACTED]");
@@ -152,6 +152,22 @@ it("distinguishes connection loss, malformed output, incomplete work and an abru
   expect(events.filter(e => e.event === "tirion.session")).toHaveLength(4); // Even the killed process has a session in the log.
 });
 
+it.each(["ok", "sandbox"])("cleans only its synthetic workspace after %s, preserves diagnostics, and explains sandbox exhaustion", async prompt => {
+  const home = join(night, "synthetic-home"); vi.stubEnv("TIRION_HOME", home);
+  copy = join(night, "copies", "writer-123-123456-Ab12CD"); await mkdir(copy);
+  const run = setup(prompt).brain.generate(request);
+  if (prompt === "sandbox") {
+    await expect(run).rejects.toThrow("sandbox compiler failed (serialize.c)");
+    const failure = events.find(e => e.event === "tirion.failed")!;
+    const tail = await readFile((failure.data as { path: string }).path, "utf8");
+    expect(tail).toHaveLength(4000);
+    expect(tail).toContain("terminated by signal 6");
+    expect(tail).toContain("serialize.c");
+    expect(events.find(e => e.event === "tirion.sandbox.full")?.message).toBe("Tirion's sandbox has too many old workspaces");
+  } else expect(await run).toMatchObject({ content: "ok" });
+  expect(await readdir(join(home, "workspaces"))).toEqual([]);
+  expect(JSON.parse(await readFile(join(home, "registry.json"), "utf8"))).toEqual([]);
+});
 it("honors Tirion's cancelled result, even when the parent did not request it", async () => {
   await expect(setup("cancel").brain.generate(request)).rejects.toMatchObject({ name: "AbortError" });
 });
