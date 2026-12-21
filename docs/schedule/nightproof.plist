@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>local.nightproof.shift</string>
+  <key>WorkingDirectory</key>
+  <string>/Users/team/dev/nightproof</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>exec node src/cli.ts start --until 06:30 --night "$(date +%Y-%m-%d)"</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key><integer>22</integer>
+    <key>Minute</key><integer>0</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/Users/team/Library/Logs/nightproof.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/team/Library/Logs/nightproof-errors.log</string>
+</dict>
+</plist>
