@@ -51,6 +51,17 @@ fs.appendFile = async function(path, data, ...rest) {
       process.send?.('recovering');
       await new Promise(() => setInterval(() => {}, 1000));
     }
+    if (e.event === 'job.started' && e.workItem?.startsWith(`${process.env.PLUG_HOLD_JOB}:`)) {
+      // Keep a very fast publish retry from finishing before its scheduled kill.
+      // The first publish is still cut at its commit, and scanner cuts run freely.
+      await append(path, data, ...rest);
+      const stopped = new Promise(done => {
+        for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM']) process.once(signal, done);
+      });
+      process.send?.({ event: e.event, workItem: e.workItem });
+      await stopped;
+      return;
+    }
     process.send?.({ event: e.event, workItem: e.workItem });
   }
   return append(path, data, ...rest);

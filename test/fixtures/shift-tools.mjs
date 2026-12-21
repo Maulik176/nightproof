@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { basename, dirname, join } from 'node:path';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { text } from 'node:stream/consumers';
 import { checkOutputSchema } from './schema.mjs';
 
@@ -33,8 +33,5 @@ if (basename(process.argv[1]) === 'pmset') {
 } else if (args.includes('-Dsonar.branch.name=main')) {
   const path = args.find(a => a.startsWith('-Dsonar.externalIssuesReportPaths=')).split('=')[1];
   await writeFile(join(dirname(process.env.PUBLISH_PLAN), 'imported.json'), await readFile(path));
-  const work = args.find(a => a.startsWith('-Dsonar.working.directory='))?.split('=').slice(1).join('=') ?? '.scannerwork';
-  const receipt = args.find(a => a.startsWith('-Dsonar.scanner.metadataFilePath='))?.split('=').slice(1).join('=') ?? join(work, 'report-task.txt');
-  await mkdir(work, { recursive: true });
-  await writeFile(receipt, 'ceTaskId=task-fixture\n');
+  await import('./sonar/fake-scanner.mjs');
 } else await import('./publish-tools.mjs');

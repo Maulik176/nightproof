@@ -40,7 +40,8 @@ try {
       cwd: f.directory, execArgv: ["--import", join(fixtures, "shift-preload.mjs")], stdio: ["ignore", "ignore", "inherit", "ipc"],
       env: { ...process.env, ...identity, GH_TOKEN: "", GITHUB_TOKEN: "", SONAR_TOKEN: "offline-fixture", PATH: `${bins}:${process.env.PATH}`,
         PUBLISH_PLAN: plan, PLUG_BATTERY: low ? "15" : "82", PLUG_RECOVERY: cut?.recovery ? "yes" : "",
-        PLUG_SCAN_PHASE: cut?.scan ? phase : "", PLUG_PREVIOUS_PIDS: JSON.stringify(previous) },
+        PLUG_SCAN_PHASE: cut?.scan ? phase : "", PLUG_PREVIOUS_PIDS: JSON.stringify(previous),
+        PLUG_HOLD_JOB: cut && !cut.scan && phase === "publish" && interruptedCommit ? "publish" : "" },
     });
     let sent = false, timer: NodeJS.Timeout | undefined, scannerPids: number[] = [];
     child.on("message", (msg: { event?: string; workItem?: string; phase?: string; pids?: number[] } | string) => {

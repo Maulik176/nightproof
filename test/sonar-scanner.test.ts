@@ -1,6 +1,6 @@
 import { execFile, fork, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -148,6 +148,20 @@ it.each([["SIGHUP", 129], ["SIGINT", 130], ["SIGTERM", 143]] as const)("stops th
     for (const pid of f.pids) expect(await isRunning(pid)).toBe(false);
   } finally { await cleanup(f.child, f.pids, f.directory); }
 }, 10_000);
+it("drains a completed scanner's receipt when a redundant group stop reports EPERM", async () => {
+  const f = await fixture();
+  const { runScanner } = await import("../src/sonar/scanner.ts");
+  const kill = process.kill.bind(process);
+  const signals = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+    if (pid < 0 && signal === "SIGKILL") throw Object.assign(new Error("exited group"), { code: "EPERM" });
+    return kill(pid, signal);
+  });
+  try {
+    await runScanner(f.target, [], f.nightDir);
+    expect(signals).toHaveBeenCalled();
+    expect(await readdir(join(f.nightDir, "scanners"))).toEqual([]);
+  } finally { signals.mockRestore(); await rm(f.directory, { recursive: true, force: true }); }
+});
 it("cancels an active scanner, drains its receipt and prevents a late scan during shutdown", async () => {
   const f = await fixture();
   const { runScanner, stopRunningScanners } = await import("../src/sonar/scanner.ts");

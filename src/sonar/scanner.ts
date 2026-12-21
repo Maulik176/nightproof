@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -47,19 +47,29 @@ async function scannerFolder(nightDir: string) {
   if (!(await lstat(folder)).isDirectory()) throw new Error("The scanners folder must not be a symlink.");
   return folder;
 }
+function liveGroup(table: string, pid: number) {
+  return table.trim().split("\n").some(line => {
+    const [group, state] = line.trim().split(/\s+/);
+    return Number(group) === pid && state && !state.startsWith("Z");
+  });
+}
 function killGroup(pid: number) {
   try { process.kill(-pid, "SIGKILL"); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return;
+    // A second shutdown stop can race with the last member's exit. macOS may
+    // return EPERM for that zombie-only group; don't strand its receipt.
+    if ((error as NodeJS.ErrnoException).code === "EPERM" && !liveGroup(execFileSync("ps", ["-A", "-o", "pgid=,stat="], {
+      encoding: "utf8", timeout: 5000, maxBuffer: 8 * 1024 * 1024,
+    }), pid)) return;
+    throw error;
+  }
 }
 async function waitForGroup(pid: number) {
   const deadline = performance.now() + 5000;
   for (;;) {
     const { stdout } = await execute("ps", ["-A", "-o", "pgid=,stat="], { timeout: 5000, maxBuffer: 8 * 1024 * 1024 });
-    const live = stdout.trim().split("\n").some(line => {
-      const [group, state] = line.trim().split(/\s+/);
-      return Number(group) === pid && !state?.startsWith("Z");
-    });
-    if (!live) return;
+    if (!liveGroup(stdout, pid)) return;
     if (performance.now() >= deadline) throw new Error("Scanner process group did not stop; retaining its identity.");
     await sleep(20);
   }

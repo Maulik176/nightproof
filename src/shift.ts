@@ -212,6 +212,7 @@ export async function workNight(queue: WorkQueue, plan: Plan, night: string, gap
     const { item, leaseId } = lease, workItem = item.idempotencyKey;
     const note = (event: string, message: string) => log.append({ event, workItem, message, data: item.payload });
     await note("job.started", `Starting ${item.kind}${item.payload.file ? ` for ${item.payload.file}` : ""}.`);
+    if (isShuttingDown()) return;
     let renewalError: unknown;
     const timer = setInterval(() => { try { queue.renewLease(leaseId); } catch (e) { renewalError = e; } }, 20_000);
     try {
