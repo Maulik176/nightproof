@@ -231,7 +231,7 @@ it.each([true, false])("ties the closing line to a confirmed later Writer crash,
   expect(body).toContain("1 gap given up");
   expect(body).toContain("1 withdrawn");
   expect(body).toContain("Nightproof withdrew 1 proven test in");
-  expect(body).toContain("Referee rejected Writer’s repair: it passed even with the bug.");
+  expect(body).toContain("Referee rejected Writer’s repair: it did not catch the planted bug.");
   for (const sha of [head, restored]) expect(body).toContain(`https://github.com/example/fixture/commit/${sha}`);
   expect(body).not.toMatch(/1 gaps|1 proven tests|still local/);
 });
@@ -242,6 +242,33 @@ it("mentions battery use and low stops but never AC-only power", () => {
   const battery = { ...row, message: "Running on battery, 82% left.", data: { battery: true } };
   expect(summarize([battery, row])).toContain("battery");
   expect(summarize([battery, { ...row, event: "power.low", message: "Battery low (12%)." }])).toContain("12%");
+});
+
+it("shows one three-draft story only for two clean misses followed by a verified catch", async () => {
+  const f = await night(2);
+  const path = join(f.dir, "gaps.json");
+  const gaps = JSON.parse(await readFile(path, "utf8"));
+  const write = async () => {
+    await writeFile(path, JSON.stringify(gaps));
+    await report(f.dir, { config, output: f.output });
+    return f.read("pull-request.md");
+  };
+  for (const gap of gaps) {
+    const [first, last] = gap.evidence;
+    const miss = { ...first, failsOnBug: false, reason: "The new test did not fail with the bug" };
+    gap.evidence = [miss, { ...miss, pass: 2 }, { ...last, pass: 3 }];
+  }
+  const body = await write();
+  expect(body.match(/The test that lied/g)).toHaveLength(1);
+  expect(body.match(/Passed 3\/3 \| Missed \| Rejected/g)).toHaveLength(2);
+  expect(body).toContain("3 | Passed 3/3 | Caught | Accepted");
+  expect(body).toContain("The first two tests passed. That was the problem.");
+  gaps[0].evidence[1].reason = "Type check failed in the new test file";
+  gaps[1].evidence[2].earlierCaught = false;
+  expect(await write()).not.toContain("The test that lied");
+  gaps[1].evidence[2].earlierCaught = true;
+  gaps[1].evidence[0].realRuns = [false];
+  expect(await write()).not.toContain("The test that lied");
 });
 
 it("keeps the report and logs a failed GitHub update", async () => {

@@ -167,7 +167,7 @@ function setbacks(events: LogEvent[], summary?: Summary, publicView = false) {
   const holes = findHeartbeatHoles(events), waits = events.filter(e => e.event === "job.wait");
   const timing = timeAccounting(events), rejected = summary?.rejected;
   const labels: Record<string, string> = {
-    "The new test did not fail with the bug": "passed even with the bug",
+    "The new test did not fail with the bug": "did not catch the planted bug",
     "Test exported behaviour, not source text or process output": "checked source or process output",
     "Type check failed in the new test file": "failed type checking",
     "Use a single directly named test": "invalid test structure",
@@ -330,6 +330,22 @@ function fullReport(first: string, cards: Card[], history: string) {
   return first + (body ? fold("Proven tests by file", body) : "") + fold("The night hour by hour · local time", history);
 }
 
+function draftStory(cards: Card[]) {
+  for (const { gap, status } of cards) {
+    const drafts = gap.evidence ?? [];
+    if (status !== "published" || drafts.length !== 3) continue;
+    if (!drafts.every((d, i) => d.pass === i + 1 && d.realRuns?.length === 3 && d.realRuns.every(Boolean))) continue;
+    const misses = drafts.slice(0, 2).every(d => d.verdict === "REJECTED" && d.failsOnBug === false && d.reason === "The new test did not fail with the bug");
+    const last = drafts[2];
+    if (!misses || last.verdict !== "CLOSED" || !last.failsOnBug || !last.earlierCaught) continue;
+    return ["## The test that lied", "", location(gap), "",
+      "| Writer’s draft | Original code | Planted bug | Referee |", "|---|---|---|---|",
+      ...drafts.map(d => `| ${d.pass} | Passed ${d.realRuns.length}/3 | ${d.failsOnBug ? "Caught" : "Missed"} | ${d.verdict === "CLOSED" ? "Accepted" : "Rejected"} |`),
+      "", "**The first two tests passed. That was the problem.**"].join("\n");
+  }
+  return "";
+}
+
 function bestCatches(cards: Card[]) {
   const lines = ["## Best catches"];
   const files = new Set<string>();
@@ -399,7 +415,7 @@ export async function report(nightDir: string, options: Options = {}) {
   const stats = account(snapshot(events)?.gaps ?? [], gaps, events, replay);
   const context = { config, gaps, stats, replay, failures: await writerFailures(nightDir, events) };
   const cards = await proofCards(nightDir, output, events, context);
-  const sections = [gateReplay(events, replay, pr?.url), bestCatches(cards)];
+  const sections = [gateReplay(events, replay, pr?.url), draftStory(cards), bestCatches(cards)].filter(Boolean);
   const first = [screen(events, context), ...sections, ""].join("\n\n");
   const history = [timeline(events), ...warnings.map(w => plain(w.message)), ...(snapshot(events)?.failed ?? []).map(plain)].join("\n");
   const providers = new ProviderRegistry().register({ id: agent.model, supports: ["text"], async generate() {

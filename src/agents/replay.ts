@@ -49,7 +49,7 @@ function finding(scan?: Scan) {
 function refusal(reason?: string) {
   if (!reason?.startsWith("Writer's gate repair is not proven for every gap:")) return "Writer’s repair was rejected.";
   const prefix = "Referee rejected Writer’s repair";
-  if (reason.endsWith("The new test did not fail with the bug")) return `${prefix}: it passed even with the bug.`;
+  if (reason.endsWith("The new test did not fail with the bug")) return `${prefix}: it did not catch the planted bug.`;
   if (reason.endsWith("Use a single directly named test")) return `${prefix}: a single directly named test was required.`;
   return `${prefix}: not every gap was proven.`;
 }

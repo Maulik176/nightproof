@@ -50,7 +50,7 @@ it("does not count a refused repair or an unrelated green scan as a withdrawal",
   events.pop();
   events.push({ ...event("publish.gate", "passed", 4), workItem: "other" });
   const replay = await readReplay(dir, events, url);
-  expect(replay.incidents[0].repair).toContain("passed even with the bug");
+  expect(replay.incidents[0].repair).toContain("did not catch the planted bug");
   expect(replay.incidents[0].result).toContain("not confirmed");
   expect(replay.withdrawn.size).toBe(0);
   expect((await readReplay(dir, events.slice(0, 1), url)).incidents[0].result).toContain("not confirmed");
