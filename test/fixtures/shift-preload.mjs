@@ -48,10 +48,10 @@ fs.appendFile = async function(path, data, ...rest) {
     }
     if (process.env.PLUG_RECOVERY && e.event === 'log.recovery') {
       await append(path, data.slice(0, 1 + Math.floor(Math.random() * (data.length - 3))));
-      process.send('recovering');
+      process.send?.('recovering');
       await new Promise(() => setInterval(() => {}, 1000));
     }
-    process.send({ event: e.event, workItem: e.workItem });
+    process.send?.({ event: e.event, workItem: e.workItem });
   }
   return append(path, data, ...rest);
 };

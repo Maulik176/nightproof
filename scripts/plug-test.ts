@@ -1,19 +1,18 @@
 import assert from "node:assert/strict";
 import { execFile, fork } from "node:child_process";
-import { chmod, copyFile, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { createWorkQueue } from "@future-agi/omega-core";
-import { fixture } from "../test/hunt-fixture.ts";
+import { identity, offlineShiftFixture } from "../test/offline-shift-fixture.ts";
 import { sweepCopies } from "../src/copies.ts";
 import { readLog } from "../src/log.ts";
 import { readGaps } from "../src/sonar/gap-report.ts";
 
 const args = process.argv.slice(2), kills = args.length ? Number(args[1]) : 5;
 if (args.length && (args.length !== 2 || args[0] !== "--kills" || !/^\d+$/.test(args[1]) || !Number.isSafeInteger(kills))) throw Error("Use --kills <nonnegative integer>");
-const f = await fixture(), fixtures = fileURLToPath(new URL("../test/fixtures/", import.meta.url));
-const dir = join(f.directory, "runs", "plug"), bins = join(f.directory, "bin"), plan = join(f.directory, "plan.json");
+const f = await offlineShiftFixture("plug");
+const { dir, bins, plan, fixtures } = f;
 const signals = ["SIGHUP", "SIGINT", "SIGTERM", "SIGKILL"] as const;
 type Cut = { phase: string; signal: NodeJS.Signals; scan?: boolean; recovery?: boolean };
 async function alive(pid: number) {
@@ -23,23 +22,7 @@ async function alive(pid: number) {
   });
   return stdout.trim() !== "" && !stdout.trim().startsWith("Z");
 }
-const identity = { GIT_AUTHOR_NAME: "Test", GIT_COMMITTER_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.invalid", GIT_COMMITTER_EMAIL: "test@example.invalid" };
 try {
-  await mkdir(dir, { recursive: true }); await mkdir(bins);
-  for (const name of ["shift-tools.mjs", "schema.mjs", "publish-tools.mjs"]) await copyFile(join(fixtures, name), join(bins, name));
-  await chmod(join(bins, "shift-tools.mjs"), 0o700);
-  for (const name of ["tirion", "gh", "pmset", "caffeinate", "systemd-inhibit"]) await symlink("shift-tools.mjs", join(bins, name));
-  await writeFile(join(f.target, ".gitignore"), "node_modules\ncoverage/\n.scannerwork/\n");
-  await writeFile(join(f.target, "vitest.config.js"), "export default {test:{include:['*.test.{js,ts}']}};");
-  await f.git("add", ".gitignore", "vitest.config.js");
-  await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Prepare sample");
-  await f.git("branch", "-M", "main");
-  const remote = join(f.directory, "origin.git");
-  await promisify(execFile)("git", ["init", "--bare", "--quiet", remote]);
-  await f.git("remote", "add", "origin", remote);
-  f.config.maxRounds = 1; f.config.bugsPerFile = 1; f.config.tests.coverage += " --coverage.reporter=lcov";
-  await writeFile(join(f.directory, "nightproof.config.json"), JSON.stringify(f.config));
-  await writeFile(plan, JSON.stringify({ verdicts: ["OK"], gh: [], scans: [], api: [], tags: {}, comments: {} }));
   if (kills) await writeFile(join(dir, "log.jsonl"), '{"partial":');
   const phases = ["hunt", "list", "close", "publish"];
   const cuts: Cut[] = Array.from({ length: kills }, (_, i) => ({

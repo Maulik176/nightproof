@@ -17,9 +17,14 @@ if (basename(process.argv[1]) === 'pmset') {
   const prompt = await text(process.stdin);
   console.error('tirion: session sess_plug (headless)');
   // Same fields as the Dec 18 breaker.json and writer-1.json answer, for the price fixture.
+  await new Promise(done => setTimeout(done, Number(process.env.PLUG_TIRION_DELAY_MS || 0)));
   let answer;
   if (prompt.includes('distinct bugs')) {
-    answer = { bugs: [{ original: 'amount - 1', replacement: 'amount - 2', userSees: 'The discount is too big' }] };
+    const bugs = [{ original: 'amount - 1', replacement: 'amount - 2', userSees: 'The discount is too big' }];
+    if (process.env.PLUG_DEMO) bugs.unshift(
+      { original: 'amount + 1', replacement: 'amount + 2', userSees: 'A customer is overcharged' },
+      { original: 'amount * 2', replacement: 'amount * 3', userSees: 'The total is too high' });
+    answer = { bugs };
   } else {
     await writeFile('price.nightproof.test.ts', "import { it, expect } from 'vitest';\nimport { discount } from './price.js';\nit('discount', () => expect(discount(10)).toBe(9));\n");
     answer = { kind: 'test', reason: 'Check the price after the discount.', quote: '' };

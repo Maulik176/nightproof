@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { cp, mkdir, mkdtemp, realpath, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import type { NightproofConfig } from "../src/config.ts";
 import type { LogInput } from "../src/log.ts";
@@ -14,7 +14,7 @@ export async function fixture() {
   await git("init", "--quiet");
   await git("add", ".");
   await git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "Fixture");
-  await symlink(resolve("node_modules"), join(target, "node_modules"), "dir");
+  await symlink(new URL("../node_modules", import.meta.url), join(target, "node_modules"), "dir");
   const nightDir = join(directory, "night");
   await mkdir(nightDir);
   const events: LogInput[] = [];
