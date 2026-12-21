@@ -1,8 +1,12 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { localDateName, main, parseHuntArgs, runCli } from "../src/cli.ts";
-import { loadConfig } from "../src/config.ts";
+import { loadConfig, projectStateRoot } from "../src/config.ts";
+import { carryGaps } from "../src/night.ts";
+import { readGaps, saveGaps, type Gap } from "../src/sonar/gap-report.ts";
+import { fixture, suggestions } from "./hunt-fixture.ts";
+vi.mock("../src/night.ts", async original => ({ ...await original<typeof import("../src/night.ts")>(), carryGaps: vi.fn() }));
 import { report } from "../src/agents/reporter.ts";
 import { checkProject } from "../src/check.ts";
 import { initProject } from "../src/init.ts";
@@ -246,6 +250,37 @@ it("prints explainable short ranking lines with a default and explicit limit", a
   vi.mocked(rankFiles).mockResolvedValueOnce([]);
   await runCli(["rank"]);
   expect(console.log).toHaveBeenLastCalledWith("No source files with at least 20 lines of code.");
+});
+it("carries an unfinished gap but drops a proof merged on main before a new day's standalone list", async () => {
+  const f = await fixture();
+  try {
+    const settings = resolve(f.directory, "config.json"), root = projectStateRoot(f.config, settings);
+    const old = resolve(root, "earlier"), test = "price.nightproof.test.ts";
+    await mkdir(resolve(root, localDateName()), { recursive: true });
+    const source = "import {it} from 'vitest'; it('merged', () => {});";
+    await mkdir(resolve(old, "tests"), { recursive: true });
+    await mkdir(resolve(old, "publish/file/r1"), { recursive: true });
+    await writeFile(resolve(old, "shift.json"), JSON.stringify({ folder: f.target, projectKey: "fixture" }));
+    await writeFile(resolve(old, "tests", test), source);
+    await writeFile(resolve(f.target, test), source);
+    await f.git("add", test);
+    await f.git("-c", "user.name=Test", "-c", "user.email=a@example.invalid", "commit", "-qm", "Merge proof");
+    await f.git("branch", "-M", "main");
+    await writeFile(resolve(old, "publish/file/r1/progress.json"), JSON.stringify({ outcome: "proven", gaps: ["gap-merged"] }));
+    await saveGaps(old, ["unfinished", "merged"].map((id, i) => ({ ...suggestions[0], id, key: `gap-${id}`, file: "price.js", line: 1, round: 1,
+      state: i ? "proven" : "not-reached", sonarIssue: null, evidence: i ? [{ verdict: "CLOSED", title: "merged" }] : [] })) as Gap[]);
+    vi.mocked(loadConfig).mockResolvedValueOnce(f.config);
+    const actual = await vi.importActual<typeof import("../src/night.ts")>("../src/night.ts");
+    vi.mocked(carryGaps).mockImplementationOnce(actual.carryGaps);
+    vi.mocked(scanMain).mockImplementationOnce(async (_config, dir) => {
+      expect((await readGaps(dir)).map(g => g.key)).toEqual(["gap-unfinished"]);
+      return [];
+    });
+    await runCli(["list", "--config", settings]);
+    expect(scanMain).toHaveBeenCalledOnce();
+    expect(rankFiles).not.toHaveBeenCalled();
+    expect(startShift).not.toHaveBeenCalled();
+  } finally { await rm(f.directory, { recursive: true, force: true }); }
 });
 it("imports gaps then prints SonarQube's readable Writer work list", async () => {
   await runCli(["list"]);

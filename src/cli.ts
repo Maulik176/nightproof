@@ -19,7 +19,7 @@ import { scanMain } from "./sonar/scan.ts";
 import { openIssues } from "./sonar/next-gap.ts";
 
 import { startShift, status } from "./shift.ts";
-import { ShiftError } from "./night.ts";
+import { carryGaps, ShiftError } from "./night.ts";
 
 const usage = "Usage: node src/cli.ts start --night <name> [--until HH:MM] [--files a,b] | status | hunt <file> [--bugs <positive integer>] | close <gap key> [--night <name>] | publish <file> [--night <name>] | rank [--top 10] | list | report --night <name> [--output <folder>] [--publish] | check | init --target <folder> (all commands accept --config <file>)";
 export function parseHuntArgs(args: string[]): { file: string; count?: number } {
@@ -55,6 +55,7 @@ async function runSonarCommand(args: string[], settings?: string): Promise<void>
       if (!ranked.length) console.log("No source files with at least 20 lines of code.");
     } else {
       console.log(`Listing gaps: checking ${config.target.defaultBranch ?? "main"}, coverage, then SonarQube.`);
+      await carryGaps(config, nightDir);
       await scanMain(config, nightDir, log, client);
       const issues = await openIssues(client);
       for (const issue of issues) {
