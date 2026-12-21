@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { account, type Row } from "./agents/handover.ts";
-import { bugTally } from "./agents/reporter.ts";
+import { bugTally, timeAccounting } from "./agents/reporter.ts";
 import { readReplay, type Replay } from "./agents/replay.ts";
 import { errorDetails } from "./errors.ts";
 import { readOptional } from "./files.ts";
@@ -47,6 +47,17 @@ function currentWork(events: LogEvent[]): Work | undefined {
   return work;
 }
 
+function unattendedTime(events: LogEvent[], now: number) {
+  const start = events.find(e => e.event === "started") ?? events.find(e => e.event === "resumed");
+  if (!start) return undefined;
+  const session = events.findLastIndex(e => ["started", "resumed"].includes(e.event));
+  const summary = events.findLastIndex(e => e.event === "shift.summary");
+  const end = summary > session ? summary : events.findLastIndex(e => e.event === "job.done" && e.workItem.startsWith("report:"));
+  // Match the morning report's log boundaries, excluding later reporting noise.
+  if (end > session) return timeAccounting(events.slice(0, end + 1)).shiftMs;
+  return Math.max(0, now - Date.parse(start.time));
+}
+
 export function screenModel(name: string, events: LogEvent[], gaps: Gap[] = [], published = new Set<string>(),
   text = "", end?: number, now = Date.now(), replay?: Replay) {
   const tally = bugTally();
@@ -54,17 +65,16 @@ export function screenModel(name: string, events: LogEvent[], gaps: Gap[] = [], 
   const rows: Row[] = gaps.map(g => ({ key: g.key, state: g.state,
     proven: g.state === "proven" || g.evidence?.some(e => e.verdict === "CLOSED"), published: published.has(g.key) }));
   const stats = account(rows, gaps, events, replay);
-  const start = events.find(e => e.event === "started") ?? events.find(e => e.event === "resumed");
   const session = events.findLast(e => ["started", "resumed"].includes(e.event));
   const beat = events.findLast(e => e.event === "heartbeat" && e.pid === session?.pid);
   const heartbeatAge = beat ? Math.max(0, now - Date.parse(beat.time)) : undefined;
   const stale = heartbeatAge === undefined || heartbeatAge > 180_000;
-  const lifecycle = events.findLast(e => ["started", "resumed", "shutdown", "power.low"].includes(e.event) || e.event === "job.done" && e.workItem.startsWith("report:"));
+  const lifecycle = events.findLast(e => ["started", "resumed", "shutdown", "power.low", "shift.summary"].includes(e.event) || e.event === "job.done" && e.workItem.startsWith("report:"));
   const running = !!session && !stale && ["started", "resumed"].includes(lifecycle!.event);
   const gate = events.findLast(e => ["publish.gate", "sonar.gate.rejected"].includes(e.event));
   const gateResult = replay?.final && replay.final.status !== "unknown" ? replay.final.status : gate?.message;
   return {
-    name, now, unattended: start ? Math.max(0, now - Date.parse(start.time)) : undefined,
+    name, now, unattended: unattendedTime(events, now),
     remaining: Number.isFinite(end) ? Math.max(0, end! - now) : undefined,
     counts: { ...tally(), proven: stats.proofs, published: stats.counts.published, withdrawn: stats.counts.withdrawn },
     work: running ? currentWork(events) : undefined, running, stale, heartbeatAge,

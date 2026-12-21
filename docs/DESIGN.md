@@ -268,8 +268,12 @@ pointer as `npm run demo`, rereading it when a fresh demo replaces the old one.
 It never opens a logger, queue or lock, calls a service, checks an account or
 repairs a file. Missing/unreadable files are retried. Ctrl+C stops only the screen.
 
-Show the local clock, elapsed time since the first start (including downtime),
-time remaining from the saved closing deadline, plain-code bug/proof/publication
+While running, show elapsed time since the first start (including downtime).
+After `shift.summary`, freeze elapsed time at that snapshot using the morning
+report's log boundaries; without a summary, use the finished report job's time.
+Later reporting events and heartbeats do not extend an ended shift. A subsequent
+`started` or `resumed` event reopens the live clock, even with tied timestamps.
+Show the local clock, time remaining from the saved closing deadline, plain-code bug/proof/publication
 counts, current job and handoff recipient, and exactly the last ten readable
 `night.log` lines, newest last. Earlier published proofs are not tonight's work;
 withdrawals require the report's revert-push evidence. Health shows heartbeat age,

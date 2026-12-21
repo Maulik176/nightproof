@@ -32,6 +32,37 @@ it("replays fixture counts once, current handoff, health and exactly the last te
   expect(renderScreen(model)).toContain(lines.join("\n"));
 });
 
+it.each(["shift.summary", "job.done"])("freezes unattended time at %s rather than later log noise or the wall clock", async kind => {
+  const { events } = await readLog(fixture);
+  const began = Date.parse(events[0].time), duration = (8 * 60 + 14) * 60_000, closing = began + duration;
+  const ended = [...events, event(kind, "report:fixture", undefined, closing)];
+  if (kind === "shift.summary") ended.push(event("job.done", "report:fixture", undefined, closing + 10_000));
+  ended.push(event("heartbeat", "night", undefined, closing + 60_000), event("report.local", "night", undefined, closing + 120_000));
+  for (const later of [closing + 180_000, closing + 9 * 3600_000]) {
+    const model = screenModel("fixture", ended, [], new Set(), "", undefined, later);
+    expect(model.unattended).toBe(duration);
+    expect(model.running).toBe(false);
+    expect(model.now).toBe(later);
+    expect(renderScreen(model)).toContain("Unattended 8h 14m 00s");
+  }
+});
+
+it("keeps counting while running and resumes counting after an earlier end marker", async () => {
+  const { events } = await readLog(fixture);
+  const began = Date.parse(events.find(e => e.event === "started")!.time);
+  const model = (journal: LogEvent[], time: number) => screenModel("fixture", journal, [], new Set(), "", undefined, time);
+  expect(model(events, now)).toMatchObject({ running: true, unattended: now - began });
+  expect(model(events, now + 60_000)).toMatchObject({ running: true, unattended: now + 60_000 - began });
+  // An ordinary completed job must not freeze the shift clock.
+  expect(model([...events, event("job.done")], now + 60_000).unattended).toBe(now + 60_000 - began);
+  for (const kind of ["shift.summary", "job.done"]) {
+    const restarted = [...events, event(kind, "report:fixture"), event("resumed"), event("heartbeat")];
+    expect(model(restarted, now + 60_000)).toMatchObject({ running: true, unattended: now + 60_000 - began });
+    expect(model([...restarted, event("shift.summary", "night", undefined, now + 120_000)], now + 3600_000).unattended)
+      .toBe(now + 120_000 - Date.parse(events[0].time));
+  }
+});
+
 it("counts only plain-code proofs and completed publications, distinguishing earlier and withdrawn proofs", async () => {
   const dir = await savedNight();
   const gaps = ["local", "published", "earlier", "withdrawn", "open"].map(id => ({ key: `gap-${id}`, state: id === "withdrawn" ? "gave-up" : id === "open" ? "not-reached" : "proven",

@@ -88,6 +88,8 @@ date. The demo command follows the demo's saved temporary folder, even after
 The read-only screen refreshes every two seconds: local clock, elapsed time since
 the first shift start (including downtime), time left, counters, current handoff/job,
 last ten lines of `night.log`, heartbeat age, failures and latest recorded gate.
+After a shift summary or finished report, elapsed time freezes at the recorded end,
+using the morning report's log boundaries; a resumed shift starts counting again.
 Proof/publication counters exclude proofs published on earlier nights; withdrawals
 require a recorded revert push. Published is not merged. Unknown gates stay unknown.
 It needs no account or network and never opens a logger, queue or shift lock.
