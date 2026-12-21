@@ -144,7 +144,7 @@ it("orders sensitive catches and grouped proof cards, protects markup and writes
   expect(screen.trim().split("\n").length).toBeLessThanOrEqual(25);
   expect(screen).toMatch(/^\*\*5 tests published across 1 test file · .*SonarQube passed\.\*\*\n.*Review.*#7.*The night.*5 proven tonight.*5 published.*What went wrong/s);
   expect(screen).not.toMatch(/after \d+ rejection|carried|earlier night/);
-  expect(body).toMatch(/No gate rejection recorded.*Best catches.*login.ts:3.*check.ts:2.*authors.ts:1/s);
+  expect(body).toMatch(/No gate rejection recorded.*Best catches.*check.ts:2.*login.ts:3.*authors.ts:1/s);
   expect(body).toContain("Breaker’s description: Customer 2 pays twice.\n\n```diff\n- return a && b\n+ return a || b\n```");
   expect(body).not.toMatch(/Ignore this|other.ts:4|Check the price|synthetic-secret|@someone|traces\/|report\.md|Why this test/);
   expect(text).toMatch(/<details>.*login.ts.*issue-2.*Check the price.*3.*real code.*fails.*earlier.*Too weak.*writer-model.*hour by hour/is);
@@ -157,6 +157,38 @@ it("orders sensitive catches and grouped proof cards, protects markup and writes
   expect(await readdir(f.dir)).toEqual(before);
   expect(await readFile(join(f.dir, "traces/gap-0.json"), "utf8")).toContain("synthetic-secret");
   await expect(f.calls()).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("breaks ties by saved rank, then path and line for files outside the ranking", async () => {
+  const f = await night(6);
+  await writeFile(join(f.dir, "rank.json"), JSON.stringify({ files: [{ file: "src/other.ts", score: 0 }] }));
+  await report(f.dir, { config: { ...config, report: { sensitive: [] } }, output: f.output });
+  const section = (await f.read("pull-request.md")).split("## Best catches")[1].split("<details>")[0];
+  expect(section).toMatch(/other.ts:4.*check.ts:2.*login.ts:3/s);
+  expect(section).not.toContain("check.ts:6");
+});
+
+it("prefers sensitivity, then executable decisions, and never pads highlights with cosmetic changes", async () => {
+  const f = await night(6);
+  const path = join(f.dir, "gaps.json");
+  const gaps = JSON.parse(await readFile(path, "utf8"));
+  const changes = [["send(a)", "send(b)"], ["save(a)", "save(b)"], ["return 'ok'", "return 'no'"],
+    ["return a", "return b"], ["// a", "// b"], ["send(x)", "send(y)"]];
+  const render = async () => {
+    await writeFile(path, JSON.stringify(gaps));
+    await report(f.dir, { config, output: f.output });
+    return (await f.read("pull-request.md")).split("## Best catches")[1].split("<details>")[0];
+  };
+  changes.forEach(([original, replacement], i) => Object.assign(gaps[i], { original, replacement }));
+  expect(await render()).toMatch(/check.ts:2.*other.ts:4.*authors.ts:1/s);
+  Object.assign(gaps[5], { original: "if (x) send()", replacement: "if (!x) send()" });
+  Object.assign(gaps[0], { original: "console.log(x)", replacement: "console.log(y)" });
+  const two = await render();
+  expect(two.match(/```diff/g)).toHaveLength(2);
+  expect(two).toMatch(/check.ts:6.*other.ts:4/s);
+  expect(two).not.toMatch(/check.ts:2|login.ts|authors.ts/);
+  for (const gap of gaps) Object.assign(gap, { original: "// first", replacement: "// second" });
+  expect(await render()).not.toContain("```diff");
 });
 
 it("puts real bugs before empty hunts, names missing coverage and summarizes rough nights", async () => {

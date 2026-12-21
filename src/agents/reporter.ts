@@ -12,6 +12,7 @@ import type { BugResult } from "./referee.ts";
 import { account, writerFailures, type Publication, type Row } from "./handover.ts";
 import { readReplay, type Replay } from "./replay.ts";
 import { failureGroups } from "./failures.ts";
+import { mutationKind } from "./catches.ts";
 
 const number = (n: number) => n.toLocaleString("en-US");
 const plural = (n: number, word: string) => `${number(n)} ${word}${n === 1 ? "" : "s"}`;
@@ -314,19 +315,23 @@ async function makeCard(dir: string, output: string, gap: Gap, status: Publicati
   ].join("\n") };
 }
 
+function sensitiveFile(file: string, sensitive: string[]) {
+  return Number(sensitive.some(p => file === p || file.startsWith(`${p.replace(/\/$/, "")}/`)));
+}
 async function proofCards(dir: string, output: string, events: LogEvent[], { gaps, config, stats }: Context) {
   const sensitive = config?.report?.sensitive ?? [];
   const rows = stats.status;
   const rank = JSON.parse(await readOptional(join(dir, "rank.json")) ?? "{}") as { files?: {file: string; score: number}[] };
   const scores = new Map(rank.files?.map(r => [r.file, r.score]));
-  const priority = (file: string) => Number(sensitive.some(p => file === p || file.startsWith(`${p.replace(/\/$/, "")}/`)));
+  const priority = (file: string) => sensitiveFile(file, sensitive);
   const selected = gaps.filter(g => rows.has(g.key) && /^gap-[\w-]+$/.test(g.key));
   selected.sort((a, b) => priority(b.file) - priority(a.file) || (scores.get(b.file) ?? -1) - (scores.get(a.file) ?? -1)
     || a.file.localeCompare(b.file) || a.line - b.line);
   if (selected.length) await mkdir(join(output, "traces"), { recursive: true });
   const cards: Card[] = [];
   for (const gap of selected) cards.push(await makeCard(dir, output, gap, rows.get(gap.key)!, events));
-  return cards;
+  const files = rank.files?.map(r => r.file) ?? snapshot(events)?.files ?? [];
+  return { cards, order: new Map(files.map((file, index) => [file, index])) };
 }
 
 const fold = (title: string, body: string) => `\n<details>\n<summary>${title}</summary>\n\n${body}\n\n</details>\n`;
@@ -356,20 +361,30 @@ function draftStory(cards: Card[]) {
   return "";
 }
 
-function bestCatches(cards: Card[]) {
+function bestCatches(cards: Card[], order: Map<string, number>, sensitive: string[] = []) {
   const lines = ["## Best catches"];
   const files = new Set<string>();
-  for (const { gap, status } of cards) {
-    if (status !== "published" || files.has(gap.file) || !gap.original || !gap.replacement) continue;
-    const diff = (value: string, sign: string) => errorDetails(value).message.split(/\r\n?|\n/).map(line => `${sign} ${line}`).join("\n");
+  const diff = (value: string, sign: string) => errorDetails(value).message.split(/\r\n?|\n/).map(line => `${sign} ${line}`).join("\n");
+  const candidates = cards.flatMap(({ gap, status }) => {
+    if (status !== "published" || !gap.original || !gap.replacement) return [];
     const change = `${diff(gap.original, "-")}\n${diff(gap.replacement, "+")}`;
-    if (change.length > 1200) continue;
+    if (change.length > 1200) return [];
+    const kind = mutationKind(gap);
+    if (kind === "cosmetic") return [];
+    return [{ gap, change, sensitive: sensitiveFile(gap.file, sensitive), preferred: Number(kind === "behavior") }];
+  });
+  // Saved order includes changed-file priority, which sorting by raw score alone would lose.
+  const rank = (gap: Gap) => order.get(gap.file) ?? order.size;
+  candidates.sort((a, b) => b.sensitive - a.sensitive || b.preferred - a.preferred || rank(a.gap) - rank(b.gap)
+    || a.gap.file.localeCompare(b.gap.file, "en") || a.gap.line - b.gap.line || a.gap.key.localeCompare(b.gap.key, "en"));
+  for (const { gap, change } of candidates) {
+    if (files.has(gap.file)) continue;
     const sentence = gap.userSees.split(/(?<=[.!?])\s/)[0];
     files.add(gap.file);
     lines.push("", `**${location(gap)}** · Breaker’s description: ${plain(sentence)}`, "", "```diff", change, "```");
     if (files.size === 3) break;
   }
-  if (!files.size) lines.push("No published catch with a short recorded diff.");
+  if (!files.size) lines.push("No published catch qualified for a highlight.");
   return lines.join("\n");
 }
 
@@ -424,8 +439,8 @@ export async function report(nightDir: string, options: Options = {}) {
   const replay = await readReplay(nightDir, events, pr?.url);
   const stats = account(snapshot(events)?.gaps ?? [], gaps, events, replay);
   const context = { config, gaps, stats, replay, failures: await writerFailures(nightDir, events) };
-  const cards = await proofCards(nightDir, output, events, context);
-  const sections = [gateReplay(events, replay, pr?.url), draftStory(cards), bestCatches(cards)].filter(Boolean);
+  const { cards, order } = await proofCards(nightDir, output, events, context);
+  const sections = [gateReplay(events, replay, pr?.url), draftStory(cards), bestCatches(cards, order, config?.report?.sensitive)].filter(Boolean);
   const first = [screen(events, context), ...sections, ""].join("\n\n");
   const history = [timeline(events), ...warnings.map(w => plain(w.message)), ...(snapshot(events)?.failed ?? []).map(plain)].join("\n");
   const providers = new ProviderRegistry().register({ id: agent.model, supports: ["text"], async generate() {
