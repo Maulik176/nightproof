@@ -51,11 +51,13 @@ node src/cli.ts start --night 2026-12-20
 node src/cli.ts report --night 2026-12-20 --output /tmp/morning-preview
 ```
 
-The shift updates the target pull request at closing. **Needs you** comes first,
-then elapsed time, finished work, losses, catches and problems. Expand the proof
-cards or the local-time timeline for detail. Set `report.sensitive` to relative
-source folders to put their catches first. The complete `report.md` and JSON
-traces stay local even if the GitHub description fills up or the update fails.
+The shift updates the target pull request at closing. **Morning handover** separates
+what this PR published from earlier proofs, withdrawals and unfinished work.
+The SonarQube replay links rejected revisions and shows whether a repair or
+withdrawal passed. Best catches pair Breaker’s description with the planted diff.
+Set `report.sensitive` to relative source folders to put their catches first.
+Expand the published test index on GitHub. The complete `report.md`, proof cards,
+local-time timeline and JSON traces stay local even if the update fails.
 The manual `report` command never contacts GitHub unless you add `--publish`.
 Omit `--output` to regenerate in the night's own folder.
 
