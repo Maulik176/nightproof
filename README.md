@@ -2,7 +2,6 @@
 
 <img src="docs/images/banner.png" width="100%" alt="Nightproof: it works the night shift, you sleep">
 
-<a id="nightproof"></a>
 <h1>Nightproof</h1>
 
 <p>
@@ -29,7 +28,6 @@ A green suite still leaves a question: if someone broke this line tomorrow, woul
 
 </div>
 
-<a id="the-idea-in-15-seconds"></a>
 <h2 align="center">The idea in 15 seconds</h2>
 
 1. **SonarQube points to risky files.** Nightproof ranks changed code, uncovered lines, complexity and security hotspots.
@@ -37,7 +35,6 @@ A green suite still leaves a question: if someone broke this line tomorrow, woul
 3. **Referee runs the project’s own tests.** For each miss, Writer uses Tirion to write a test. Referee makes it pass on the original code and fail with the bug. A model never decides the verdict.
 4. **SonarQube gates one pull request.** Reporter turns the evidence into a [morning handover](runs/2026-12-21-vue/pull-request.md). You decide what to merge.
 
-<a id="try-it-on-your-project"></a>
 <h2 align="center">Try it on your project</h2>
 
 **Requirements:** Node >=22.18, macOS or Linux, Tirion installed and signed in, a SonarQube Cloud project with `SONAR_TOKEN` in the environment, `gh` signed in, and a target using Vitest or Jest. Start with a clean, committed target checkout and its dependencies already installed.
@@ -88,7 +85,6 @@ node src/cli.ts start --night team-night --until 06:30 --config ../settings/proj
 
 </div>
 
-<a id="what-it-can-and-cannot-touch"></a>
 <h2 align="center">What it can and cannot touch</h2>
 
 Only generated test files can be published. Writer drafts them in a disposable copy; the publish guard refuses other file changes. The crew pushes one `nightproof/<night>` branch and opens or updates one PR for that night. It never merges the PR; you review and merge it.
@@ -107,7 +103,6 @@ Referee **does temporarily edit production source in disposable copies** to plan
 
 </div>
 
-<a id="the-night-we-took-back-17-tests"></a>
 <h2 align="center">The night we took back 17 tests</h2>
 
 At [04:18](runs/2026-12-21-vue/night.log#L1007-L1014), SonarQube stopped publication. It [rejected a batch on the Vue PR](https://github.com/Maulik176/nightproof-vue/commit/5d6cbc1c8269142bfb32d89d195766c06e8d0580). It wanted parameterized tests: one shared test run with several sets of inputs. Referee needed a directly named test to prove each gap and refused Writer’s repair—the revised tests Writer drafted to satisfy SonarQube. Nightproof [withdrew 12 tests](https://github.com/Maulik176/nightproof-vue/commit/8c53ea0e57388f5f72969954701b72e66bac2693).
@@ -133,7 +128,6 @@ At [05:49](runs/2026-12-21-vue/night.log#L1375-L1382), SonarQube's gate [rejecte
 
 </div>
 
-<a id="two-unattended-nights"></a>
 <h2 align="center">Two unattended nights</h2>
 
 <div align="center">
@@ -165,7 +159,6 @@ These are **planted mutations**, not defects found in either framework. Vue ran 
 
 [Five hono proofs stayed local][h-report]. Vue’s [177 proofs = 160 published + 17 withdrawn][v-report]. Published tests can close gaps carried over from earlier runs. [Recount the nights](runs/README.md#recount-both-nights). Inspect individual attempts for [hono](runs/2026-12-19/gaps.json). Inspect individual attempts for [Vue](runs/2026-12-21-vue/gaps.json).
 
-<a id="cost-and-time"></a>
 <h2 align="center">Cost and time</h2>
 
 These are measured run totals, not estimates for your project. Job starts include retries; completed jobs count `job.done` events, not tests or model calls. Elapsed shift time includes failed attempts.
@@ -191,7 +184,6 @@ These are measured run totals, not estimates for your project. Job starts includ
 
 Tirion usage counts against your own model plan. There is no guessed price here; the archived runs do not establish what another project's night will cost.
 
-<a id="architecture"></a>
 <h2 align="center">Architecture</h2>
 
 ```mermaid
@@ -220,7 +212,6 @@ flowchart LR
 
 *Blue: SonarQube · Purple: Tirion · Green: Omega shift and agents · Grey: outputs and disposable copy.*
 
-<a id="how-tirion-and-sonarqube-are-used"></a>
 <h2 align="center">How Tirion and SonarQube are used</h2>
 
 <div align="center">
@@ -244,7 +235,6 @@ flowchart LR
 
 </div>
 
-<a id="how-omega-is-used"></a>
 <h2 align="center">How Omega is used</h2>
 
 <div align="center">
@@ -279,7 +269,6 @@ The table links Breaker’s earlier handoff. This consecutive excerpt shows Writ
 
 </div>
 
-<a id="for-the-judges"></a>
 <h2 align="center">For the judges</h2>
 
 <div align="center">
@@ -305,14 +294,12 @@ The table links Breaker’s earlier handoff. This consecutive excerpt shows Writ
 
 </div>
 
-<a id="we-found-a-bug-in-tirion"></a>
 <h2 align="center">We found a bug in Tirion</h2>
 
 During Night 2, disposable workspaces accumulated on the Mac. Our [incident estimate](runs/README.md#sandbox-incident) was roughly 675 crew jobs across runs and a sandbox profile of about 400 KB. Every shell command in the affected Writer sessions aborted in `serialize.c`. The Vue shift itself had completed 276 queue jobs. Then came the [07:37 failure](runs/2026-12-21-vue/night.log#L1885-L1887).
 
 The [handover records 56 sandbox failures](runs/2026-12-21-vue/pull-request.md#what-went-wrong). [PR #17](https://github.com/Maulik176/nightproof/pull/17) changed Nightproof’s cleanup. The change was to [remove the disposable Tirion workspace after each job](src/brains/tirion.ts#L252-L260) and sweep leftovers at startup.
 
-<a id="run-it-every-night"></a>
 <h2 align="center">Run it every night</h2>
 
 [Configure and check the target](docs/OPERATIONS.md#connect-a-project). Use the [launchd plist](docs/schedule/nightproof.plist) on a macOS team machine or self-hosted runner. Or use the [cron line](docs/schedule/nightproof.cron). [GitHub-hosted jobs stop at six hours](https://docs.github.com/en/actions/reference/limits).
@@ -324,14 +311,12 @@ Watch a real night in a second window: `npm run watch -- --night "$(date +%Y-%m-
 
 [Scheduling and recovery](docs/schedule/README.md). [Configuration and individual commands](docs/OPERATIONS.md).
 
-<a id="honest-limits"></a>
 <h2 align="center">Honest limits</h2>
 
 - JavaScript and TypeScript with Vitest or Jest. The root runner must discover tests beside the source. Layouts confined to a test subfolder, such as axios, aren’t supported yet. Browser and end-to-end suites aren’t run.
 - Use an awake macOS or Linux machine. Keep the laptop lid open. At [15% battery](src/power.ts#L63-L65) the shift pauses; plug in and reuse the original night name.
 - A passing test proves detection of a specific mutation, not complete coverage. [Timeouts and skipped work](docs/OPERATIONS.md#inspect-individual-stages) affect the results.
 
-<a id="which-project-is-judged"></a>
 <h2 align="center">Which project is judged?</h2>
 
 [**Nightproof**](https://sonarcloud.io/dashboard?id=Maulik176_nightproof) is the submission. It uses the unchanged built-in **Sonar way** gate. [nightproof-hono][h-pr] is a test-target copy. So is [nightproof-vue][v-pr]. Their [stricter gate](docs/DESIGN.md#10-sonarqube) also rejects new issues.
@@ -344,10 +329,9 @@ Watch a real night in a second window: `npm run watch -- --night "$(date +%Y-%m-
 
 </div>
 
-<a id="ai-tools-used"></a>
 <h2 align="center">AI tools used</h2>
 
-[Tirion](docs/BUILT-WITH-TIRION.md) wrote all the code with GPT-6.1 Sol, GPT-6.2 Astra and GPT-6.3 Astra. The overnight crew used [GPT-6.1 Terra](nightproof.config.json#L24-L25) as its everyday model. Claude (Anthropic) helped with planning, research and reviews. Claude designed the README banner from the real run numbers.
+[Tirion](docs/BUILT-WITH-TIRION.md) wrote all the code with GPT-6.1 Sol, GPT-6.2 Astra and GPT-6.3 Astra. The overnight crew used [GPT-6.1 Terra](nightproof.config.json#L24-L25) as its everyday model. Claude (Anthropic) helped with planning, research and reviews. Claude designed the README banner from the real run numbers, and made the last README layout commit after Tirion’s model quota ran out.
 
 <a id="demo-video"></a>
 **Demo video: coming Dec 23.** Until then, [run the offline demo](docs/OPERATIONS.md#local-demo). After `npm ci`, it uses a local Git remote and stand-ins for Tirion, SonarQube and GitHub.
