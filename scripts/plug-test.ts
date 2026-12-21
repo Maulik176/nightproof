@@ -103,7 +103,7 @@ try {
   const gaps = await readGaps(dir); assert.equal(gaps.length, 1); assert.equal(gaps[0].state, "proven"); assert.ok(gaps[0].sonarIssue);
   const commits = (await f.git("log", "--format=%B", "main..nightproof/plug")).stdout.match(/^Nightproof-Job: .+$/gm);
   assert.deepEqual(commits, ["Nightproof-Job: publish:price.js:r1"]);
-  assert.match(await readFile(join(dir, "report.md"), "utf8"), /1 planted, 0 caught, 1 missed/);
+  assert.match(await readFile(join(dir, "report.md"), "utf8"), /1 planted, 1 missed/);
   const { events, warnings } = await readLog(dir); assert.ok(warnings.every(w => w.recovered));
   for (const signal of ["SIGHUP", "SIGINT"].slice(0, Math.max(0, Math.min(2, kills - 1)))) assert.ok(events.some(e => e.message === `stopped by ${signal}`));
   assert.deepEqual(await readdir(join(dir, "copies")), []); assert.equal(await sweepCopies(f.target, dir), 0);

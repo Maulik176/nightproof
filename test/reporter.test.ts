@@ -197,7 +197,7 @@ it("puts real bugs before empty hunts, names missing coverage and summarizes rou
   await report(f.dir, { config: { ...config, tests }, output: f.output });
   const screen = (await f.read()).split("<details>")[0];
   expect(screen).toMatch(/#7.*gap-review.*a.ts.*2 restarts.*5 gaps given up.*Tirion failed 1 time.*plan limit.*2 test drafts rejected.*Too weak/is);
-  for (const part of ["browser", "skip.test.ts", "missed by the tests that ran", "\n- 5 ranked files not reached before closing time.\n"]) expect(screen).toContain(part);
+  for (const part of ["browser", "skip.test.ts", "No bugs planted by the tests that ran", "\n- 5 ranked files not reached before closing time.\n"]) expect(screen).toContain(part);
   expect(screen).not.toContain("project's tests");
 });
 
@@ -225,9 +225,25 @@ it("keeps a previously published proof on the carried line and counts a newly cl
   await report(f.dir, { config, output: f.output });
   const body = await f.read("pull-request.md");
   expect(body).toMatch(/^\*\*1 test published across 1 test file/);
-  expect(body).toContain("\n- 2 gaps carried: 1 proven on an earlier night.\n- **1 proven tonight**: 1 published (0 new gaps + 1 carried).\n");
+  expect(body).toContain("\n- 2 gaps carried: 1 proven on an earlier night.\n- **1 proven tonight**: 1 published (1 carried).\n");
 });
 
+it.each(["gave-up", "could-not-tell", "not-reached", "might-be-a-bug"])("omits every zero handover count with only %s gaps", state => {
+  const base = { time: "2026-12-19T20:00:00Z", pid: 1, workItem: "night", message: "Counted" };
+  const events = [
+    ...["a", "b", "c"].map(id => ({ ...base, event: "gap.carried", workItem: `gap-${id}` })),
+    { ...base, event: "bug.checked", data: { result: { bugId: "fresh", state: "caught" } } },
+    { ...base, event: "job.started", workItem: "hunt:a:r1" },
+    { ...base, event: "shift.summary", time: "2026-12-19T21:00:00Z", data: {
+      gaps: ["a", "b", "c"].map(id => ({ key: `gap-${id}`, state })), rejected: [], files: ["a"] } },
+  ];
+  const text = summarize(events);
+  expect(text).toContain("- 3 gaps carried.\n");
+  expect(text).toContain("- 1 planted, 1 caught.");
+  expect(text).toContain("1 h unattended");
+  expect(text).not.toMatch(/\b0\s+(?:proven|published|new|withdrawn|still|publication|without|gap|inconclusive|not|for|test|planted|caught|missed|min)/);
+  expect(text).not.toContain("proven tonight");
+});
 it("does not invent unknown counts for old logs or call GitHub without a PR", async () => {
   expect(summarize([])).toMatch(/unknown/i);
   const old = summarize([{ time: new Date().toISOString(), pid: 1, workItem: "night", event: "started", message: "started" }]);
@@ -235,7 +251,8 @@ it("does not invent unknown counts for old logs or call GitHub without a PR", as
   expect(old).not.toContain("0 planted");
   const f = await night(0);
   await report(f.dir, { config, output: f.output, publish: true });
-  expect(await f.read()).toMatch(/No pull request.*0 proven.*What went wrong.*not reached/is);
+  expect(await f.read()).toMatch(/No pull request.*What went wrong.*not reached/is);
+  expect(await f.read()).not.toMatch(/\b0 (?:proven|published|without proof|test drafts|planted|caught|missed)/);
   await expect(f.calls()).rejects.toMatchObject({ code: "ENOENT" });
 });
 
