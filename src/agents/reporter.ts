@@ -131,6 +131,21 @@ function timeLines(events: LogEvent[]) {
     measured ? `- Finished work: ${duration(t.workingMs)}. ${lost}` : "- Finished work and time lost: unknown."];
 }
 
+function tirionPauses(events: LogEvent[]) {
+  let start: number | undefined, total = 0;
+  const reasons: string[] = [];
+  for (const e of events) {
+    if (e.event === "tirion.paused" && start === undefined) {
+      start = Date.parse(e.time);
+      reasons.push((e.data as { reason: string }).reason);
+    } else if (e.event === "tirion.recovered" && start !== undefined) {
+      total += Math.max(0, Date.parse(e.time) - start); start = undefined;
+    }
+  }
+  if (start !== undefined) total += Math.max(0, Date.parse(events.at(-1)!.time) - start);
+  return reasons.length ? [`- Tirion paused for ${duration(total)}: ${mainReasons(reasons)}${start !== undefined ? "; still paused at closing" : ""}.`] : [];
+}
+
 function setbacks(events: LogEvent[], summary?: Summary) {
   const holes = findHeartbeatHoles(events), waits = events.filter(e => e.event === "job.wait");
   const timing = timeAccounting(events), rejected = summary?.rejected;
@@ -146,6 +161,7 @@ function setbacks(events: LogEvent[], summary?: Summary) {
   const state = (name: string) => summary?.gaps.filter(g => g.state === name && !proven(g)).length ?? "unknown";
   return [
     `- ${plural(waits.length, "wait")}${waits.length ? `: ${mainReasons(waits.map(cause), 6)}` : ""}. ${plural(holes.length, "log hole")}${holes.length ? ` (${duration(holes.reduce((n, h) => n + h.durationMs, 0))})` : ""}.`,
+    ...tirionPauses(events),
     ...(timing.scannerTimeouts ? [`- ${plural(timing.scannerTimeouts, "scanner timeout")}; ${duration(timing.scannerMs)} in scanner stages, including setup.`] : []),
     `- ${state("gave-up")} gaps given up, ${state("could-not-tell")} inconclusive, ${state("not-reached")} not reached. Files not reached: ${left?.length ?? "unknown"}.`,
     rejected ? `- ${plural(rejected.length, "weak test")} rejected${reasons?.length ? `: ${mainReasons(reasons)}` : ""}.` : "- Weak tests rejected: unknown.",

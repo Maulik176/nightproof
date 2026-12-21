@@ -6,10 +6,11 @@ import { createWorkQueue, type WorkQueue, type WorkQueueItem } from "@future-agi
 import { bugCounter, report } from "./agents/reporter.ts";
 import { captureReceived } from "./agents/writer.ts";
 import type { HuntLog } from "./agents/breaker.ts";
-import { ConnectionLostError, PlanLimitError, installTirionShutdown, isShuttingDown } from "./brains/tirion.ts";
+import { ConnectionLostError, PlanLimitError, TirionRunError, installTirionShutdown, isShuttingDown } from "./brains/tirion.ts";
 import type { NightproofConfig } from "./config.ts";
 import { sweepCopies } from "./copies.ts";
 import { errorDetails } from "./errors.ts";
+import { readOptional } from "./files.ts";
 import { hunt } from "./flows/hunt.ts";
 import { close } from "./flows/close.ts";
 import { publish } from "./flows/publish.ts";
@@ -21,6 +22,7 @@ import { collectGaps, readGaps, saveGaps, type Gap } from "./sonar/gap-report.ts
 import { scanMain } from "./sonar/scan.ts";
 import { sweepScanners } from "./sonar/scanner.ts";
 import { stopRunningTests, testClock } from "./tests/vitest.ts";
+import { cleanTirionWorkspaces } from "./brains/workspaces.ts";
 
 export async function startShift(config: NightproofConfig, nightDir: string, until: string, files?: string[], print = console.log) {
   const prior = await readLog(nightDir);
@@ -49,6 +51,8 @@ export async function startShift(config: NightproofConfig, nightDir: string, unt
     if (scanners) await log.append({ event: "sonar.swept", message: `Stopped ${scanners} leftover scanner process groups.`, data: { count: scanners } });
     const stopped = await sweepCopies(config.target.folder, nightDir, captureReceived);
     await sweepTemps(nightDir);
+    const cleaned = await cleanTirionWorkspaces(dirname(nightDir));
+    if (cleaned) await log.append({ event: "tirion.workspaces.cleaned", message: `Removed ${cleaned} old Nightproof Tirion workspaces.` });
     queue = createWorkQueue({ filePath: join(nightDir, "queue.jsonl"), leaseVisibilityMs: 120_000 });
     const finished = queue.list({ state: "done" }).map(j => j.idempotencyKey);
     await log.append({ event: events.length ? "resumed" : "started", message: events.length ? `Resumed with ${finished.length} jobs already finished.` : "Started the night shift.", data: { finished, stopped } });
@@ -78,7 +82,11 @@ export async function startShift(config: NightproofConfig, nightDir: string, unt
       else await writeReport(config, nightDir, plan, queue!, journal, false);
     };
     const wait = (ms: number) => sleep(ms, undefined, { signal }).catch(error => { if (!signal.aborted) throw error; });
-    const paused = await testClock.run(clock, () => workNight(queue!, plan, basename(nightDir), () => readGaps(nightDir), run, journal, Date.now, wait, ms => hasConnection(config.sonarqube.url, ms), signal));
+    const paused = await testClock.run(clock, () => workNight(queue!, plan, basename(nightDir), () => readGaps(nightDir), run, journal, Date.now, wait, ms => hasConnection(config.sonarqube.url, ms), signal, events, async job => {
+      if (job.kind !== "hunt") return job.kind === "close";
+      const key = createHash("sha256").update(job.payload.file).digest("hex").slice(0, 12);
+      return await readOptional(join(nightDir, "hunts", `${key}-r${job.payload.round}`, "breaker.json")) === undefined;
+    }));
     if (paused) {
       const message = signal.reason.message;
       await log.append({ event: "power.low", message });
@@ -114,7 +122,7 @@ const terminal = (j?: WorkQueueItem) => j && ["done", "failed", "dead"].includes
 
 /** Walk in rank order. Deferred work yields to the next file, never to another
  * batch editing the same file. Leases and results, not a volatile cursor, decide what remains. */
-function nextJob(items: readonly WorkQueueItem[], plan: Plan, gaps: Gap[], now: number) {
+async function nextJob(items: readonly WorkQueueItem[], plan: Plan, gaps: Gap[], now: number, allowed: (job: Job) => Promise<boolean>) {
   const jobs = new Map(items.map(j => [j.idempotencyKey, j]));
   const blocked = new Set<string>();
   const ready = (key: string) => !terminal(jobs.get(key)) && (jobs.get(key)?.notBefore ?? 0) <= now;
@@ -123,14 +131,17 @@ function nextJob(items: readonly WorkQueueItem[], plan: Plan, gaps: Gap[], now: 
     const suffix = `${file}:r${round}`, payload = { file, round };
     const job = (kind: string, key: string, extra = {}): Job => ({ kind, idempotencyKey: key, payload: { ...payload, ...extra } });
     const hunt = `hunt:${suffix}`, list = `list:${suffix}`;
-    if (ready(hunt)) return job("hunt", hunt);
+    if (ready(hunt) && await allowed(job("hunt", hunt))) return job("hunt", hunt);
     if (jobs.get(hunt)?.state !== "done") { blocked.add(file); continue; }
     if (ready(list)) return job("list", list);
     const batch = gaps.filter(g => g.file === file && !g.carriedProof && (plan.carried.includes(g.key) ? round === 1 : g.round === round));
+    let fixesPaused = false;
     for (const gap of batch) {
       const key = `close:${gap.key}`, prior = jobs.get(key);
       if ((prior || gap.state === "not-reached") && !terminal(prior)) {
-        if (ready(key)) return job("close", key, { gap: gap.key });
+        const close = job("close", key, { gap: gap.key });
+        if (!await allowed(close)) { fixesPaused = true; continue; }
+        if (ready(key)) return close;
         blocked.add(file); break;
       }
     }
@@ -146,16 +157,23 @@ function nextJob(items: readonly WorkQueueItem[], plan: Plan, gaps: Gap[], now: 
     const owned = new Set(publishes.flatMap(j => j.payload.gaps as string[]));
     const fresh = batch.filter(g => g.state === "proven" && jobs.get(`close:${g.key}`)?.state === "done" && !owned.has(g.key)).map(g => g.key).sort((a, b) => a.localeCompare(b, "en"));
     if (fresh.length) return job("publish", publishes.length ? `${base}-${createHash("sha256").update(fresh.join("\n")).digest("hex").slice(0, 16)}` : base, { gaps: fresh });
+    if (fixesPaused) blocked.add(file);
   }
 }
 
 /** Single worker. The queue is the retry ledger; only eligibility is recomputed on restart. */
 export async function workNight(queue: WorkQueue, plan: Plan, night: string, gaps: () => Promise<Gap[]>,
   run: (j: WorkQueueItem) => Promise<void>, log: HuntLog, now = Date.now, wait: (ms: number) => Promise<unknown> = sleep,
-  online: (timeoutMs: number) => Promise<boolean> = ms => hasConnection(undefined, ms), pause?: AbortSignal) {
+  online: (timeoutMs: number) => Promise<boolean> = ms => hasConnection(undefined, ms), pause?: AbortSignal,
+  history: { event: string; data?: unknown }[] = [], needsTirion: (job: Job) => Promise<boolean> = async j => ["hunt", "close"].includes(j.kind)) {
   const reportKey = `report:${night}`, planLimit = "Waiting for the plan to reset";
   const offline = "The computer is offline; waiting for a connection.", tirion = "Tirion lost its connection; waiting before trying again.";
   let offlineDelay = 60_000, tirionDelay = 60_000;
+  type Health = { reason: string; jobs: string[]; pausedAt?: number; retryAt?: number };
+  let health: Health = (history.findLast(e => e.event === "tirion.health")?.data as Health | undefined) ?? { reason: "", jobs: [] };
+  const saveHealth = () => log.append({ event: "tirion.health", message: "Saved Tirion retry state.", data: { ...health, jobs: [...health.jobs] } });
+  const allowed = async (job: Job) => health.pausedAt === undefined ||
+    (job.kind === "close" ? now() >= health.retryAt! : !await needsTirion(job));
   // The PID lock and startup sweep established that no old worker can settle its lease.
   queue.expireLeases();
   for (const j of queue.list({ state: "leased" })) queue.defer(j.leaseId!, "Previous worker stopped");
@@ -178,9 +196,10 @@ export async function workNight(queue: WorkQueue, plan: Plan, night: string, gap
     const paused = items.find(j => j.state === "queued" && j.lastError === planLimit && j.notBefore! > now());
     if (!reporter && paused && paused.notBefore! < plan.end && now() < plan.end) { await wait(paused.notBefore! - now()); continue; }
     let job: Job | undefined;
-    if (!reporter && now() < plan.end && !paused) job = nextJob(items, plan, await gaps(), now());
+    if (!reporter && now() < plan.end && !paused) job = await nextJob(items, plan, await gaps(), now(), allowed);
     if (!job || now() >= plan.end) {
-      const wake = Math.min(...items.filter(j => j.state === "queued" && j.notBefore! > now()).map(j => j.notBefore!));
+      const wake = Math.min(...items.filter(j => j.state === "queued" && j.notBefore! > now()).map(j => j.notBefore!),
+        health.pausedAt !== undefined && health.retryAt! > now() ? health.retryAt! : Infinity);
       if (!reporter && !paused && wake < Infinity && now() < plan.end) { await wait(Math.max(1, Math.min(wake, plan.end) - now())); continue; }
       job = { kind: "report", idempotencyKey: reportKey, payload: { file: "", round: 0 } };
       if (reporter?.notBefore && reporter.notBefore > now()) { await wait(reporter.notBefore - now()); continue; }
@@ -205,6 +224,25 @@ export async function workNight(queue: WorkQueue, plan: Plan, night: string, gap
         return true;
       }
       if (queue.get(item.id)?.leaseExpiresAt! <= now()) { queue.expireLeases(); continue; }
+      if (error instanceof TirionRunError) {
+        const reason = errorDetails(error).message.replace(/^Tirion did not complete \(exit \d+\): /, "").slice(0, 180);
+        if (health.pausedAt === undefined) {
+          if (reason !== health.reason) health = { reason, jobs: [] };
+          if (!health.jobs.includes(workItem)) health.jobs.push(workItem);
+          if (health.jobs.length >= 3) {
+            health.pausedAt = now();
+            await log.append({ event: "tirion.paused", message: `Tirion keeps failing the same way: ${reason}. Pausing fixes and carrying on with work that needs no Tirion.`, data: { reason } });
+          }
+        }
+        if (health.pausedAt !== undefined) {
+          health.retryAt = now() + 600_000;
+          await saveHealth();
+          queue.defer(leaseId, `Tirion paused: ${health.reason}`, { retryInMs: 600_000 });
+          await note("job.wait", `Paused ${workItem} until Tirion's next check.`);
+          continue;
+        }
+        await saveHealth();
+      }
       const connected = item.kind === "report" || now() >= plan.end || await online(Math.min(10_000, plan.end - now()));
       if (!connected || error instanceof ConnectionLostError) {
         const message = connected ? tirion : offline, delay = connected ? tirionDelay : offlineDelay;
@@ -228,6 +266,16 @@ export async function workNight(queue: WorkQueue, plan: Plan, night: string, gap
     if (isShuttingDown()) return;
     if (queue.get(item.id)?.leaseExpiresAt! <= now()) { queue.expireLeases(); continue; }
     if (renewalError) throw renewalError;
+    if (item.kind === "close") {
+      if (health.pausedAt !== undefined && item.kind === "close") {
+        await log.append({ event: "tirion.recovered", message: "Tirion is working again", data: { reason: health.reason, pausedMs: now() - health.pausedAt } });
+        health = { reason: "", jobs: [] };
+        await saveHealth();
+      } else if (health.pausedAt === undefined && health.jobs.length) {
+        health = { reason: "", jobs: [] };
+        await saveHealth();
+      }
+    }
     offlineDelay = tirionDelay = 60_000;
     queue.complete(leaseId);
     await note("job.done", `Finished ${item.kind}${item.payload.file ? ` for ${item.payload.file}` : ""}.`);

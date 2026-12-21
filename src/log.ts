@@ -158,7 +158,7 @@ function makeEvent(input: LogInput, workItem: string): LogEvent {
   return event;
 }
 
-export const humanEvent = (event: LogInput) => !/checkpoint|^memory\.|^tirion\.session|^heartbeat(?:\.|$)/.test(event.event);
+export const humanEvent = (event: LogInput) => !/checkpoint|^memory\.|^tirion\.session|^tirion\.health$|^heartbeat(?:\.|$)/.test(event.event);
 
 export function readable(event: LogEvent): string {
   const date = new Date(event.time);

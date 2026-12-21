@@ -31,6 +31,14 @@ it("separates shift time, completed work and failed attempts instead of counting
   expect(text).toContain("11 min in scanner stages");
   expect(text).not.toContain("hours worked");
 });
+it.each([true, false])("reports why Tirion paused and the full duration, recovered=%s", recovered => {
+  const event = (minute: number, kind: string, data = {}) => ({ time: new Date(Date.UTC(2026, 11, 19, 20, minute)).toISOString(), pid: 1, workItem: "night", message: kind, event: kind, data });
+  const events = [event(0, "started"), event(2, "tirion.paused", { reason: "terminated by signal 6" }),
+    ...(recovered ? [event(22, "tirion.recovered")] : []), event(32, "shift.summary", { gaps: [] })];
+  const text = summarize(events);
+  expect(text).toContain(`Tirion paused for ${recovered ? 20 : 30} min: terminated by signal 6`);
+  expect(text.includes("still paused at closing")).toBe(!recovered);
+});
 it("accounts for holes, immediate scanner errors, interruptions and explicit five-minute timeouts", () => {
   const event = (minute: number, kind: string, workItem = "hunt:a:r1", message = kind, pid = 1) => ({ event: kind, workItem, message, time: new Date(Date.UTC(2026, 11, 19, 20, minute)).toISOString(), pid });
   expect(timeAccounting([])).toEqual({ shiftMs: 0, workingMs: 0, lostMs: 0, scannerMs: 0, scannerTimeouts: 0 });
