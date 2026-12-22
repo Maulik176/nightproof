@@ -14,15 +14,19 @@
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4b5563?style=flat-square" alt="license | MIT"></a>
 </p>
 
+**For JavaScript and TypeScript teams.** Nightproof plants realistic bugs in a throwaway copy of your code overnight, finds the ones your tests miss, and opens one pull request of tests that catch them.
+
+It needs [Tirion](https://github.com/tirioncode/tirion) (Sonar's coding agent), SonarQube Cloud and GitHub. [Omega](https://github.com/future-agi/omega), Future AGI's agent framework, comes with it and keeps the four agents working all night.
+
 Built for [**Night Shift**](https://www.wemakedevs.org/hackathons/nightshift), the [WeMakeDevs](https://www.wemakedevs.org) hackathon with [Sonar](https://www.sonarsource.com) and [Future AGI](https://github.com/future-agi/omega)
 
-**On two real nights, 363 of 1,596 planted bugs got past hono's tests and Vue's unit tests.<br>The crew published 325 new tests, each proven to fail on the bug it was written for.**
+**On two real nights, 363 of 1,596 planted bugs got past hono's tests and Vue's unit tests.<br>The crew published 325 new tests, each proven to fail on the bug it was written for.**<br>We [planted all 325 bugs again](runs/README.md#replay-of-every-published-test) outside Nightproof: 325 of 325 were caught.
 
 [Demo video (coming Dec 23)](#demo-video) · [Run the demo](docs/OPERATIONS.md#local-demo) (`npm run demo`, no account, about 3 minutes) · [The problem](#the-problem) · [How it uses Tirion, SonarQube and Omega](#built-on-tirion-sonarqube-and-omega) · [Two real nights](#two-unattended-nights) · [For the judges](#for-the-judges)
 
 <img src="docs/images/live-screen-demo.gif" width="900" alt="Offline demo with the crew log on the left and npm run watch live screen on the right">
 
-*Offline demo, sped up 8x: stand-ins for Tirion, SonarQube and GitHub; the live screen (npm run watch) on the right.*
+*Offline demo (no Tirion, SonarQube or GitHub account needed), sped up 8x: stand-ins for Tirion, SonarQube and GitHub; the live screen (npm run watch) on the right.*
 
 </div>
 
@@ -34,7 +38,7 @@ Built for [**Night Shift**](https://www.wemakedevs.org/hackathons/nightshift), t
 - Coverage shows which lines ran, not whether a test would notice if one broke. hono's code has [about 97% coverage](https://sonarcloud.io/component_measures?id=Maulik176_nightproof-hono&metric=coverage). In a throwaway copy, the crew changed its login check to accept [passwords with extra spaces around them](runs/2026-12-19/gaps.json#L63-L70). hono's own tests for that file still passed.
 - Finding those gaps by hand means breaking the code one line at a time and rerunning the tests. It's useful, slow and dull, so it rarely gets done.
 
-**Nightproof does that chore overnight.** In the morning you have one pull request with the missing tests, and a report that starts with what went wrong.
+**Nightproof does that chore overnight.** In the morning you have one pull request with the missing tests, and a report that says what went wrong, not only what worked.
 
 <h2 align="center">The idea in 15 seconds</h2>
 
@@ -45,7 +49,7 @@ Built for [**Night Shift**](https://www.wemakedevs.org/hackathons/nightshift), t
 
 <h2 align="center">Built on Tirion, SonarQube and Omega</h2>
 
-**Built to the Best level: every code change comes from Tirion, and nothing merges until SonarQube's gate passes.** Each tool has its own job, and the crew stops working without any one of them.
+**Built to the Best level: every code change the crew makes at night comes from Tirion, and nothing merges until SonarQube's gate passes.** Each tool has its own job, and the crew stops working without any one of them.
 
 ```mermaid
 flowchart LR
@@ -100,8 +104,8 @@ flowchart LR
 
 | What it does | Where in the code | Proof |
 |---|---|---|
-| Tirion supplies Breaker’s mutations and Writer’s test edits. | [Provider](src/brains/tirion.ts) · [Breaker](src/agents/breaker.ts) · [Writer](src/agents/writer.ts) | [Mutation handoff](runs/2026-12-21-vue/night.log#L19-L23) · [Draft and proof](runs/2026-12-21-vue/night.log#L43-L46) |
-| Tirion wrote all of Nightproof’s code. | [Source](src) · [Tests](test) | [Build history, models and recorded times](docs/BUILT-WITH-TIRION.md) |
+| Tirion supplies Breaker’s mutations and Writer’s test edits. | [Provider](src/brains/tirion.ts) · [Breaker](src/agents/breaker.ts) · [Writer](src/agents/writer.ts) | [Breaker's Tirion session](runs/2026-12-21-vue/log.jsonl#L22) and [its bugs](runs/2026-12-21-vue/night.log#L19-L23) · [Writer's Tirion session](runs/2026-12-21-vue/log.jsonl#L72) and [its proven test](runs/2026-12-21-vue/night.log#L43-L46) |
+| Tirion wrote Nightproof’s code. | [Source](src) · [Tests](test) | [Build history, with the pull requests that have no session record marked](docs/BUILT-WITH-TIRION.md) |
 
 </div>
 
@@ -112,8 +116,8 @@ flowchart LR
 | What it does | Where in the code | Proof |
 |---|---|---|
 | Four named agents hand off written results: Breaker, Referee, Writer and Reporter. | [Hunt](src/flows/hunt.ts) · [Close](src/flows/close.ts) | [Breaker → Referee → Reporter](runs/2026-12-21-vue/night.log#L20-L36) · [Writer → Referee → Reporter](runs/2026-12-21-vue/night.log#L86-L89) |
-| Saves queue progress and resumes interrupted work without repeating finished jobs. | [Queue](src/shift.ts#L57-L72) · [Recovery assertions](scripts/plug-test.ts#L95-L118) | [Real run, stopped mid-job and resumed](runs/2026-12-20-plug-pull/night.log#L203-L206) · [`--kills 100`: 108 interruptions, five jobs completed once each](runs/plug-test-100.log) |
-| Breaker remembers past attempts. Writer remembers why drafts were rejected. | [Memory](src/memory.ts) · [Feedback](src/flows/close.ts#L51-L67) | [Reopen and recall tests](test/memory.test.ts#L34-L65) · [Rejected draft and retry](runs/2026-12-21-vue/night.log#L86-L89) |
+| Saves queue progress and resumes interrupted work without repeating finished jobs. | [Saved queue](src/shift.ts#L57-L60) · [Choosing the next unfinished job](src/shift.ts#L126-L155) · [Recovery assertions](scripts/plug-test.ts#L95-L118) | [Real run, stopped mid-job and resumed](runs/2026-12-20-plug-pull/night.log#L203-L206) · [`--kills 100`: 108 interruptions, five jobs completed once each](runs/plug-test-100.log) |
+| Breaker remembers past attempts. Writer remembers why drafts were rejected. | [Memory](src/memory.ts) · [Feedback](src/flows/close.ts#L51-L67) | [Reopen and recall tests](test/memory.test.ts#L34-L65) · [Writer recalls an earlier rejection](runs/2026-12-21-vue/log.jsonl#L162) |
 | Nightproof records queue steps and handoffs in readable local time. | [Logger](src/log.ts) | [A complete test-to-PR sequence](runs/2026-12-21-vue/night.log#L43-L59) |
 
 </div>
@@ -157,9 +161,9 @@ flowchart LR
 
 <div align="center">
 
-<img src="docs/images/morning-report.png" width="900" alt="The real Vue night's morning handover in nightproof-vue PR 4">
+<img src="docs/images/morning-report.png" width="900" alt="The Vue night's morning handover in nightproof-vue PR 4">
 
-*[The real Vue night's handover, nightproof-vue PR 4][v-pr]*
+*[The Vue night's handover, nightproof-vue PR 4][v-pr]. Rebuilt from that night's saved log at 13:08 the same day, after we improved the report. [The original from 08:31](runs/2026-12-21-vue/pull-request-0831.md) is here too.*
 
 </div>
 
@@ -217,7 +221,7 @@ Close the window in the middle of a job, run the same command, and the crew carr
 | Tirion as the main development tool | [Merged PRs and session records](docs/BUILT-WITH-TIRION.md) |
 | Unchanged SonarQube gate passing on `main` | [Passing main scan](https://github.com/Maulik176/nightproof/runs/156617519590) · [CI waits for the gate](.github/workflows/check.yml#L24-L29) |
 | Omega agents | [Handoffs](runs/2026-12-21-vue/night.log#L19-L46) |
-| Morning report | [Read the handover](runs/2026-12-21-vue/pull-request.md) · [Inspect the full evidence](runs/2026-12-21-vue/report.md) |
+| Morning report | [Read the handover](runs/2026-12-21-vue/pull-request.md) · [The original from 08:31](runs/2026-12-21-vue/pull-request-0831.md) · [Inspect the full evidence](runs/2026-12-21-vue/report.md) |
 
 </div>
 
@@ -287,6 +291,13 @@ Only generated test files can be published. Writer drafts them in a disposable c
 
 Referee **does temporarily edit production source in disposable copies** to plant the bugs. Those mutations are not published, and Nightproof does not edit production files in your original checkout. A disposable copy is not a security boundary: Nightproof runs the target's own tests locally and links installed dependencies, so run it on a machine you trust with that repo.
 
+**Know this before you point it at a shared project:**
+
+- **It writes to SonarQube.** Each missed bug becomes an issue on the target project's `main`, where your whole team sees it until a later scan closes it. Use a separate SonarQube project if you don't want that.
+- **Your tests see your environment variables.** Nightproof removes only `SONAR_TOKEN`, `GH_TOKEN` and `GITHUB_TOKEN`. Start it from a shell without other secrets.
+- **There is no spending limit.** Only the closing time and your Tirion plan stop it. The two nights used 287 and 299 Tirion sessions.
+- **A full night is a big review.** The two pull requests added 60 and 30 test files. For a shorter list, pick the files with `--files` or set an earlier `--until`.
+
 <div align="center">
 
 | Boundary | Code that enforces or implements it |
@@ -337,7 +348,7 @@ Tirion usage counts against your own model plan. There is no guessed price here;
 
 <h2 align="center">We found a bug in Tirion</h2>
 
-During Night 2, disposable workspaces accumulated on the Mac. Our [incident estimate](runs/README.md#sandbox-incident) was roughly 675 crew jobs across runs and a sandbox profile of about 400 KB. Every shell command in the affected Writer sessions aborted in `serialize.c`. The Vue shift itself had completed 276 queue jobs. Then came the [07:37 failure](runs/2026-12-21-vue/night.log#L1885-L1887).
+During Night 2, disposable workspaces accumulated on the Mac. Our [incident estimate](runs/README.md#sandbox-incident) was roughly 675 crew jobs across runs and a sandbox profile of about 400 KB. Every shell command in the affected Writer sessions aborted in `serialize.c`. The Vue shift itself had completed 276 queue jobs. Then came the [07:37 failure](runs/2026-12-21-vue/night.log#L1885-L1887), logged only as "Tirion did not complete"; we found the cause the next morning.
 
 The [handover records 56 sandbox failures](runs/2026-12-21-vue/pull-request.md#what-went-wrong). [PR #17](https://github.com/Maulik176/nightproof/pull/17) changed Nightproof’s cleanup. The change was to [remove the disposable Tirion workspace after each job](src/brains/tirion.ts#L252-L260) and sweep leftovers at startup. We reported it to the Tirion team with the cause and steps to reproduce: [tirioncode/tirion#7](https://github.com/tirioncode/tirion/issues/7).
 
@@ -349,7 +360,7 @@ The [handover records 56 sandbox failures](runs/2026-12-21-vue/pull-request.md#w
 
 <h2 align="center">AI tools used</h2>
 
-- **[Tirion](docs/BUILT-WITH-TIRION.md)** wrote all of Nightproof's code.
+- **[Tirion](docs/BUILT-WITH-TIRION.md)** wrote Nightproof's code.
 - **The overnight crew** used [GPT-6.1 Terra](nightproof.config.json#L24-L25) as its everyday model, through Tirion.
 - **Claude (Anthropic)** was used for planning, research, reviews, the demo video and this README's layout and banner, not for Nightproof's code.
 
