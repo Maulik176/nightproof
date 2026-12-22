@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/images/banner.png" width="100%" alt="Nightproof: it works the night shift, you sleep">
+<img src="docs/images/banner.png" width="100%" alt="Nightproof: Green isn't proof. Nightproof is.">
 
 <h1>Nightproof</h1>
 
@@ -14,19 +14,27 @@
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4b5563?style=flat-square" alt="license | MIT"></a>
 </p>
 
-**[76% of developers and engineering managers in Sonar’s survey](https://www.sonarsource.com/blog/state-of-code-developer-survey-report-2027/) say they generate AI code faster than they can verify it.**
+Built for [**Night Shift**](https://www.wemakedevs.org/hackathons/nightshift), the [WeMakeDevs](https://www.wemakedevs.org) hackathon with [Sonar](https://www.sonarsource.com) and [Future AGI](https://github.com/future-agi/omega)
 
-A green suite still leaves a question: if someone broke this line tomorrow, would a test notice?
+**On two real nights, 363 of 1,596 planted bugs got past hono's tests and Vue's unit tests.<br>The crew published 325 new tests, each proven to fail on the bug it was written for.**
 
-[Demo video (coming Dec 23)](#demo-video) · [Run the demo](docs/OPERATIONS.md#local-demo) (`npm run demo`, no account, about 3 minutes) · [How it works](#the-idea-in-15-seconds) · [Two real nights](#two-unattended-nights) · [For the judges](#for-the-judges)
+[Demo video (coming Dec 23)](#demo-video) · [Run the demo](docs/OPERATIONS.md#local-demo) (`npm run demo`, no account, about 3 minutes) · [The problem](#the-problem) · [How it uses Tirion, SonarQube and Omega](#built-on-tirion-sonarqube-and-omega) · [Two real nights](#two-unattended-nights) · [For the judges](#for-the-judges)
 
 <img src="docs/images/live-screen-demo.gif" width="900" alt="Offline demo with the crew log on the left and npm run watch live screen on the right">
 
 *Offline demo, sped up 8x: stand-ins for Tirion, SonarQube and GitHub; the live screen (npm run watch) on the right.*
 
-**Built to the Best level: every code change comes from Tirion, and nothing merges until SonarQube's gate passes.**
-
 </div>
+
+<h2 align="center">The problem</h2>
+
+**Teams merge AI-written code faster than they can check it, and a green test run doesn't tell them what the tests would miss.**
+
+- [In Sonar's latest survey](https://www.sonarsource.com/blog/state-of-code-developer-survey-report-2027/), 76% of developers and engineering managers say they generate AI code faster than they can verify it. The share who always check it before committing fell from 48% to 39%.
+- Coverage shows which lines ran, not whether a test would notice if one broke. hono's code has [about 97% coverage](https://sonarcloud.io/component_measures?id=Maulik176_nightproof-hono&metric=coverage). In a throwaway copy, the crew changed its login check to accept [passwords with extra spaces around them](runs/2026-12-19/gaps.json#L63-L70). hono's own tests for that file still passed.
+- Finding those gaps by hand means breaking the code one line at a time and rerunning the tests. It's useful, slow and dull, so it rarely gets done.
+
+**Nightproof does that chore overnight.** In the morning you have one pull request with the missing tests, and a report that starts with what went wrong.
 
 <h2 align="center">The idea in 15 seconds</h2>
 
@@ -34,6 +42,194 @@ A green suite still leaves a question: if someone broke this line tomorrow, woul
 2. **Breaker plants plausible mistakes with Tirion.** For example, [use `slotScopeIds[0]` instead of `slotScopeIds[i]`](runs/2026-12-21-vue/pull-request.md#best-catches). Nested content can lose styles.
 3. **Referee runs the project’s own tests.** For each miss, Writer uses Tirion to write a test. Referee makes it pass on the original code and fail with the bug. A model never decides the verdict.
 4. **SonarQube gates one pull request.** Reporter turns the evidence into a [morning handover](runs/2026-12-21-vue/pull-request.md). You decide what to merge.
+
+<h2 align="center">Built on Tirion, SonarQube and Omega</h2>
+
+**Built to the Best level: every code change comes from Tirion, and nothing merges until SonarQube's gate passes.** Each tool has its own job, and the crew stops working without any one of them.
+
+```mermaid
+flowchart LR
+  S[SonarQube measures] --> R[Ranked files] --> Q[Omega shift]
+  Q --> B["Breaker (Omega)"] & F["Referee (Omega)"] & W["Writer (Omega)"] & H["Reporter (Omega)"]
+  B --> T[Tirion]
+  W --> T
+  T --> C[Disposable copy]
+  F -->|runs tests| C
+  C -->|proven tests| P[One pull request]
+  P --> G{SonarQube gate}
+  G -->|rejection| W
+  G -->|result| H
+  F -->|proofs| H
+  H --> M[Morning report]
+  classDef sonar fill:#dbeafe,stroke:#1d4ed8,color:#172554
+  classDef tirion fill:#f3e8ff,stroke:#7e22ce,color:#3b0764
+  classDef omega fill:#dcfce7,stroke:#15803d,color:#14532d
+  classDef neutral fill:#f3f4f6,stroke:#4b5563,color:#111827
+  class S,G sonar
+  class T tirion
+  class Q,B,F,W,H omega
+  class R,C,P,M neutral
+```
+
+*Blue: SonarQube · Purple: Tirion · Green: Omega shift and agents · Grey: outputs and disposable copy.*
+
+<h3 align="center">SonarQube decides what to work on, and what gets through</h3>
+
+<div align="center">
+
+| What it does | Where in the code | Proof |
+|---|---|---|
+| SonarQube supplies the measures for file ranking. | [Scoring and sort](src/sonar/rank.ts#L10-L24) | [Saved risk order](runs/2026-12-19/rank.json) |
+| SonarQube holds missed mutations as issues on the target’s `main`. | [Issue import](src/sonar/gap-report.ts) · [Selection](src/sonar/next-gap.ts) | [Main scan and work list](runs/2026-12-21-vue/night.log#L38-L44) |
+| SonarQube checks each target PR revision and gates Nightproof’s own PRs. | [Publish guard](src/flows/publish.ts) · [CI](.github/workflows/check.yml#L22-L29) | [Vue replay][v-replay] · [Nightproof PR check](https://github.com/Maulik176/nightproof/pull/18#issuecomment-7904854552) |
+| Findings changed our code: unreliable sorting and process lookup through `PATH`. | [Ranking](src/sonar/rank.ts) · [Scanner](src/sonar/scanner.ts) | [PR #5](https://github.com/Maulik176/nightproof/pull/5): [failed](https://github.com/Maulik176/nightproof/runs/155075238658) → [fix](https://github.com/Maulik176/nightproof/commit/8fa4ec5759c4c2844176e52bbd561b742c6231e0). [PR #17](https://github.com/Maulik176/nightproof/pull/17): [failed](https://github.com/Maulik176/nightproof/runs/156545619499) → [fix](https://github.com/Maulik176/nightproof/commit/813b525c0d86c06d0de901f23e3ceac3c5b3f977). |
+
+</div>
+
+<div align="center">
+
+<img src="docs/images/sonar-gaps.png" width="800" alt="SonarQube showing hono's 178 open gaps as issues on main">
+
+*SonarQube holds hono's 178 open gaps as issues on main*
+
+</div>
+
+<h3 align="center">Tirion writes every code change</h3>
+
+<div align="center">
+
+| What it does | Where in the code | Proof |
+|---|---|---|
+| Tirion supplies Breaker’s mutations and Writer’s test edits. | [Provider](src/brains/tirion.ts) · [Breaker](src/agents/breaker.ts) · [Writer](src/agents/writer.ts) | [Mutation handoff](runs/2026-12-21-vue/night.log#L19-L23) · [Draft and proof](runs/2026-12-21-vue/night.log#L43-L46) |
+| Tirion wrote all of Nightproof’s code. | [Source](src) · [Tests](test) | [Build history, models and recorded times](docs/BUILT-WITH-TIRION.md) |
+
+</div>
+
+<h3 align="center">Omega runs the crew all night</h3>
+
+<div align="center">
+
+| What it does | Where in the code | Proof |
+|---|---|---|
+| Four named agents hand off written results: Breaker, Referee, Writer and Reporter. | [Hunt](src/flows/hunt.ts) · [Close](src/flows/close.ts) | [Breaker → Referee → Reporter](runs/2026-12-21-vue/night.log#L20-L36) · [Writer → Referee → Reporter](runs/2026-12-21-vue/night.log#L86-L89) |
+| Saves queue progress and resumes interrupted work without repeating finished jobs. | [Queue](src/shift.ts#L57-L72) · [Recovery assertions](scripts/plug-test.ts#L95-L118) | [Real run, stopped mid-job and resumed](runs/2026-12-20-plug-pull/night.log#L203-L206) · [`--kills 100`: 108 interruptions, five jobs completed once each](runs/plug-test-100.log) |
+| Breaker remembers past attempts. Writer remembers why drafts were rejected. | [Memory](src/memory.ts) · [Feedback](src/flows/close.ts#L51-L67) | [Reopen and recall tests](test/memory.test.ts#L34-L65) · [Rejected draft and retry](runs/2026-12-21-vue/night.log#L86-L89) |
+| Nightproof records queue steps and handoffs in readable local time. | [Logger](src/log.ts) | [A complete test-to-PR sequence](runs/2026-12-21-vue/night.log#L43-L59) |
+
+</div>
+
+<details>
+<summary>See a real handoff: Referee rejects a test, Writer fixes it (Vue night, 00:32 to 00:34)</summary>
+
+```text
+00:32  system  Finished list for packages/compiler-sfc/src/compileScript.ts.
+00:32  system  Starting close for packages/compiler-sfc/src/compileScript.ts.
+00:33  writer  writer to referee for packages/compiler-sfc/src/compileScript.ts: test: Added one test comparing generated CSS variable names for a prefixed scope ID. The requested Vitest command passed.
+00:33  referee  referee to writer for packages/compiler-sfc/src/compileScript.ts: REJECTED: Type check failed in the new test file
+00:34  writer  writer to referee for packages/compiler-sfc/src/compileScript.ts: test: Added a test comparing generated script and style CSS variable names for a prefixed scope ID. The specified Vitest command passed. The earlier refutation is addressed: the compileStyle options include the required filename, though the permitted check does not separately type-check the test.
+00:34  referee  referee to reporter for packages/compiler-sfc/src/compileScript.ts: CLOSED: Added a test comparing generated script and style CSS variable names for a prefixed scope ID. The specified Vitest command passed. The earlier refutation is addressed: the compileStyle options include the required filename, though the permitted check does not separately type-check the test.
+00:34  system  Finished close for packages/compiler-sfc/src/compileScript.ts.
+00:34  system  Starting close for packages/compiler-sfc/src/compileScript.ts.
+```
+
+[Archived night log, lines 84–91](runs/2026-12-21-vue/night.log#L84-L91)
+
+</details>
+
+<h2 align="center">Two unattended nights</h2>
+
+<div align="center">
+
+| Result | [Night 1: hono][hono] | [Night 2: Vue][vue] |
+|---|---:|---:|
+| Local dates (IST) | [Dec 19–20, 2026][hono] | [Dec 21, 2026][vue] |
+| Unattended | [8 h 41 min](runs/2026-12-19/log.jsonl) | [8 h 14 min](runs/2026-12-21-vue/log.jsonl) |
+| Log start → end | [23:54](runs/2026-12-19/night.log#L1) → [08:36](runs/2026-12-19/night.log#L3071) | [00:16](runs/2026-12-21-vue/night.log#L1) → [08:31](runs/2026-12-21-vue/night.log#L2163) |
+| Source files hunted | [69][hono] | [38][vue] |
+| Bugs planted | [1,030][h-report] | [566][v-report] |
+| Caught by existing tests | [855][h-report] | [378][v-report] |
+| Missed by existing tests | [175][h-report] | [188][v-report] |
+| Tests proven that night | [170][h-report] | [177][v-report] |
+| Tests published | [165 in 60 files][h-pr] | [160 in 30 files][v-pr] |
+| Morning pull request | [hono #6][h-pr] | [Vue #4][v-pr] |
+
+</div>
+
+<div align="center">
+
+<img src="docs/images/morning-report.png" width="900" alt="The real Vue night's morning handover in nightproof-vue PR 4">
+
+*[The real Vue night's handover, nightproof-vue PR 4][v-pr]*
+
+</div>
+
+These are **planted mutations**, not defects found in either framework. Vue ran [unit tests, excluding browser, end-to-end and one spec file](runs/2026-12-21-vue/pull-request.md#what-went-wrong). Elapsed time includes failed attempts. The clocks above hide seconds.
+
+[Five hono proofs stayed local][h-report]. Vue’s [177 proofs = 160 published + 17 withdrawn][v-report]. Published tests can close gaps carried over from earlier runs. [Recount the nights](runs/README.md#recount-both-nights). Inspect individual attempts for [hono](runs/2026-12-19/gaps.json). Inspect individual attempts for [Vue](runs/2026-12-21-vue/gaps.json).
+
+<h2 align="center">The night we took back 17 tests</h2>
+
+At [04:18](runs/2026-12-21-vue/night.log#L1007-L1014), SonarQube stopped publication. It [rejected a batch on the Vue PR](https://github.com/Maulik176/nightproof-vue/commit/5d6cbc1c8269142bfb32d89d195766c06e8d0580). It wanted parameterized tests: one shared test run with several sets of inputs. Referee needed a directly named test to prove each gap and refused Writer’s repair—the revised tests Writer drafted to satisfy SonarQube. Nightproof [withdrew 12 tests](https://github.com/Maulik176/nightproof-vue/commit/8c53ea0e57388f5f72969954701b72e66bac2693).
+
+At [05:49](runs/2026-12-21-vue/night.log#L1375-L1382), SonarQube's gate [rejected another batch](https://github.com/Maulik176/nightproof-vue/commit/f3e0996ba287db5923216adc320e659da23e20c8). This time Writer’s repair **missed the very bug the test was meant to catch**. Referee refused it. The crew [withdrew five more](https://github.com/Maulik176/nightproof-vue/commit/13f3d9e5ca39779f919b3212db1331dc4b9c5364).
+
+[Both re-scans passed](runs/2026-12-21-vue/pull-request.md#sonarqube--the-replay). The gate stayed put. The tests came out.
+
+<div align="center">
+
+<table align="center">
+<tr>
+<td valign="top" width="50%">
+<img src="docs/images/gate-rejected.png" width="440" alt="Vue PR evidence showing SonarQube rejecting the batch at 04:18">
+<br><em>04:18, SonarQube's gate rejects a batch</em>
+</td>
+<td valign="top" width="50%">
+<img src="docs/images/test-that-lied.png" width="440" alt="Writer drafts that passed on the original code but missed the planted bug and were rejected by Referee">
+<br><em>Writer's drafts that missed the planted bug, rejected by Referee</em>
+</td>
+</tr>
+</table>
+
+</div>
+
+<h2 align="center">Pull the plug</h2>
+
+Close the window in the middle of a job, run the same command, and the crew carries on. No finished job was repeated: [here is the log](runs/2026-12-20-plug-pull/night.log#L203-L206).
+
+<div align="center">
+
+<img src="docs/images/plug-pull-resume.gif" width="800" alt="Real hono run interrupted by closing the shift window at 19:51, then resumed with two jobs already finished">
+
+<table align="center">
+<tr><td><em><a href="runs/README.md#plug-pull-on-a-real-run">Real hono run, Dec 20</a>: the shift's window is closed mid-job at 19:51; the same command resumes it: 'Resumed with 2 jobs already finished.' · 100 hard kills: <a href="runs/plug-test-100.log">runs/plug-test-100.log</a></em></td></tr>
+</table>
+
+</div>
+
+<h2 align="center">For the judges</h2>
+
+<div align="center">
+
+| Requirement | Check it |
+|---|---|
+| 6+ hours unattended | [Two shifts, timestamps and heartbeat journals](runs/README.md) |
+| Pull the plug | [Real run, stopped mid-job and resumed](runs/2026-12-20-plug-pull/night.log#L203-L206) · [108 automated interruptions](runs/plug-test-100.log) · [Test code](scripts/plug-test.ts) |
+| Tirion as the main development tool | [Merged PRs and session records](docs/BUILT-WITH-TIRION.md) |
+| Unchanged SonarQube gate passing on `main` | [Passing main scan](https://github.com/Maulik176/nightproof/runs/156617519590) · [CI waits for the gate](.github/workflows/check.yml#L24-L29) |
+| Omega agents | [Handoffs](runs/2026-12-21-vue/night.log#L19-L46) |
+| Morning report | [Read the handover](runs/2026-12-21-vue/pull-request.md) · [Inspect the full evidence](runs/2026-12-21-vue/report.md) |
+
+</div>
+
+**Which project is judged?** [**Nightproof**](https://sonarcloud.io/dashboard?id=Maulik176_nightproof) is the submission. It uses the unchanged built-in **Sonar way** gate. [nightproof-hono][h-pr] is a test-target copy. So is [nightproof-vue][v-pr]. Their [stricter gate](docs/DESIGN.md#10-sonarqube) also rejects new issues.
+
+<div align="center">
+
+<img src="docs/images/nightproof-gate.png" width="900" alt="Nightproof's own main analysis showing the Sonar way quality gate passed">
+
+*Nightproof's own main: Sonar way gate passed*
+
+</div>
 
 <h2 align="center">Try it on your project</h2>
 
@@ -103,61 +299,16 @@ Referee **does temporarily edit production source in disposable copies** to plan
 
 </div>
 
-<h2 align="center">The night we took back 17 tests</h2>
+<h2 align="center">Run it every night</h2>
 
-At [04:18](runs/2026-12-21-vue/night.log#L1007-L1014), SonarQube stopped publication. It [rejected a batch on the Vue PR](https://github.com/Maulik176/nightproof-vue/commit/5d6cbc1c8269142bfb32d89d195766c06e8d0580). It wanted parameterized tests: one shared test run with several sets of inputs. Referee needed a directly named test to prove each gap and refused Writer’s repair—the revised tests Writer drafted to satisfy SonarQube. Nightproof [withdrew 12 tests](https://github.com/Maulik176/nightproof-vue/commit/8c53ea0e57388f5f72969954701b72e66bac2693).
+[Configure and check the target](docs/OPERATIONS.md#connect-a-project). Use the [launchd plist](docs/schedule/nightproof.plist) on a macOS team machine or self-hosted runner. Or use the [cron line](docs/schedule/nightproof.cron). [GitHub-hosted jobs stop at six hours](https://docs.github.com/en/actions/reference/limits).
 
-At [05:49](runs/2026-12-21-vue/night.log#L1375-L1382), SonarQube's gate [rejected another batch](https://github.com/Maulik176/nightproof-vue/commit/f3e0996ba287db5923216adc320e659da23e20c8). This time Writer’s repair **missed the very bug the test was meant to catch**. Referee refused it. The crew [withdrew five more](https://github.com/Maulik176/nightproof-vue/commit/13f3d9e5ca39779f919b3212db1331dc4b9c5364).
+```sh
+node src/cli.ts start --until 06:30 --night "$(date +%Y-%m-%d)"
+```
+Watch a real night in a second window: `npm run watch -- --night "$(date +%Y-%m-%d)"`.
 
-[Both re-scans passed](runs/2026-12-21-vue/pull-request.md#sonarqube--the-replay). The gate stayed put. The tests came out.
-
-<div align="center">
-
-<table align="center">
-<tr>
-<td valign="top" width="50%">
-<img src="docs/images/gate-rejected.png" width="440" alt="Vue PR evidence showing SonarQube rejecting the batch at 04:18">
-<br><em>04:18, SonarQube's gate rejects a batch</em>
-</td>
-<td valign="top" width="50%">
-<img src="docs/images/test-that-lied.png" width="440" alt="Writer drafts that passed on the original code but missed the planted bug and were rejected by Referee">
-<br><em>Writer's drafts that missed the planted bug, rejected by Referee</em>
-</td>
-</tr>
-</table>
-
-</div>
-
-<h2 align="center">Two unattended nights</h2>
-
-<div align="center">
-
-| Result | [Night 1: hono][hono] | [Night 2: Vue][vue] |
-|---|---:|---:|
-| Local dates (IST) | [Dec 19–20, 2026][hono] | [Dec 21, 2026][vue] |
-| Unattended | [8 h 41 min](runs/2026-12-19/log.jsonl) | [8 h 14 min](runs/2026-12-21-vue/log.jsonl) |
-| Log start → end | [23:54](runs/2026-12-19/night.log#L1) → [08:36](runs/2026-12-19/night.log#L3071) | [00:16](runs/2026-12-21-vue/night.log#L1) → [08:31](runs/2026-12-21-vue/night.log#L2163) |
-| Source files hunted | [69][hono] | [38][vue] |
-| Bugs planted | [1,030][h-report] | [566][v-report] |
-| Caught by existing tests | [855][h-report] | [378][v-report] |
-| Missed by existing tests | [175][h-report] | [188][v-report] |
-| Tests proven that night | [170][h-report] | [177][v-report] |
-| Tests published | [165 in 60 files][h-pr] | [160 in 30 files][v-pr] |
-| Morning pull request | [hono #6][h-pr] | [Vue #4][v-pr] |
-
-</div>
-
-<div align="center">
-
-<img src="docs/images/morning-report.png" width="900" alt="The real Vue night's morning handover in nightproof-vue PR 4">
-
-*[The real Vue night's handover, nightproof-vue PR 4][v-pr]*
-
-</div>
-
-These are **planted mutations**, not defects found in either framework. Vue ran [unit tests, excluding browser, end-to-end and one spec file](runs/2026-12-21-vue/pull-request.md#what-went-wrong). Elapsed time includes failed attempts. The clocks above hide seconds.
-
-[Five hono proofs stayed local][h-report]. Vue’s [177 proofs = 160 published + 17 withdrawn][v-report]. Published tests can close gaps carried over from earlier runs. [Recount the nights](runs/README.md#recount-both-nights). Inspect individual attempts for [hono](runs/2026-12-19/gaps.json). Inspect individual attempts for [Vue](runs/2026-12-21-vue/gaps.json).
+[Scheduling and recovery](docs/schedule/README.md). [Configuration and individual commands](docs/OPERATIONS.md).
 
 <h2 align="center">Cost and time</h2>
 
@@ -184,132 +335,11 @@ These are measured run totals, not estimates for your project. Job starts includ
 
 Tirion usage counts against your own model plan. There is no guessed price here; the archived runs do not establish what another project's night will cost.
 
-<h2 align="center">Architecture</h2>
-
-```mermaid
-flowchart LR
-  S[SonarQube measures] --> R[Ranked files] --> Q[Omega shift]
-  Q --> B["Breaker (Omega)"] & F["Referee (Omega)"] & W["Writer (Omega)"] & H["Reporter (Omega)"]
-  B --> T[Tirion]
-  W --> T
-  T --> C[Disposable copy]
-  F -->|runs tests| C
-  C -->|proven tests| P[One pull request]
-  P --> G{SonarQube gate}
-  G -->|rejection| W
-  G -->|result| H
-  F -->|proofs| H
-  H --> M[Morning report]
-  classDef sonar fill:#dbeafe,stroke:#1d4ed8,color:#172554
-  classDef tirion fill:#f3e8ff,stroke:#7e22ce,color:#3b0764
-  classDef omega fill:#dcfce7,stroke:#15803d,color:#14532d
-  classDef neutral fill:#f3f4f6,stroke:#4b5563,color:#111827
-  class S,G sonar
-  class T tirion
-  class Q,B,F,W,H omega
-  class R,C,P,M neutral
-```
-
-*Blue: SonarQube · Purple: Tirion · Green: Omega shift and agents · Grey: outputs and disposable copy.*
-
-<h2 align="center">How Tirion and SonarQube are used</h2>
-
-<div align="center">
-
-| What it does | Where in the code | Proof |
-|---|---|---|
-| Tirion supplies Breaker’s mutations and Writer’s test edits. | [Provider](src/brains/tirion.ts) · [Breaker](src/agents/breaker.ts) · [Writer](src/agents/writer.ts) | [Mutation handoff](runs/2026-12-21-vue/night.log#L19-L23) · [Draft and proof](runs/2026-12-21-vue/night.log#L43-L46) |
-| Tirion wrote all of Nightproof’s code. | [Source](src) · [Tests](test) | [Build history, models and recorded times](docs/BUILT-WITH-TIRION.md) |
-| SonarQube supplies the measures for file ranking. | [Scoring and sort](src/sonar/rank.ts#L10-L24) | [Saved risk order](runs/2026-12-19/rank.json) |
-| SonarQube holds missed mutations as issues on the target’s `main`. | [Issue import](src/sonar/gap-report.ts) · [Selection](src/sonar/next-gap.ts) | [Main scan and work list](runs/2026-12-21-vue/night.log#L38-L44) |
-| SonarQube checks each target PR revision and gates Nightproof’s own PRs. | [Publish guard](src/flows/publish.ts) · [CI](.github/workflows/check.yml#L22-L29) | [Vue replay][v-replay] · [Nightproof PR check](https://github.com/Maulik176/nightproof/pull/18#issuecomment-7904854552) |
-| Findings changed our code: unreliable sorting and process lookup through `PATH`. | [Ranking](src/sonar/rank.ts) · [Scanner](src/sonar/scanner.ts) | [PR #5](https://github.com/Maulik176/nightproof/pull/5): [failed](https://github.com/Maulik176/nightproof/runs/155075238658) → [fix](https://github.com/Maulik176/nightproof/commit/8fa4ec5759c4c2844176e52bbd561b742c6231e0). [PR #17](https://github.com/Maulik176/nightproof/pull/17): [failed](https://github.com/Maulik176/nightproof/runs/156545619499) → [fix](https://github.com/Maulik176/nightproof/commit/813b525c0d86c06d0de901f23e3ceac3c5b3f977). |
-
-</div>
-
-<div align="center">
-
-<img src="docs/images/sonar-gaps.png" width="800" alt="SonarQube showing hono's 178 open gaps as issues on main">
-
-*SonarQube holds hono's 178 open gaps as issues on main*
-
-</div>
-
-<h2 align="center">How Omega is used</h2>
-
-<div align="center">
-
-| What it does | Where in the code | Proof |
-|---|---|---|
-| Four named agents hand off written results: Breaker, Referee, Writer and Reporter. | [Hunt](src/flows/hunt.ts) · [Close](src/flows/close.ts) | [Breaker → Referee → Reporter](runs/2026-12-21-vue/night.log#L20-L36) · [Writer → Referee → Reporter](runs/2026-12-21-vue/night.log#L86-L89) |
-| Saves queue progress and resumes interrupted work without repeating finished jobs. | [Queue](src/shift.ts#L57-L72) · [Recovery assertions](scripts/plug-test.ts#L95-L118) | [`--kills 100`: 108 interruptions, five jobs completed once each](runs/plug-test-100.log) |
-| Breaker remembers past attempts. Writer remembers why drafts were rejected. | [Memory](src/memory.ts) · [Feedback](src/flows/close.ts#L51-L67) | [Reopen and recall tests](test/memory.test.ts#L34-L65) · [Rejected draft and retry](runs/2026-12-21-vue/night.log#L86-L89) |
-| Nightproof records queue steps and handoffs in readable local time. | [Logger](src/log.ts) | [A complete test-to-PR sequence](runs/2026-12-21-vue/night.log#L43-L59) |
-
-</div>
-
-The table links Breaker’s earlier handoff. This consecutive excerpt shows Writer → Referee → Writer → Referee → Reporter, including a rejected draft and retry:
-
-```text
-00:32  system  Finished list for packages/compiler-sfc/src/compileScript.ts.
-00:32  system  Starting close for packages/compiler-sfc/src/compileScript.ts.
-00:33  writer  writer to referee for packages/compiler-sfc/src/compileScript.ts: test: Added one test comparing generated CSS variable names for a prefixed scope ID. The requested Vitest command passed.
-00:33  referee  referee to writer for packages/compiler-sfc/src/compileScript.ts: REJECTED: Type check failed in the new test file
-00:34  writer  writer to referee for packages/compiler-sfc/src/compileScript.ts: test: Added a test comparing generated script and style CSS variable names for a prefixed scope ID. The specified Vitest command passed. The earlier refutation is addressed: the compileStyle options include the required filename, though the permitted check does not separately type-check the test.
-00:34  referee  referee to reporter for packages/compiler-sfc/src/compileScript.ts: CLOSED: Added a test comparing generated script and style CSS variable names for a prefixed scope ID. The specified Vitest command passed. The earlier refutation is addressed: the compileStyle options include the required filename, though the permitted check does not separately type-check the test.
-00:34  system  Finished close for packages/compiler-sfc/src/compileScript.ts.
-00:34  system  Starting close for packages/compiler-sfc/src/compileScript.ts.
-```
-
-<div align="center">
-
-| Verbatim excerpt | Source |
-|---|---|
-| Vue handoffs, lines 84–91 | [Archived night log](runs/2026-12-21-vue/night.log#L84-L91) |
-
-</div>
-
-<h2 align="center">For the judges</h2>
-
-<div align="center">
-
-| Requirement | Check it |
-|---|---|
-| 6+ hours unattended | [Two shifts, timestamps and heartbeat journals](runs/README.md) |
-| Pull the plug | [Interruption harness](scripts/plug-test.ts) · [Result](runs/plug-test-100.log) |
-| Tirion as the main development tool | [Merged PRs and session records](docs/BUILT-WITH-TIRION.md) |
-| Unchanged SonarQube gate passing on `main` | [Passing main scan](https://github.com/Maulik176/nightproof/runs/156617519590) · [CI waits for the gate](.github/workflows/check.yml#L24-L29) |
-| Omega agents | [Handoffs](runs/2026-12-21-vue/night.log#L19-L46) |
-| Morning report | [Read the handover](runs/2026-12-21-vue/pull-request.md) · [Inspect the full evidence](runs/2026-12-21-vue/report.md) |
-
-</div>
-
-<div align="center">
-
-<img src="docs/images/plug-pull-resume.gif" width="800" alt="Real hono run interrupted by closing the shift window at 19:51, then resumed with two jobs already finished">
-
-<table align="center">
-<tr><td><em><a href="runs/README.md">Real hono run, Dec 20</a>: the shift's window is closed mid-job at 19:51; the same command resumes it: 'Resumed with 2 jobs already finished.' · 100 hard kills: <a href="runs/plug-test-100.log">runs/plug-test-100.log</a></em></td></tr>
-</table>
-
-</div>
-
 <h2 align="center">We found a bug in Tirion</h2>
 
 During Night 2, disposable workspaces accumulated on the Mac. Our [incident estimate](runs/README.md#sandbox-incident) was roughly 675 crew jobs across runs and a sandbox profile of about 400 KB. Every shell command in the affected Writer sessions aborted in `serialize.c`. The Vue shift itself had completed 276 queue jobs. Then came the [07:37 failure](runs/2026-12-21-vue/night.log#L1885-L1887).
 
-The [handover records 56 sandbox failures](runs/2026-12-21-vue/pull-request.md#what-went-wrong). [PR #17](https://github.com/Maulik176/nightproof/pull/17) changed Nightproof’s cleanup. The change was to [remove the disposable Tirion workspace after each job](src/brains/tirion.ts#L252-L260) and sweep leftovers at startup.
-
-<h2 align="center">Run it every night</h2>
-
-[Configure and check the target](docs/OPERATIONS.md#connect-a-project). Use the [launchd plist](docs/schedule/nightproof.plist) on a macOS team machine or self-hosted runner. Or use the [cron line](docs/schedule/nightproof.cron). [GitHub-hosted jobs stop at six hours](https://docs.github.com/en/actions/reference/limits).
-
-```sh
-node src/cli.ts start --until 06:30 --night "$(date +%Y-%m-%d)"
-```
-Watch a real night in a second window: `npm run watch -- --night "$(date +%Y-%m-%d)"`.
-
-[Scheduling and recovery](docs/schedule/README.md). [Configuration and individual commands](docs/OPERATIONS.md).
+The [handover records 56 sandbox failures](runs/2026-12-21-vue/pull-request.md#what-went-wrong). [PR #17](https://github.com/Maulik176/nightproof/pull/17) changed Nightproof’s cleanup. The change was to [remove the disposable Tirion workspace after each job](src/brains/tirion.ts#L252-L260) and sweep leftovers at startup. We reported it to the Tirion team with the cause and steps to reproduce: [tirioncode/tirion#7](https://github.com/tirioncode/tirion/issues/7).
 
 <h2 align="center">Honest limits</h2>
 
@@ -317,21 +347,11 @@ Watch a real night in a second window: `npm run watch -- --night "$(date +%Y-%m-
 - Use an awake macOS or Linux machine. Keep the laptop lid open. At [15% battery](src/power.ts#L63-L65) the shift pauses; plug in and reuse the original night name.
 - A passing test proves detection of a specific mutation, not complete coverage. [Timeouts and skipped work](docs/OPERATIONS.md#inspect-individual-stages) affect the results.
 
-<h2 align="center">Which project is judged?</h2>
-
-[**Nightproof**](https://sonarcloud.io/dashboard?id=Maulik176_nightproof) is the submission. It uses the unchanged built-in **Sonar way** gate. [nightproof-hono][h-pr] is a test-target copy. So is [nightproof-vue][v-pr]. Their [stricter gate](docs/DESIGN.md#10-sonarqube) also rejects new issues.
-
-<div align="center">
-
-<img src="docs/images/nightproof-gate.png" width="900" alt="Nightproof's own main analysis showing the Sonar way quality gate passed">
-
-*Nightproof's own main: Sonar way gate passed*
-
-</div>
-
 <h2 align="center">AI tools used</h2>
 
-[Tirion](docs/BUILT-WITH-TIRION.md) wrote all the code with GPT-6.1 Sol, GPT-6.2 Astra and GPT-6.3 Astra. The overnight crew used [GPT-6.1 Terra](nightproof.config.json#L24-L25) as its everyday model. Claude (Anthropic) helped with planning, research and reviews. Claude designed the README banner from the real run numbers, and made the last README layout commit after Tirion’s model quota ran out.
+- **[Tirion](docs/BUILT-WITH-TIRION.md)** wrote all of Nightproof's code.
+- **The overnight crew** used [GPT-6.1 Terra](nightproof.config.json#L24-L25) as its everyday model, through Tirion.
+- **Claude (Anthropic)** was used for planning, research, reviews, the demo video and this README's layout and banner, not for Nightproof's code.
 
 <a id="demo-video"></a>
 **Demo video: coming Dec 23.** Until then, [run the offline demo](docs/OPERATIONS.md#local-demo). After `npm ci`, it uses a local Git remote and stand-ins for Tirion, SonarQube and GitHub.
