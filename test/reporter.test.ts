@@ -25,6 +25,21 @@ it("reports a recorded local publication without inventing a GitHub URL or trust
   expect(text).not.toContain("No pull request recorded");
   expect(summarize([{ ...event, data: { display: "<script>@someone" } }])).toContain("&#60;script&#62;&#64;someone");
 });
+it.each([true, false])("says why the report stays local, published to a non-GitHub remote=%s", async published => {
+  const root = await mkdtemp(join(tmpdir(), "morning-local-")), dir = join(root, "night");
+  roots.push(root);
+  await mkdir(dir, { recursive: true });
+  const log = await openLog(dir);
+  await log.append({ event: "started", message: "started" });
+  const display = "published to the local demo remote /tmp/demo/origin.git (stand-in for a GitHub pull request); branch nightproof/demo";
+  if (published) await log.append({ event: "publish.pull-request", message: display, data: { display } });
+  await log.append({ event: "shift.summary", message: "done", data: { gaps: [], failed: [], rejected: [] } });
+  await log.close();
+  const message = await report(dir, { config });
+  expect(message).toBe(published
+    ? `Wrote ${join(dir, "report.md")}. Kept the report locally because the remote has no GitHub pull request to update.`
+    : `Wrote ${join(dir, "report.md")}. No pull request recorded; kept the report locally.`);
+});
 it("separates shift time, completed work and failed attempts instead of counting waits as work", () => {
   const event = (minute: number, kind: string, workItem = "night", message = kind) => ({ event: kind, workItem, message, time: new Date(Date.UTC(2026, 11, 19, 20, minute)).toISOString(), pid: 1 });
   const rows = [

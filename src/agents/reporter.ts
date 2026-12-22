@@ -465,7 +465,9 @@ export async function report(nightDir: string, options: Options = {}) {
   await safeWriteFile(path, run.content);
   const saved = `Wrote ${path}.`;
   if (!pr || !repo) {
-    const message = `${saved} No pull request recorded; kept the report locally.`;
+    // Only a non-GitHub remote (the demo's local remote) records a display line instead of a GitHub URL.
+    const elsewhere = typeof (events.findLast(e => e.event === "publish.pull-request")?.data as { display?: unknown })?.display === "string";
+    const message = `${saved} ${elsewhere ? "Kept the report locally because the remote has no GitHub pull request to update." : "No pull request recorded; kept the report locally."}`;
     await log?.append({ event: "report.local", message });
     return message;
   }

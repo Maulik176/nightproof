@@ -51,6 +51,7 @@ export async function startShift(config: NightproofConfig, nightDir: string, unt
     const scanners = await sweepScanners(nightDir);
     if (scanners) await log.append({ event: "sonar.swept", message: `Stopped ${scanners} leftover scanner process groups.`, data: { count: scanners } });
     const stopped = await sweepCopies(config.target.folder, nightDir, captureReceived);
+    if (stopped) await log.append({ event: "copies.swept", message: `Stopped ${stopped} leftover worker${stopped === 1 ? "" : "s"} from the stopped shift.`, data: { count: stopped } });
     await sweepTemps(nightDir);
     const cleaned = await cleanTirionWorkspaces(dirname(nightDir));
     if (cleaned) await log.append({ event: "tirion.workspaces.cleaned", message: `Removed ${cleaned} old Nightproof Tirion workspaces.` });

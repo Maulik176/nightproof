@@ -94,7 +94,7 @@ export async function checkProject(config: NightproofConfig, options: { probe?: 
       };
       let run = await cleanRun(config.tests.full);
       if (run.state !== "passed") {
-        problem("Clean tests failed or timed out; run init with new settings to identify failed or unstable files before starting a night."); return;
+        problem("Clean tests failed or timed out; run init with new settings to identify failed or unstable files before starting a night. Tests see only the basic runtime variables, so a missing environment variable can be the cause: list its name in tests.environment."); return;
       }
       result.proof.tests = true;
       const mutationTimeoutMs = run.ms * 2 + 30_000;
@@ -108,7 +108,7 @@ export async function checkProject(config: NightproofConfig, options: { probe?: 
         await rm(coveragePath, { force: true });
         run = await cleanRun(config.tests.coverage);
         if (run.state !== "passed") {
-          problem("Clean coverage tests failed; run init with a new settings file to identify unstable test files before planting bugs."); return;
+          problem("Clean coverage tests failed; run init with a new settings file to identify unstable test files before planting bugs. A missing environment variable can also be the cause: list its name in tests.environment."); return;
         }
         coverage = await readFile(coveragePath, "utf8").catch(() => "");
         if (!/^SF:.+/m.test(coverage) || !/^DA:\d+,\d+/m.test(coverage) || !/^end_of_record$/m.test(coverage)) {

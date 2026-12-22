@@ -2,10 +2,11 @@ import { readFile, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { supportedTestTools, type TestTool } from "./tests/tool.ts";
+import { testVariableProblem } from "./environment.ts";
 
 export interface NightproofConfig {
   target: { folder: string; repository: string; defaultBranch?: string; sources?: string[]; packageManager?: "npm" | "pnpm" | "yarn" };
-  tests: { related: string; full: string; file: string; coverage: string; types?: string; tool?: TestTool; config?: string; projects?: string[]; coverageAvailable?: boolean; excludedFiles?: string[]; skippedProjects?: { name: string; reason: string }[] };
+  tests: { related: string; full: string; file: string; coverage: string; types?: string; tool?: TestTool; config?: string; projects?: string[]; coverageAvailable?: boolean; excludedFiles?: string[]; skippedProjects?: { name: string; reason: string }[]; environment?: string[] };
   report?: { sensitive?: string[] };
   closingTime: string;
   bugsPerFile: number;
@@ -148,6 +149,11 @@ export async function loadConfig(path = "nightproof.config.json"): Promise<Night
   const excludedFiles = valueAt("tests.excludedFiles"), skippedProjects = valueAt("tests.skippedProjects");
   if (excludedFiles !== undefined && (!Array.isArray(excludedFiles) || !excludedFiles.every(localPath))) problems.push("tests.excludedFiles: use relative test file paths without parent traversal.");
   if (skippedProjects !== undefined && (!Array.isArray(skippedProjects) || !skippedProjects.every(row => isObject(row) && typeof row.name === "string" && typeof row.reason === "string"))) problems.push("tests.skippedProjects: use project names with plain reasons.");
+  // Names only: never echo an entry, since a mistaken entry can be a value.
+  const environment = valueAt("tests.environment");
+  const environmentProblem = environment === undefined ? undefined
+    : Array.isArray(environment) ? environment.map(testVariableProblem).find(Boolean) : testVariableProblem(undefined);
+  if (environmentProblem) problems.push(environmentProblem);
   const tool = valueAt("tests.tool");
   if (tool !== undefined && !supportedTestTools.includes(tool as TestTool)) problems.push(`tests.tool: use ${supportedTestTools.join(" or ")}; other test tools are not supported.`);
   const config: NightproofConfig = {
@@ -162,6 +168,7 @@ export async function loadConfig(path = "nightproof.config.json"): Promise<Night
       ...(coverageAvailable !== undefined && { coverageAvailable: coverageAvailable as boolean }),
       ...(excludedFiles !== undefined && { excludedFiles: excludedFiles as string[] }),
       ...(skippedProjects !== undefined && { skippedProjects: skippedProjects as { name: string; reason: string }[] }),
+      ...(environment !== undefined && { environment: environment as string[] }),
       related: command("tests.related", true),
       full: command("tests.full", false),
       coverage: command("tests.coverage", false),

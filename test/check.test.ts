@@ -148,6 +148,19 @@ it("does not call a flaky clean failure caught even if the clean retry passes", 
   expect(result.problems.join("\n")).toContain("Clean tests failed");
   expect(runner).toHaveBeenCalledTimes(2);
 });
+it("runs clean tests with only the allowlist and tests.environment, and names the setting when they fail", async () => {
+  const f = await projectFixture(); directory = f.directory;
+  vi.stubEnv("SONAR_TOKEN", "offline-test");
+  vi.stubEnv("NIGHTPROOF_FIXTURE_SETTING", "on");
+  await writeFile(join(f.target, "src/setting.test.js"), "import { it, expect } from 'vitest'; it('needs a setting', () => expect(process.env.NIGHTPROOF_FIXTURE_SETTING).toBe('on'));\n");
+  await f.git("add", "."); await f.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Needs a setting");
+  const missing = await checkProject(f.config, services());
+  expect(missing.proof.tests).toBe(false);
+  expect(missing.problems.join("\n")).toMatch(/Clean tests failed.*missing environment variable.*tests\.environment/);
+  expect(missing.problems.join("\n")).not.toContain("on\n");
+  f.config.tests.environment = ["NIGHTPROOF_FIXTURE_SETTING"];
+  expect(await checkProject(f.config, services())).toMatchObject({ ok: true, proof: { tests: true, coverage: true, mutation: true } });
+}, 30_000);
 it("returns only failed clean file names and a unique file count for init recalibration", async () => {
   const f = await projectFixture(); directory = f.directory;
   vi.stubEnv("SONAR_TOKEN", "offline-test");

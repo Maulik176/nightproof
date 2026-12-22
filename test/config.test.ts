@@ -115,6 +115,19 @@ describe("loadConfig", () => {
     expect(config.sonarqube).toEqual(example.sonarqube);
   });
 
+  it("keeps tests.environment names and never echoes a rejected entry", async () => {
+    example.tests.environment = ["DATABASE_HOST", "FEATURE_FLAGS"];
+    await save();
+    expect((await loadConfig(path)).tests.environment).toEqual(["DATABASE_HOST", "FEATURE_FLAGS"]);
+    for (const value of [["GITHUB_TOKEN"], ["db-user:synthetic-secret.invalid"], "DATABASE_HOST", [3]]) {
+      example.tests.environment = value;
+      await save();
+      const error = await loadConfig(path).then(() => new Error("accepted"), (error: unknown) => error as Error);
+      expect(error.message).toContain("tests.environment: ");
+      expect(error.message).not.toMatch(/synthetic-secret|db-/);
+    }
+  });
+
   it("reports every missing leaf field together, with a fix for each", async () => {
     await save({});
     const error = await loadConfig(path).catch((error: unknown) => error);
@@ -136,7 +149,7 @@ describe("loadConfig", () => {
   it.each([
     ["sonarqube.tests", []], ["sonarqube.testInclusions", ["../outside"]], ["sonarqube.exclusions", "**/tests/**"],
     ["tests.coverageAvailable", "yes"], ["tests.excludedFiles", ["../outside.test.ts"]], ["tests.skippedProjects", [3]],
-    ["tests.tool", "mocha"], ["tests.config", "../outside"], ["tests.projects", "unit"], ["tests.projects", [3]],
+    ["tests.tool", "mocha"], ["tests.config", "../outside"], ["tests.environment", ["SONAR_TOKEN"]], ["tests.environment", ["BAD NAME"]], ["tests.projects", "unit"], ["tests.projects", [3]],
     ["target.packageManager", "bun"],
     ["target.defaultBranch", "--bad"], ["target.defaultBranch", "a..b"], ["target.defaultBranch", 3],
     ["target.sources", []], ["target.sources", ["../outside"]], ["sonarqube.tsconfigPath", "/outside"],

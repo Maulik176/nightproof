@@ -241,6 +241,7 @@ it.each(["fail", "missing", "empty", "dirty"])("refuses a scan when fresh covera
   await mkdir(join(f.target, "coverage"));
   await writeFile(join(f.target, "coverage/lcov.info"), "SF:old.ts\nDA:1,1\nend_of_record\n");
   vi.stubEnv("FAKE_COVERAGE", mode);
+  f.config.tests.environment = ["FAKE_COVERAGE"];
   await expect(scanMain(f.config, f.nightDir, f.log, client())).rejects.toThrow(/coverage|clean/);
   expect(vi.mocked(execFile).mock.calls.some(call => call[0] === "npx")).toBe(false);
 });

@@ -5,10 +5,11 @@ import { randomUUID } from "node:crypto";
 import { realpath, rename } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { NightproofConfig } from "../config.ts";
-import { cleanEnvironment } from "../environment.ts";
+import { testEnvironment } from "../environment.ts";
 import { testTool } from "./tool.ts";
 
 type Kind = "related" | "full" | "file" | "types";
+type Commands = Pick<NightproofConfig["tests"], Kind | "tool" | "excludedFiles" | "environment">;
 type Result = { state: "passed" | "failed"; ms: number; output: string; reason?: string; compileError?: boolean; fileDiagnostic?: string };
 export const INITIAL_TEST_TIMEOUT_MS = 600_000;
 const graceMs = 5_000;
@@ -85,7 +86,7 @@ function tail(text: string): string {
 }
 
 /** Run the target's configured command in its own process group; only a zero exit passes. */
-export async function runTests(copy: string, commands: Pick<NightproofConfig["tests"], Kind | "tool" | "excludedFiles">, kind: Kind, file: string,
+export async function runTests(copy: string, commands: Commands, kind: Kind, file: string,
   options: { timeoutMs?: number; signal?: AbortSignal; captureOutput?: boolean } = {}): Promise<Result> {
   const clock = testClock.getStore(), hidden: { path: string; backup: string }[] = [];
   try {
@@ -114,7 +115,7 @@ export async function runTests(copy: string, commands: Pick<NightproofConfig["te
 }
 
 export const testClock = new AsyncLocalStorage<{ beat: number; holes: number; discard(file: string): Promise<void> }>();
-async function runOnce(copy: string, commands: Pick<NightproofConfig["tests"], Kind | "tool" | "excludedFiles">, kind: Kind, file: string,
+async function runOnce(copy: string, commands: Commands, kind: Kind, file: string,
   options: { timeoutMs?: number; signal?: AbortSignal; captureOutput?: boolean }): Promise<Result> {
   if (options.signal?.aborted) throw cancelled();
   const timeoutMs = options.timeoutMs ?? INITIAL_TEST_TIMEOUT_MS;
@@ -127,11 +128,14 @@ async function runOnce(copy: string, commands: Pick<NightproofConfig["tests"], K
     // Never echo configured commands, paths or underlying errors: they can contain credentials.
     throw new TestCommandError("Invalid test command configuration.");
   }
+  let env: NodeJS.ProcessEnv;
+  try { env = testEnvironment(commands.environment); }
+  catch { throw new TestCommandError("Invalid tests.environment setting."); }
   const started = performance.now();
   let child: ReturnType<typeof spawn>;
   try {
     child = spawn(args[0], args.slice(1), { cwd: copy, detached: true, shell: false,
-      env: cleanEnvironment(), stdio: ["ignore", "pipe", "pipe"] });
+      env, stdio: ["ignore", "pipe", "pipe"] });
   } catch { throw new TestCommandError("Unable to execute test command."); }
   let output = "", compilerOutput = "";
   let compileError = false, timedOut = false, aborted = false;

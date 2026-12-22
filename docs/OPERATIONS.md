@@ -6,7 +6,7 @@
 
 Use Node.js 22.18 or newer. Run `npm ci` once from the repository root, then `npm run demo`. The demo itself runs offline. It uses a small project, fixed Tirion, SonarQube and GitHub responses, and a local bare Git remote. The crew, queue, checkpoints, test execution, commits and reporting are real. Three planted bugs should yield two catches and one new regression test. The console prints the temporary folder and live log.
 
-Interrupt it and rerun the same command to resume. `npm run demo -- --fresh` starts another night and keeps the previous reports in their printed folders. [Demo implementation](../scripts/demo.ts) · [Recovery assertions](../test/demo.test.ts)
+Interrupt it and rerun the same command to resume; a restart says how many leftover workers it stopped. The demo publishes to a local remote, so its report stays local because there is no GitHub pull request to update. `npm run demo -- --fresh` starts another night and keeps the previous reports in their printed folders. [Demo implementation](../scripts/demo.ts) · [Recovery assertions](../test/demo.test.ts)
 
 ## Connect a project
 
@@ -19,7 +19,7 @@ node src/cli.ts check --config ../settings/project.json
 
 `init` detects the GitHub origin, default branch, test tool, projects, sources and conventional TypeScript configs. It reads `sonar-project.properties` when present, asks for missing settings and creates a new file outside the target without overwriting another. It also runs the check; if that fails, edit the saved settings and rerun `check`.
 
-`check` makes a temporary copy, runs clean tests and fresh LCOV coverage, and tries a deterministic mutation. A real test failure must catch it; a compiler error or timeout won’t pass this check. It checks Tirion installation, GitHub login and target access, and SonarQube read access. It doesn’t verify model quota, a future scanner run or push permission. It installs nothing in the target. [Setup](../src/init.ts) · [Smoke check](../src/check.ts)
+`check` makes a temporary copy, runs clean tests and fresh LCOV coverage with the same limited environment as a shift, and tries a deterministic mutation. A real test failure must catch it; a compiler error or timeout won’t pass this check. It checks Tirion installation, GitHub login and target access, and SonarQube read access. It doesn’t verify model quota, a future scanner run or push permission. It installs nothing in the target. [Setup](../src/init.ts) · [Smoke check](../src/check.ts)
 
 ### Settings that matter
 
@@ -27,6 +27,7 @@ node src/cli.ts check --config ../settings/project.json
 - Use a root `package.json` and installed `node_modules`. npm, pnpm and Yarn workspaces are supported with one root test setup. Yarn Plug’n’Play, Bun/Deno, Windows process cleanup and external services are outside the supported setup.
 - `tests.tool` selects Vitest or Jest. The root configuration must discover tests next to product code. Vitest uses `.nightproof.test.ts` or `.tsx`. Jest uses `.mjs` for JavaScript or `.ts`/`.tsx` for TypeScript, with VM modules and a working transformer when needed. Verify which test projects and files are excluded.
 - Set `tests.related`, `tests.full`, `tests.file` and `tests.coverage` to local executable commands. The two file-specific commands need a standalone `{file}` argument. Quote arguments containing spaces. No shell pipelines, redirections or assignment prefixes. Coverage must write fresh `coverage/lcov.info`. Optional `tests.types` should include generated tests. A type error naming a new test rejects it.
+- The target's tests, type check and coverage get only basic runtime variables (`PATH`, `HOME`, `TMPDIR`, `USER`, `SHELL`, `LANG`, `LC_*`, `TZ`, `TERM`, `CI`, version-manager folders and similar). If they need more, list the variable names, never values, in optional `tests.environment`, for example `["DATABASE_HOST"]`. `SONAR_TOKEN`, `GH_TOKEN` and `GITHUB_TOKEN` are refused. When clean tests fail, `check` names this setting as a possible fix. [Allowlist](../src/environment.ts)
 - `models.everyday`, `models.stronger` and `models.providerProfile` select Tirion routes. `bugsPerFile`, `maxRounds` and `tirionTimeoutSeconds` are positive integers. `closingTime` uses local `HH:MM`. `report.sensitive` lists source folders to prioritize in the handover.
 - `sonarqube.projectKey`, `sonarqube.organisation` and `sonarqube.url` identify the target. `sonarqube.tsconfigPath` may point to a test-inclusive config. Keep `SONAR_TOKEN` in the environment. Use the tools’ own login stores for other credentials. [Validation](../src/config.ts)
 
