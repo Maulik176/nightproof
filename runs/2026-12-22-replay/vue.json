@@ -1,0 +1,1122 @@
+[
+ {
+  "result": "CAUGHT",
+  "gap": "gap-1dd28137ba21",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 55,
+  "test": "labels shallow and deep reactive objects correctly in the console"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-0252f1ff3ef9",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 64,
+  "test": "labels shallow and deep readonly objects correctly in the console"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-2b0d3419eb28",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 73,
+  "test": "allows Vue component entries to be expanded"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-9b1e8569acd1",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 89,
+  "test": "shows component props rather than data in the props block"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-b06319778920",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 92,
+  "test": "shows setup state rather than data in the setup block"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-216928cd370d",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 94,
+  "test": "shows component data properties in the data block"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-5fe272eef881",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 97,
+  "test": "shows computed properties instead of methods in the computed block"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-6f9973f5683a",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 101,
+  "test": "shows injected values even when they are not provided by the component"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-1ae8e29738c6",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 141,
+  "test": "shows every property in a component data section"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-35c6d8be7581",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 157,
+  "test": "preserves long escaped strings in ref and component previews"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-e0b21f33724e",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 189,
+  "test": "shows computed and injected properties inherited through extends"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-84bb33498523",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 208,
+  "test": "keeps existing console formatters when installing the Vue formatter"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-cf27af0965cb",
+  "file": "packages/runtime-core/src/renderer.ts",
+  "line": 790,
+  "test": "applies every nested slotted scope to rendered content"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-ae0e1c704741",
+  "file": "packages/runtime-core/src/renderer.ts",
+  "line": 1111,
+  "test": "applies nested slotted scopes to content added during an update"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-a04e8da818cc",
+  "file": "packages/compiler-sfc/src/compileScript.ts",
+  "line": 182,
+  "test": "uses the unprefixed scope id for CSS variables when given a prefixed id"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-ae33fd1f3584",
+  "file": "packages/compiler-sfc/src/compileScript.ts",
+  "line": 436,
+  "test": "preserves a normal script render when inlining without a template"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-b621de5e49fc",
+  "file": "packages/compiler-sfc/src/compileScript.ts",
+  "line": 951,
+  "test": "passes scoped styles to the inlined SSR template compiler"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-45d8383c1b6b",
+  "file": "packages/compiler-sfc/src/compileScript.ts",
+  "line": 927,
+  "test": "updates a setup let named v through its returned setter"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-9429deb27cb2",
+  "file": "packages/runtime-core/src/hydration.ts",
+  "line": 178,
+  "test": "keeps an initially empty hydrated slot text before its following element"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-a44fb1e4962d",
+  "file": "packages/runtime-core/src/hydration.ts",
+  "line": 195,
+  "test": "preserves surrounding spaces when correcting mismatched hydrated text"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-9c5775e87dbd",
+  "file": "packages/runtime-core/src/hydration.ts",
+  "line": 239,
+  "test": "hydrates the sibling after fragment-wrapped static content in place"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-3ba498e0d1ff",
+  "file": "packages/runtime-core/src/hydration.ts",
+  "line": 561,
+  "test": "attaches click handlers during optimized production hydration"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-8ace5d9c081c",
+  "file": "packages/runtime-core/src/hydration.ts",
+  "line": 692,
+  "test": "applies outer and inner fragment slot scopes to missing hydrated children"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-46f09cacd5b2",
+  "file": "packages/compiler-core/src/transforms/transformElement.ts",
+  "line": 162,
+  "test": "reports an error when KeepAlive has exactly two children"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-6b3534276735",
+  "file": "packages/compiler-core/src/transforms/transformElement.ts",
+  "line": 319,
+  "test": "marks a kebab-case recursive component as a self reference"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-869bf3d928c9",
+  "file": "packages/compiler-core/src/transforms/transformElement.ts",
+  "line": 932,
+  "test": "uses undefined for a custom directive argument without a value"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-cd351fa9fb68",
+  "file": "packages/compiler-core/src/parser.ts",
+  "line": 329,
+  "test": "preserves the separator between static class names"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-fba0b1ee821f",
+  "file": "packages/runtime-dom/src/components/Transition.ts",
+  "line": 101,
+  "test": "runs every merged before-enter hook in order"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-12f11cb7311e",
+  "file": "packages/runtime-dom/src/components/Transition.ts",
+  "line": 116,
+  "test": "waits for the callback of one merged enter hook"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-0d30672d370f",
+  "file": "packages/runtime-dom/src/components/Transition.ts",
+  "line": 172,
+  "test": "uses the separate leave duration to finish a leave transition"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-e1c23b87f0c5",
+  "file": "packages/runtime-dom/src/components/Transition.ts",
+  "line": 261,
+  "test": "uses appear hooks and classes for an initial appearance"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-777662777910",
+  "file": "packages/runtime-dom/src/components/Transition.ts",
+  "line": 302,
+  "test": "switches from the leave-from class to the leave-to class"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-a8536c8ba36d",
+  "file": "packages/runtime-dom/src/components/Transition.ts",
+  "line": 330,
+  "test": "finishes an enter transition at its own separate duration"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-30c74300fe22",
+  "file": "packages/runtime-dom/src/components/Transition.ts",
+  "line": 401,
+  "test": "ignores a bubbling child transition end until the parent ends"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-279fb1c6ba09",
+  "file": "packages/runtime-dom/src/components/Transition.ts",
+  "line": 458,
+  "test": "keeps a CSS-only enter transition active until its timeout"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-ce659ee18e05",
+  "file": "packages/runtime-dom/src/components/Transition.ts",
+  "line": 488,
+  "test": "keeps a delayed CSS leave active until its fallback timeout"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-736547c8747f",
+  "file": "packages/runtime-dom/src/components/Transition.ts",
+  "line": 498,
+  "test": "keeps an animation leave active until its computed duration elapses"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-491f15daca2c",
+  "file": "packages/runtime-core/src/componentProps.ts",
+  "line": 314,
+  "test": "updates a declared camelCase prop from an optimized kebab-case prop"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-c26d49082c71",
+  "file": "packages/runtime-core/src/componentProps.ts",
+  "line": 643,
+  "test": "preserves an empty string when String precedes Boolean in prop types"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-8dee8d99f137",
+  "file": "packages/runtime-core/src/components/Suspense.ts",
+  "line": 590,
+  "test": "switches to fallback after a string timeout when replacing resolved content"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-32f743b85fbe",
+  "file": "packages/runtime-core/src/components/Suspense.ts",
+  "line": 810,
+  "test": "mounts the latest fallback after an out-in leave finishes"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-765e20354eb9",
+  "file": "packages/runtime-core/src/components/Suspense.ts",
+  "line": 830,
+  "test": "shows the fallback immediately after an out-in leave while async content remains pending"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-711688ed2c10",
+  "file": "packages/runtime-core/src/components/Suspense.ts",
+  "line": 1173,
+  "test": "renders a nested fallback without holding the parent when suspensible is false"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-f6d25733dd6d",
+  "file": "packages/compiler-core/src/codegen.ts",
+  "line": 229,
+  "test": "source map locates an interpolation after generated newlines"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-2b7dddbc3539",
+  "file": "packages/compiler-core/src/codegen.ts",
+  "line": 594,
+  "test": "module asset imports preserve uppercase path characters"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-d2f6cfd4973e",
+  "file": "packages/compiler-ssr/src/transforms/ssrTransformElement.ts",
+  "line": 279,
+  "test": "reports a misplaced v-slot on a plain element"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-9efee8efcf73",
+  "file": "packages/compiler-ssr/src/transforms/ssrTransformElement.ts",
+  "line": 367,
+  "test": "reports an unsafe bound attribute name as an SSR attribute error"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-d86f3c810e17",
+  "file": "packages/compiler-core/src/tokenizer.ts",
+  "line": 156,
+  "test": "separates attribute names at a carriage return"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-ee695e1cbd8f",
+  "file": "packages/compiler-core/src/tokenizer.ts",
+  "line": 470,
+  "test": "closes a script after a literal less-than sign in HTML mode"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-4473c8216c8a",
+  "file": "packages/compiler-core/src/tokenizer.ts",
+  "line": 875,
+  "test": "preserves elements following a short empty comment"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-48d508abd0e0",
+  "file": "packages/runtime-dom/src/apiCustomElement.ts",
+  "line": 261,
+  "test": "hydrates and updates existing declarative shadow content in an SSR custom element"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-293dc06b82bf",
+  "file": "packages/runtime-dom/src/apiCustomElement.ts",
+  "line": 538,
+  "test": "preserves the mounted component when its custom element key changes"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-13247e26d813",
+  "file": "packages/runtime-dom/src/apiCustomElement.ts",
+  "line": 725,
+  "test": "marks light DOM slot content and descendants for scoped slotted selectors"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-d84507ced790",
+  "file": "packages/runtime-dom/src/apiCustomElement.ts",
+  "line": 729,
+  "test": "marks deeply nested elements in a named light DOM slot"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-5a32b3277b1b",
+  "file": "packages/compiler-core/src/transforms/cacheStatic.ts",
+  "line": 143,
+  "test": "keeps a static svg loop child as an uncached block"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-c1168e756dc3",
+  "file": "packages/compiler-core/src/transforms/cacheStatic.ts",
+  "line": 151,
+  "test": "keeps a static svg conditional child as an uncached block"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-4603d53f2083",
+  "file": "packages/compiler-core/src/transforms/cacheStatic.ts",
+  "line": 318,
+  "test": "does not cache a loop child whose binding references the loop scope"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-9786b5ccbccb",
+  "file": "packages/compiler-core/src/transforms/cacheStatic.ts",
+  "line": 433,
+  "test": "classifies a generated dynamic property key as non-constant"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-3db097f3de51",
+  "file": "packages/compiler-core/src/transforms/cacheStatic.ts",
+  "line": 447,
+  "test": "does not classify normalized dynamic class props as constant"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-a6c3ceb7ade3",
+  "file": "packages/runtime-core/src/componentOptions.ts",
+  "line": 606,
+  "test": "updates the rendered count through a detached click method in production"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-f7cad9d0da7a",
+  "file": "packages/runtime-core/src/componentOptions.ts",
+  "line": 665,
+  "test": "renders component state accessed through this in an object-style computed getter"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-56b3c9cd7fe4",
+  "file": "packages/runtime-core/src/componentOptions.ts",
+  "line": 672,
+  "test": "updates component state through a writable computed setter using this"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-a153791f1b11",
+  "file": "packages/runtime-core/src/componentOptions.ts",
+  "line": 760,
+  "test": "updates child state when a parent assigns an exposed property"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-28d030a7acc6",
+  "file": "packages/runtime-core/src/componentOptions.ts",
+  "line": 824,
+  "test": "writes through an injected ref when assigning on the component instance"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-5693549aab27",
+  "file": "packages/runtime-core/src/componentOptions.ts",
+  "line": 902,
+  "test": "defers a function-style options watcher until its value changes"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-1107169a184c",
+  "file": "packages/runtime-core/src/componentOptions.ts",
+  "line": 973,
+  "test": "does not restrict the public instance using expose from an extended component"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-fc762c8b3936",
+  "file": "packages/runtime-core/src/compat/global.ts",
+  "line": 186,
+  "test": "forwards all Vue.use options to an object plugin install method"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-398f63d0c307",
+  "file": "packages/runtime-core/src/compat/global.ts",
+  "line": 188,
+  "test": "forwards all Vue.use options to a function plugin"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-7026a0fe0986",
+  "file": "packages/runtime-core/src/compat/global.ts",
+  "line": 194,
+  "test": "registers the supplied global mixin and returns Vue"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-698b227a9907",
+  "file": "packages/runtime-core/src/compat/global.ts",
+  "line": 203,
+  "test": "returns a globally registered component when looked up by name"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-0aec6274034a",
+  "file": "packages/runtime-core/src/compat/global.ts",
+  "line": 212,
+  "test": "returns a globally registered directive when looked up by name"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-3af584a71378",
+  "file": "packages/runtime-core/src/compat/global.ts",
+  "line": 228,
+  "test": "preserves component options when extending a constructor"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-bf89111280a3",
+  "file": "packages/runtime-core/src/compat/global.ts",
+  "line": 251,
+  "test": "inherits Vue prototype properties on extended constructor prototypes"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-81819dbd6c92",
+  "file": "packages/runtime-core/src/compat/global.ts",
+  "line": 260,
+  "test": "copies inherited array options when extending a constructor"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-990982ff2ec4",
+  "file": "packages/runtime-core/src/compat/global.ts",
+  "line": 374,
+  "test": "exposes properties installed by legacy app prototype plugins"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-61b9b928b1b1",
+  "file": "packages/runtime-core/src/compat/global.ts",
+  "line": 392,
+  "test": "copies Vue global mixins into newly initialized apps"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-e9e484bbb67d",
+  "file": "packages/runtime-core/src/compat/global.ts",
+  "line": 499,
+  "test": "mounts the legacy root inside the element matching the selector"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-174bf8440f14",
+  "file": "packages/runtime-core/src/compat/global.ts",
+  "line": 519,
+  "test": "mounts descendants in the MathML namespace inside a MathML container"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-e4be5bed7cef",
+  "file": "packages/runtime-core/src/compat/global.ts",
+  "line": 583,
+  "test": "calls beforeDestroy when a legacy instance is destroyed before mounting"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-0611c93d2bd4",
+  "file": "packages/runtime-dom/src/components/TransitionGroup.ts",
+  "line": 153,
+  "test": "renders untagged transition group children directly in their parent"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-0830d886c3a2",
+  "file": "packages/runtime-dom/src/components/TransitionGroup.ts",
+  "line": 233,
+  "test": "uses a custom move class when keyed children reorder"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-b862ee78d186",
+  "file": "packages/runtime-dom/src/components/TransitionGroup.ts",
+  "line": 192,
+  "test": "preserves supplied order when keyed children are inserted and reordered"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-2c9b81cfe1d2",
+  "file": "packages/runtime-dom/src/components/TransitionGroup.ts",
+  "line": 196,
+  "test": "runs enter and leave hooks for children with falsy keys"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-ab0bbb60c9c9",
+  "file": "packages/runtime-dom/src/components/TransitionGroup.ts",
+  "line": 243,
+  "test": "inverts horizontal movement before playing reordered transitions"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-309f25ec441e",
+  "file": "packages/runtime-dom/src/components/TransitionGroup.ts",
+  "line": 244,
+  "test": "inverts vertical movement before playing reordered transitions"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-ecabcd6a3fd0",
+  "file": "packages/runtime-dom/src/components/TransitionGroup.ts",
+  "line": 245,
+  "test": "adds the move class only to vertically displaced children"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-4abb0add0297",
+  "file": "packages/runtime-dom/src/components/TransitionGroup.ts",
+  "line": 261,
+  "test": "disables transition duration while positioning reordered children"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-50050042a19f",
+  "file": "packages/runtime-dom/src/components/TransitionGroup.ts",
+  "line": 134,
+  "test": "applies the move class duration after reordering children"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-640469f591c1",
+  "file": "packages/runtime-dom/src/components/TransitionGroup.ts",
+  "line": 136,
+  "test": "removes a moved item class when its transform transition ends"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-084fa7c511e5",
+  "file": "packages/runtime-dom/src/components/TransitionGroup.ts",
+  "line": 139,
+  "test": "keeps the move class through opacity and removes it after a prefixed transform ends"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-fbc20406391a",
+  "file": "packages/runtime-dom/src/components/TransitionGroup.ts",
+  "line": 124,
+  "test": "does not animate nested items for their enclosing group movement"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-8045d8a8a1db",
+  "file": "packages/runtime-dom/src/components/TransitionGroup.ts",
+  "line": 175,
+  "test": "does not animate a previously v-show hidden item from its nonexistent position"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-b1efabb1456c",
+  "file": "packages/runtime-dom/src/components/TransitionGroup.ts",
+  "line": 328,
+  "test": "animates reordered items when only the move class defines the transform transition"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-1acb8d114b37",
+  "file": "packages/runtime-dom/src/components/TransitionGroup.ts",
+  "line": 335,
+  "test": "does not leave probe elements after repeated updates without move transitions"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-02a28776dbe4",
+  "file": "packages/runtime-core/src/vnode.ts",
+  "line": 598,
+  "test": "tracks the clone when a component vnode created in a block is reused"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-2c75bfde1b9b",
+  "file": "packages/runtime-core/src/vnode.ts",
+  "line": 649,
+  "test": "preserves the component implementation from a reactive object"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-cf351da23556",
+  "file": "packages/runtime-core/src/components/BaseTransition.ts",
+  "line": 157,
+  "test": "renders the transition child after a leading comment"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-50a933efbe8e",
+  "file": "packages/runtime-core/src/components/BaseTransition.ts",
+  "line": 259,
+  "test": "removes the old keyed child when switching back before enter finishes"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-56cdf70fdea7",
+  "file": "packages/runtime-core/src/components/BaseTransition.ts",
+  "line": 293,
+  "test": "shows a child added after a leading comment on update"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-83fc97dd9de5",
+  "file": "packages/runtime-core/src/components/BaseTransition.ts",
+  "line": 308,
+  "test": "renders the first non-comment child in production with multiple children"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-6fdf88511c10",
+  "file": "packages/runtime-core/src/components/BaseTransition.ts",
+  "line": 384,
+  "test": "waits for the asynchronous leave hook when mixed with a synchronous hook"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-0df9b41cf8c2",
+  "file": "packages/runtime-core/src/components/BaseTransition.ts",
+  "line": 530,
+  "test": "clears the KeepAlive placeholder while preserving its cached child"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-162ddc3d5e08",
+  "file": "packages/runtime-core/src/components/BaseTransition.ts",
+  "line": 631,
+  "test": "updates bindings in flattened keyed fragments during optimized rendering"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-133c416521d9",
+  "file": "packages/compiler-core/src/utils.ts",
+  "line": 327,
+  "test": "matches static binding arguments with case-sensitive names"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-90c669ed5f9b",
+  "file": "packages/compiler-core/src/utils.ts",
+  "line": 565,
+  "test": "detects a loop variable referenced in only one conditional branch"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-df6136b253bd",
+  "file": "packages/runtime-core/src/componentRenderUtils.ts",
+  "line": 267,
+  "test": "inherits component transition hooks on the teleported child"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-7e90f28a73c4",
+  "file": "packages/runtime-core/src/componentRenderUtils.ts",
+  "line": 276,
+  "test": "restores the parent scope id after a nested component render"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-8e3eda7e8754",
+  "file": "packages/runtime-core/src/componentRenderUtils.ts",
+  "line": 306,
+  "test": "keeps the dynamic root in sync with inherited attributes beside a comment"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-bfdc0ee47ffc",
+  "file": "packages/runtime-core/src/componentRenderUtils.ts",
+  "line": 360,
+  "test": "falls through model listeners without a corresponding declared prop"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-9fc2faf65925",
+  "file": "packages/runtime-core/src/components/Teleport.ts",
+  "line": 34,
+  "test": "renders a teleport with an empty disabled attribute inline"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-65261de39c54",
+  "file": "packages/runtime-core/src/components/Teleport.ts",
+  "line": 37,
+  "test": "resolves a later target when defer is an empty attribute"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-7c79abd789e9",
+  "file": "packages/runtime-core/src/components/Teleport.ts",
+  "line": 139,
+  "test": "creates teleported content in the MathML target namespace"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-abeda3656407",
+  "file": "packages/compiler-dom/src/transforms/stringifyStatic.ts",
+  "line": 136,
+  "test": "keeps the cache slot of a node following a merged static chunk"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-7603b40c683d",
+  "file": "packages/compiler-dom/src/transforms/stringifyStatic.ts",
+  "line": 189,
+  "test": "stringifies a chunk of elements with aria attributes"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-a4ee78ebbf08",
+  "file": "packages/compiler-dom/src/transforms/stringifyStatic.ts",
+  "line": 324,
+  "test": "preserves comments within stringified static elements"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-e5ada6892fbf",
+  "file": "packages/compiler-dom/src/transforms/stringifyStatic.ts",
+  "line": 326,
+  "test": "preserves the case and escapes constant interpolations in static content"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-502c15db28e2",
+  "file": "packages/compiler-dom/src/transforms/stringifyStatic.ts",
+  "line": 330,
+  "test": "preserves escaped text call content inside stringified elements"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-072fb02fdb9e",
+  "file": "packages/compiler-dom/src/transforms/stringifyStatic.ts",
+  "line": 392,
+  "test": "includes the scope ID on stringified static elements and descendants"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-27d8be93fbe2",
+  "file": "packages/compiler-core/src/transforms/transformExpression.ts",
+  "line": 57,
+  "test": "prefixes a keyed v-for memo key only once"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-3937d4c129be",
+  "file": "packages/compiler-core/src/transforms/transformExpression.ts",
+  "line": 118,
+  "test": "accepts value expressions that are not parameters in browser development"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-00bdd98461ee",
+  "file": "packages/compiler-core/src/transforms/transformExpression.ts",
+  "line": 226,
+  "test": "uses the original prop name for aliased props in non-inline compilation"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-8d04b70612ee",
+  "file": "packages/compiler-core/src/transforms/transformExpression.ts",
+  "line": 311,
+  "test": "keeps compatibility filter helpers local while prefixing their arguments"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-5a5927ee0a86",
+  "file": "packages/compiler-core/src/transforms/transformExpression.ts",
+  "line": 399,
+  "test": "keeps require unprefixed in compound template expressions"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-bbe39447c674",
+  "file": "packages/server-renderer/src/render.ts",
+  "line": 154,
+  "test": "functional root without props retains a passed scoped style attribute"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-0bb3f75c0f52",
+  "file": "packages/server-renderer/src/render.ts",
+  "line": 155,
+  "test": "functional root preserves the exact casing of a mixed-case scope attribute"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-dcbefd92c4cc",
+  "file": "packages/server-renderer/src/render.ts",
+  "line": 234,
+  "test": "component without a template or render function renders a placeholder comment"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-ef361682b7ec",
+  "file": "packages/server-renderer/src/render.ts",
+  "line": 170,
+  "test": "instance SSR renderer takes precedence over component SSR renderer"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-f6b4a7583160",
+  "file": "packages/server-renderer/src/render.ts",
+  "line": 269,
+  "test": "fragment renders multiple slot scope IDs as separate attributes"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-f051e067574d",
+  "file": "packages/server-renderer/src/render.ts",
+  "line": 437,
+  "test": "bare disabled teleport renders its children in place"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-4adfebd80421",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 88,
+  "test": "includes object-declared boolean props in the component console preview"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-72e4bdb6e573",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 91,
+  "test": "renders multiple setup return values in the component console body"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-784f20bc723a",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 95,
+  "test": "keeps distinct prop values out of the component data section"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-2e69fd5ae078",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 99,
+  "test": "keeps data properties out of a populated computed section"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-15ea5b0b6a82",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 103,
+  "test": "renders injected values separately from populated props"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-f09c81b597bc",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 116,
+  "test": "expands the internal entry to the inspected component instance"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-595a110bf383",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 146,
+  "test": "expands object-valued component props rather than repeating their names"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-ba3a72436851",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 155,
+  "test": "preserves positive and negative numeric ref previews"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-44b6fc50a6c6",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 159,
+  "test": "preserves both boolean values in ref previews"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-df66be626086",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 161,
+  "test": "expands a ref containing an object to its original value"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-302d111a2864",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 163,
+  "test": "renders null and other fallback values in ref previews"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-8a81bb0286d8",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 192,
+  "test": "shows computed and injected properties supplied by mixins"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-aa4ab70fffa7",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 184,
+  "test": "only shows declared keys when an inject array contains inject"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-c0cc69230c04",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 201,
+  "test": "distinguishes ordinary refs from computed refs in console headers"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-0fd2ad73ed03",
+  "file": "packages/runtime-core/src/customFormatter.ts",
+  "line": 208,
+  "test": "previews a ref after another console formatter is registered"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-a7d27575d14f",
+  "file": "packages/reactivity/src/watch.ts",
+  "line": 172,
+  "test": "calls a mixed-source watcher when its reactive source mutates"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-bfd8e5cbc598",
+  "file": "packages/reactivity/src/watch.ts",
+  "line": 180,
+  "test": "evaluates and tracks a getter in an array of watch sources"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-bb11b65e547d",
+  "file": "packages/reactivity/src/watch.ts",
+  "line": 267,
+  "test": "calls a multiple-ref watcher when either ref changes independently"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-5aa7965a6ce3",
+  "file": "packages/runtime-core/src/components/KeepAlive.ts",
+  "line": 108,
+  "test": "renders all children in the default slot on the server"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-15f94d5d86cb",
+  "file": "packages/runtime-core/src/components/KeepAlive.ts",
+  "line": 255,
+  "test": "prunes an inactive cached component when its include array is mutated"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-7a147f6c98ed",
+  "file": "packages/runtime-core/src/components/KeepAlive.ts",
+  "line": 312,
+  "test": "mounts both components when the default slot has exactly two children"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-067af5190387",
+  "file": "packages/runtime-core/src/components/KeepAlive.ts",
+  "line": 425,
+  "test": "does not cache a component whose name only contains the include string"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-259a2e7fd55d",
+  "file": "packages/compiler-sfc/src/style/pluginScoped.ts",
+  "line": 17,
+  "test": "keeps keyframes distinct for scope IDs with the same prefix"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-705665d8524d",
+  "file": "packages/compiler-sfc/src/style/pluginScoped.ts",
+  "line": 170,
+  "test": "does not scope deep selectors inside an anchored functional pseudo"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-3e056dd56b7c",
+  "file": "packages/compiler-sfc/src/style/pluginScoped.ts",
+  "line": 357,
+  "test": "preserves deep descendants nested inside multiple functional pseudos"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-6cb094057cc7",
+  "file": "packages/runtime-dom/src/directives/vModel.ts",
+  "line": 73,
+  "test": "does not treat normalized textarea line endings as a hydration edit"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-b17f18ef32c0",
+  "file": "packages/runtime-dom/src/directives/vModel.ts",
+  "line": 71,
+  "test": "preserves textarea text entered before hydration"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-c2b0d2d0c95c",
+  "file": "packages/runtime-dom/src/directives/vModel.ts",
+  "line": 138,
+  "test": "preserves focused lazy input until its model changes"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-36b9ce411442",
+  "file": "packages/runtime-dom/src/directives/vModel.ts",
+  "line": 446,
+  "test": "does not add a text value prop to a dynamic select during SSR"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-300e1fa93895",
+  "file": "packages/runtime-core/src/hydrationStrategies.ts",
+  "line": 7,
+  "test": "hydrates promptly using the idle callback fallback"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-0190fc45fe8c",
+  "file": "packages/runtime-core/src/hydrationStrategies.ts",
+  "line": 30,
+  "test": "uses a ten second default idle timeout"
+ }
+]
