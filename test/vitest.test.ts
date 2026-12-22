@@ -31,7 +31,7 @@ beforeEach(async () => {
     if (mode === 'huge') { writeSync(1, 'x'.repeat(100_000)); writeSync(2, 'THE END'); }
     if (mode === 'env') console.log(JSON.stringify({
       tokensAbsent: ['SONAR_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN'].every(name => !Object.hasOwn(process.env, name)),
-      ordinary: process.env.NIGHTPROOF_ENV_TEST,
+      ordinary: process.env.NIGHTPROOF_ENV_TEST, named: process.env.NIGHTPROOF_NAMED, path: Boolean(process.env.PATH),
     }));
     if (mode === 'compile') {
       console.error('⎯⎯⎯ Failed Suites 1 ⎯⎯⎯');
@@ -187,9 +187,14 @@ it("does not expose orchestration tokens to a target process", async () => {
   vi.stubEnv("SONAR_TOKEN", "synthetic-sonar");
   vi.stubEnv("GH_TOKEN", "synthetic-gh");
   vi.stubEnv("GITHUB_TOKEN", "synthetic-github");
-  vi.stubEnv("NIGHTPROOF_ENV_TEST", "ordinary-setting");
+  vi.stubEnv("NIGHTPROOF_ENV_TEST", "synthetic-database-address");
+  vi.stubEnv("NIGHTPROOF_NAMED", "named-setting");
   const result = await runTests(copy, commands(`${base} env`), "full", "");
-  expect(JSON.parse(result.output)).toEqual({ tokensAbsent: true, ordinary: "ordinary-setting" });
+  expect(JSON.parse(result.output)).toEqual({ tokensAbsent: true, path: true });
+  const named = await runTests(copy, { ...commands(`${base} env`), environment: ["NIGHTPROOF_NAMED"] }, "full", "");
+  expect(JSON.parse(named.output)).toEqual({ tokensAbsent: true, named: "named-setting", path: true });
+  await expect(runTests(copy, { ...commands(`${base} env`), environment: ["GH_TOKEN"] }, "full", ""))
+    .rejects.toMatchObject({ name: "TestCommandError", message: "Invalid tests.environment setting." });
 });
 
 it("recognizes Vitest transform failures without mistaking an assertion's message for compilation", async () => {

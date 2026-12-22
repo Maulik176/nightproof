@@ -294,7 +294,7 @@ Referee **does temporarily edit production source in disposable copies** to plan
 **Know this before you point it at a shared project:**
 
 - **It writes to SonarQube.** Each missed bug becomes an issue on the target project's `main`, where your whole team sees it until a later scan closes it. Use a separate SonarQube project if you don't want that.
-- **Your tests see your environment variables.** Nightproof removes only `SONAR_TOKEN`, `GH_TOKEN` and `GITHUB_TOKEN`. Start it from a shell without other secrets.
+- **Your tests see only basic environment variables.** The tests, type check and coverage that Nightproof runs get what Node and the package managers need (such as `PATH`, `HOME`, `TMPDIR`, `LANG`, `TZ`, `CI` and version-manager folders), plus the names you list in `tests.environment`. `SONAR_TOKEN`, `GH_TOKEN` and `GITHUB_TOKEN` are always refused. Tirion still gets your other variables, and tests that Writer runs through Tirion's shell can see them, so start it from a shell without other secrets.
 - **There is no spending limit.** Only the closing time and your Tirion plan stop it. The two nights used 287 and 299 Tirion sessions.
 - **A full night is a big review.** The two pull requests added 60 and 30 test files. For a shorter list, pick the files with `--files` or set an earlier `--until`.
 
