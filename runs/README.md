@@ -85,3 +85,21 @@ The [public report](2026-12-21-vue/pull-request.md#what-went-wrong) identifies 5
 Count distinct source paths in `bug.checked` events. Count `caught` and `gap` verdicts as planted, excluding `unusable` candidates. To check file counts directly, run `grep -c 'Finished hunt for' runs/*/night.log` from the repo root for the published nights. Durations use the timestamps down to milliseconds, rounded down to whole minutes; the readable clock hides seconds.
 
 New misses and carried work are different. Vue tracked 188 new gaps and 15 carried: 3 already had proof, 177 earned proof this shift and 23 remained unproven. Of the 160 published, 148 cover new gaps and 12 cover carried gaps. A withdrawn proof still counts as proven, not published. See [the accounting code](../src/agents/handover.ts).
+
+## Plug pull on a real run
+
+Dec 20, 2026, on the hono copy, with the real Tirion. This is a short run made to stop the crew on purpose, not one of the two unattended nights.
+
+| Time (IST) | What the log shows |
+|---|---|
+| 19:51 | [Two jobs finished, a third just started, then the window is closed](2026-12-20-plug-pull/night.log#L202-L204) (`stopped by SIGHUP`) |
+| 19:52 | [The same command takes over: `Resumed with 2 jobs already finished.`](2026-12-20-plug-pull/night.log#L205-L206) |
+| 20:13 | [The last of 8 finished jobs](2026-12-20-plug-pull/night.log#L261). The run is stopped by hand at 20:15 |
+
+[log.jsonl](2026-12-20-plug-pull/log.jsonl) has two process IDs, one before the stop and one after, and 8 `job.done` events with 8 different `workItem` names. To check that nothing finished twice, run this from the repository root. It prints nothing:
+
+```sh
+grep '"event":"job.done"' runs/2026-12-20-plug-pull/log.jsonl | grep -o '"workItem":"[^"]*"' | sort | uniq -d
+```
+
+**What went wrong:** every SonarQube scan failed in this run, so no gaps were listed. The cause was slow downloads of the scanner's cache, fixed the same day in [pull request 14](https://github.com/Maulik176/nightproof/pull/14).
