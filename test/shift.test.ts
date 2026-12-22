@@ -11,6 +11,7 @@ import { close } from "../src/flows/close.ts";
 import { publish } from "../src/flows/publish.ts";
 import { scanMain } from "../src/sonar/scan.ts";
 import * as scanners from "../src/sonar/scanner.ts";
+import * as copies from "../src/copies.ts";
 import { rankFiles } from "../src/sonar/rank.ts";
 import { preflight } from "../src/night.ts";
 import { cleanTirionWorkspaces } from "../src/brains/workspaces.ts";
@@ -125,6 +126,24 @@ it("pauses at the next saved step, writes an interim report and resumes the same
     } finally { queue.close?.(); }
     expect(await readFile(join(f.nightDir, "report.md"), "utf8")).not.toContain("Interim");
   } finally { await rm(f.directory, { recursive: true, force: true }); }
+});
+
+it.each([[0, ""], [1, "Stopped 1 leftover worker from the stopped shift."], [2, "Stopped 2 leftover workers from the stopped shift."]])("says plainly when a restart stopped %i leftover workers", async (count, line) => {
+  const f = await fixture(), print = vi.fn();
+  const sweep = vi.spyOn(copies, "sweepCopies").mockResolvedValueOnce(count);
+  try {
+    f.config.maxRounds = 1;
+    vi.mocked(rankFiles).mockResolvedValue([]);
+    vi.mocked(scanMain).mockResolvedValue([]);
+    vi.mocked(hunt).mockResolvedValue({ file: "price.js", bugs: [], results: [], skipped: false, baseline: { state: "passed", ms: 1, output: "" } });
+    await startShift(f.config, f.nightDir, "08:30", ["price.js"], print);
+    const text = await readFile(join(f.nightDir, "night.log"), "utf8");
+    expect(text.match(/leftover workers? from the stopped shift/g) ?? []).toHaveLength(count ? 1 : 0);
+    if (line) {
+      expect(text).toContain(line);
+      expect(print.mock.calls.filter(([printed]) => printed.includes(line))).toHaveLength(1);
+    }
+  } finally { sweep.mockRestore(); await rm(f.directory, { recursive: true, force: true }); }
 });
 
 function night(rounds = 1) {
