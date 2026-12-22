@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/images/banner.png" width="100%" alt="Nightproof: it works the night shift, you sleep">
+<img src="docs/images/banner.png" width="100%" alt="Nightproof: Green isn't proof. Nightproof is.">
 
 <h1>Nightproof</h1>
 
