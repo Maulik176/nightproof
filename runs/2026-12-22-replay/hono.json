@@ -1,0 +1,1157 @@
+[
+ {
+  "result": "CAUGHT",
+  "gap": "gap-da41944cf25e",
+  "file": "src/middleware/basic-auth/index.ts",
+  "line": 96,
+  "test": "challenges unauthenticated clients with the default realm"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-fa6d1ebf0355",
+  "file": "src/middleware/basic-auth/index.ts",
+  "line": 127,
+  "test": "treats usernames as case-sensitive"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-9486c627203a",
+  "file": "src/middleware/basic-auth/index.ts",
+  "line": 128,
+  "test": "requires password whitespace to match exactly"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-39ac5bd0fbec",
+  "file": "src/jsx/dom/render.ts",
+  "line": 23,
+  "test": "calls a text input onChange for each input event while typing"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-e5dce8955c97",
+  "file": "src/jsx/dom/render.ts",
+  "line": 24,
+  "test": "calls onDoubleClick when a browser dblclick event is dispatched"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-9e505e38411a",
+  "file": "src/jsx/dom/render.ts",
+  "line": 327,
+  "test": "removes a camel-cased SVG presentation attribute on rerender"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-01b49787e719",
+  "file": "src/router/linear-router/router.ts",
+  "line": 136,
+  "test": "keeps regex parameter character classes case-sensitive"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-11c3bb1b01e6",
+  "file": "src/jsx/dom/intrinsic-element/components.ts",
+  "line": 172,
+  "test": "keeps the first document title active when attaching the ref to a later existing title"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-1948ac90c6d2",
+  "file": "src/jsx/dom/intrinsic-element/components.ts",
+  "line": 230,
+  "test": "rejects the render-blocking promise when a script fails to load"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-5e98967be309",
+  "file": "src/utils/ipaddr.ts",
+  "line": 134,
+  "test": "converts uppercase IPv6 hexadecimal digits to their numeric values"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-c38610ce5234",
+  "file": "src/jsx/base.ts",
+  "line": 210,
+  "test": "serializes zero and empty string style values alongside other declarations"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-0d14e7d8198e",
+  "file": "src/jsx/base.ts",
+  "line": 298,
+  "test": "preserves surrounding whitespace when rendering untrusted object values"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-a502b72b60c1",
+  "file": "src/jsx/base.ts",
+  "line": 492,
+  "test": "updates memoized content when an optional prop is added and removed"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-d9ef834f3a5c",
+  "file": "src/helper/ssg/ssg.ts",
+  "line": 116,
+  "test": "saves responses with an unknown MIME type using the html extension"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-a854a75dcf50",
+  "file": "src/helper/ssg/ssg.ts",
+  "line": 136,
+  "test": "passes replacement requests between before-request plugins when generating content"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-b672e3a628ce",
+  "file": "src/helper/ssg/ssg.ts",
+  "line": 252,
+  "test": "forwards an authorization header added by a request hook to the generated page"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-ac941fc1166f",
+  "file": "src/utils/url.ts",
+  "line": 220,
+  "test": "returns an empty value for a valueless query parameter before another parameter"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-868c5e914597",
+  "file": "src/jsx/components.ts",
+  "line": 16,
+  "test": "preserves sibling order when a suspended child resolves"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-fbb75bd18052",
+  "file": "src/jsx/components.ts",
+  "line": 21,
+  "test": "renders the provided value on retry without async local storage"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-8a768dac54c0",
+  "file": "src/jsx/components.ts",
+  "line": 22,
+  "test": "retains the leading child across successive suspensions"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-2301f3a07e0b",
+  "file": "src/jsx/components.ts",
+  "line": 58,
+  "test": "renders nothing for an error boundary without children"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-90b028d9e467",
+  "file": "src/jsx/components.ts",
+  "line": 79,
+  "test": "renders array fallback children without comma separators"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-ea9712df7e2b",
+  "file": "src/middleware/ip-restriction/index.ts",
+  "line": 67,
+  "test": "does not match an extra IPv6 hextet against a static IPv4 rule"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-488305a3fe5d",
+  "file": "src/middleware/ip-restriction/index.ts",
+  "line": 100,
+  "test": "matches all addresses within an IPv6 /64 allow and deny subnet"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-52c75c5e6ead",
+  "file": "src/middleware/ip-restriction/index.ts",
+  "line": 241,
+  "test": "forbids requests when the connection has no client address"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-1824884485d2",
+  "file": "src/middleware/ip-restriction/index.ts",
+  "line": 252,
+  "test": "passes the denied client address to the deny-list error handler"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-c7de1fc6dd67",
+  "file": "src/utils/accept.ts",
+  "line": 141,
+  "test": "trims whitespace from unquoted values before parameter and entry delimiters"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-d7b81fdd5d41",
+  "file": "src/utils/accept.ts",
+  "line": 154,
+  "test": "trims trailing whitespace from a final unquoted parameter"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-8b2c2e07345f",
+  "file": "src/utils/accept.ts",
+  "line": 249,
+  "test": "defaults lowercase and mixed-case nan qualities while preserving preference"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-3f88f57ea472",
+  "file": "src/client/client.ts",
+  "line": 83,
+  "test": "preserves leading and trailing spaces in scalar form values"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-a50a8a4b0aef",
+  "file": "src/client/client.ts",
+  "line": 112,
+  "test": "round trips special characters in client cookie values"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-a0073e6038a2",
+  "file": "src/client/client.ts",
+  "line": 138,
+  "test": "sends JSON bodies with DELETE requests"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-4e0582c4b8b7",
+  "file": "src/helper/handler/define-handler.ts",
+  "line": 140,
+  "test": "Should pass transformed cookie validation output to the handler and request"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-9261a6453631",
+  "file": "src/helper/handler/define-handler.ts",
+  "line": 148,
+  "test": "Should dot-join nested Standard Schema validation paths"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-983ca138821d",
+  "file": "src/middleware/cache/index.ts",
+  "line": 59,
+  "test": "includes the request method in GET and QUERY cache keys with a custom key generator"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-177cabd3ae97",
+  "file": "src/middleware/cache/index.ts",
+  "line": 136,
+  "test": "keeps QUERY responses separate for different representation metadata with long bodies"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-921bdbdc1d29",
+  "file": "src/jsx/utils.ts",
+  "line": 182,
+  "test": "notifies the consumer when a style property is set to null"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-ef08b54a97a1",
+  "file": "src/jsx/hooks/index.ts",
+  "line": 110,
+  "test": "clears the pending indicator when a transition promise remains rejected after catch"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-8f31f9c36178",
+  "file": "src/jsx/hooks/index.ts",
+  "line": 252,
+  "test": "accumulates reducer actions across successive counter clicks"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-67882db1f4f4",
+  "file": "src/jsx/hooks/index.ts",
+  "line": 340,
+  "test": "shows the error boundary for a cached rejected promise"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-db27df1862c1",
+  "file": "src/jsx/hooks/index.ts",
+  "line": 346,
+  "test": "rethrows the original rejection on every cached promise read"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-e19a7d310fca",
+  "file": "src/jsx/signal/index.ts",
+  "line": 175,
+  "test": "calls a subscriber immediately when the initial signal value is undefined"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-11febd81ae61",
+  "file": "src/jsx/signal/index.ts",
+  "line": 182,
+  "test": "does not refresh callback-only computed values when their inputs change"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-1d8d9e22e9e7",
+  "file": "src/jsx/signal/index.ts",
+  "line": 220,
+  "test": "uses Object.is semantics for NaN and signed zero signal updates"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-a6c0c97a7827",
+  "file": "src/jsx/signal/index.ts",
+  "line": 294,
+  "test": "does not subscribe an effect when it peeks at a computed"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-2c0737525dc5",
+  "file": "src/jsx/signal/index.ts",
+  "line": 326,
+  "test": "does not rerun after disposing itself before reading another signal"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-527780973cc3",
+  "file": "src/context.ts",
+  "line": 671,
+  "test": "c.var retains false, zero, and empty string values set on the context"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-4f255298a6de",
+  "file": "src/context.ts",
+  "line": 717,
+  "test": "uses an explicit response init status over a previously set context status"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-22a35acb5e99",
+  "file": "src/router/reg-exp-router/prepared-router.ts",
+  "line": 121,
+  "test": "retains the detail parameter when a shorter wildcard expansion is indexed last"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-bb70a097f45e",
+  "file": "src/helper/css/common.ts",
+  "line": 169,
+  "test": "preserves fractional numbers in interpolated CSS declarations"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-5ff1da2695c8",
+  "file": "src/helper/css/common.ts",
+  "line": 175,
+  "test": "does not add an extra space to a quoted interpolated keyframe name"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-f6f1356046c4",
+  "file": "src/middleware/bearer-auth/index.ts",
+  "line": 97,
+  "test": "rejects trailing invalid token characters before verification"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-120722ec973d",
+  "file": "src/middleware/bearer-auth/index.ts",
+  "line": 182,
+  "test": "preserves token casing for custom verification"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-c73b4bc436f5",
+  "file": "src/jsx/dom/css.ts",
+  "line": 36,
+  "test": "keeps global rules containing double-quoted closing braces"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-b02b180e22cb",
+  "file": "src/jsx/dom/css.ts",
+  "line": 40,
+  "test": "applies global rules after a quoted escape immediately before the closing quote"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-826c911c1dbf",
+  "file": "src/jsx/dom/css.ts",
+  "line": 44,
+  "test": "applies a later global rule after ordinary double-quoted content"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-c56cab4a7d33",
+  "file": "src/jsx/dom/css.ts",
+  "line": 81,
+  "test": "retains the second context styles when the first style element is removed"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-e74b500781fe",
+  "file": "src/jsx/dom/css.ts",
+  "line": 97,
+  "test": "rejects deferred insertion when the style element is still missing"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-5d1ad61a4265",
+  "file": "src/jsx/dom/css.ts",
+  "line": 197,
+  "test": "applies interpolated color and width to an element"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-3848b87ac126",
+  "file": "src/jsx/dom/css.ts",
+  "line": 204,
+  "test": "applies styles from both classes combined with cx"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-1c13e34b2d5a",
+  "file": "src/jsx/dom/css.ts",
+  "line": 208,
+  "test": "inserts interpolated keyframe values into the animation rule"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-1dd676b64b08",
+  "file": "src/jsx/intrinsic-element/components.ts",
+  "line": 125,
+  "test": "keeps an SVG title inside its SVG rather than the document head"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-fc969be7c8b5",
+  "file": "src/middleware/cors/index.ts",
+  "line": 80,
+  "test": "does not allow an origin that ends with the configured opaque origin"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-c7c29d3a84dd",
+  "file": "src/middleware/cors/index.ts",
+  "line": 123,
+  "test": "includes a zero max age in preflight responses"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-35493d6dc7dd",
+  "file": "src/jsx/streaming.ts",
+  "line": 102,
+  "test": "streams nested asynchronous fallback content"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-61bc14b3e993",
+  "file": "src/jsx/context.ts",
+  "line": 92,
+  "test": "leaves the default value current in a fallback render store after its provider returns"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-e7fbca04b777",
+  "file": "src/jsx/context.ts",
+  "line": 167,
+  "test": "reuses the supplied render store when resuming without AsyncLocalStorage"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-21778fa833d7",
+  "file": "src/jsx/context.ts",
+  "line": 254,
+  "test": "restores the previous fallback context after a provider child throws"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-45246a147882",
+  "file": "src/middleware/secure-headers/secure-headers.ts",
+  "line": 111,
+  "test": "does not set a cross-origin embedder policy by default"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-7d89b01c4608",
+  "file": "src/middleware/basic-auth/index.ts",
+  "line": 104,
+  "test": "checks primary credentials before an identical additional user"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-1c97142ec078",
+  "file": "src/middleware/basic-auth/index.ts",
+  "line": 115,
+  "test": "authenticates a user with an empty password"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-e25446a63491",
+  "file": "src/middleware/basic-auth/index.ts",
+  "line": 117,
+  "test": "accepts credentials approved by an asynchronous verifier"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-a9c4dc551452",
+  "file": "src/middleware/basic-auth/index.ts",
+  "line": 155,
+  "test": "includes the configured challenge with an object unauthorized message"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-899fdc1f7e08",
+  "file": "src/hono-base.ts",
+  "line": 171,
+  "test": "runs pathless middleware in the order supplied to app.use"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-4af69d92c3a6",
+  "file": "src/middleware/jwk/jwk.ts",
+  "line": 143,
+  "test": "authorizes with keys fetched from an asynchronously resolved JWKS URI"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-eef98fba661e",
+  "file": "src/middleware/language/language.ts",
+  "line": 52,
+  "test": "prefers an explicit query language over an existing language cookie by default"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-8341a978eee4",
+  "file": "src/middleware/language/language.ts",
+  "line": 56,
+  "test": "detects the first path segment using the default path index"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-cc5d28e7ae8e",
+  "file": "src/middleware/language/language.ts",
+  "line": 64,
+  "test": "saves a detected language preference for one year by default"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-d549bdd944d4",
+  "file": "src/middleware/language/language.ts",
+  "line": 93,
+  "test": "detects a query language surrounded by whitespace"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-971e20b4e8f1",
+  "file": "src/middleware/language/language.ts",
+  "line": 95,
+  "test": "selects a mixed-case converted language with case-sensitive matching"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-57ae5eef0865",
+  "file": "src/middleware/language/language.ts",
+  "line": 138,
+  "test": "selects the exact supported regional language from the query string"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-934161315786",
+  "file": "src/middleware/language/language.ts",
+  "line": 164,
+  "test": "detects a supported header language with a positive fractional quality"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-89e7cbc29638",
+  "file": "src/middleware/method-override/index.ts",
+  "line": 147,
+  "test": "preserves filters and pagination when overriding the method by query"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-0051bcfb655d",
+  "file": "src/middleware/serve-static/index.ts",
+  "line": 65,
+  "test": "serves the configured fixed file for different request paths"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-c370f5e6ca71",
+  "file": "src/middleware/serve-static/index.ts",
+  "line": 83,
+  "test": "rewrites each requested filename before resolving it under the root"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-8e2f142df86d",
+  "file": "src/middleware/serve-static/index.ts",
+  "line": 101,
+  "test": "preserves the status and headers of a content provider response"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-8050486167f2",
+  "file": "src/middleware/serve-static/index.ts",
+  "line": 124,
+  "test": "preserves an existing Vary header when serving precompressed content"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-f9df6b44e507",
+  "file": "src/utils/mount.ts",
+  "line": 7,
+  "test": "forwards a slashless path rewritten from multiple trailing slashes"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-f9d14925a150",
+  "file": "src/middleware/etag/digest.ts",
+  "line": 22,
+  "test": "returns no digest and does not invoke the generator for a missing body"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-08331663554c",
+  "file": "src/router/reg-exp-router/router.ts",
+  "line": 29,
+  "test": "keeps wildcard handlers off routes with a different initial character"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-f2d980462fe7",
+  "file": "src/utils/body.ts",
+  "line": 130,
+  "test": "parses cached form data after a Hono request has consumed its body"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-d33afc13fb00",
+  "file": "src/utils/body.ts",
+  "line": 141,
+  "test": "reuses parsed file objects when reading form data after parseBody"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-760c0eb3feea",
+  "file": "src/middleware/jwt/jwt.ts",
+  "line": 74,
+  "test": "initializes JWT middleware when importKey exists without exportKey"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-41437515e005",
+  "file": "src/middleware/jwt/jwt.ts",
+  "line": 101,
+  "test": "authenticates a JWT from a case-sensitive cookie name"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-0729c9ce820e",
+  "file": "src/middleware/jwt/jwt.ts",
+  "line": 111,
+  "test": "authenticates a signed JWT cookie with an uppercase name and no prefix"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-6c5f684463db",
+  "file": "src/middleware/jwt/jwt.ts",
+  "line": 115,
+  "test": "authenticates an unsigned host-prefixed JWT cookie with an uppercase name"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-d2493c378069",
+  "file": "src/middleware/jwt/jwt.ts",
+  "line": 117,
+  "test": "authenticates an unsigned object-configured JWT cookie with an uppercase name and no prefix"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-5f4fe22c63b4",
+  "file": "src/utils/html.ts",
+  "line": 51,
+  "test": "escapes an apostrophe when it is the only special character"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-83a8a20daa32",
+  "file": "src/utils/html.ts",
+  "line": 72,
+  "test": "preserves fractional numbers in asynchronous interpolations"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-91775ba3f266",
+  "file": "src/utils/html.ts",
+  "line": 145,
+  "test": "uses the stringify phase when resolving synchronous callbacks"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-01c950b3c411",
+  "file": "src/utils/jwt/types.ts",
+  "line": 9,
+  "test": "distinguishes an unsupported algorithm from a missing algorithm option by name"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-06b5d0622242",
+  "file": "src/utils/jwt/types.ts",
+  "line": 16,
+  "test": "routes a missing algorithm error to the required-option handler"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-79f3e582fcac",
+  "file": "src/utils/jwt/types.ts",
+  "line": 23,
+  "test": "identifies an algorithm mismatch separately from an algorithm outside the allowed list"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-6806ce961e2e",
+  "file": "src/utils/jwt/types.ts",
+  "line": 37,
+  "test": "identifies a token used before its validity period as not yet valid"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-f507deb6522b",
+  "file": "src/utils/jwt/types.ts",
+  "line": 44,
+  "test": "routes an expired token to the expiration handler rather than the not-before handler"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-658417e42906",
+  "file": "src/utils/jwt/types.ts",
+  "line": 53,
+  "test": "identifies an invalid issued-at claim separately from a not-before failure"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-f6c829700eb7",
+  "file": "src/utils/jwt/types.ts",
+  "line": 60,
+  "test": "routes issuer and audience mismatches to their respective handlers"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-69a42d1e7d32",
+  "file": "src/utils/jwt/types.ts",
+  "line": 67,
+  "test": "distinguishes an invalid header from an invalid token by name"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-4d7f524c78dd",
+  "file": "src/utils/jwt/types.ts",
+  "line": 74,
+  "test": "routes a missing key ID separately from a generally invalid header by name"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-b5b6ec3e8b59",
+  "file": "src/utils/jwt/types.ts",
+  "line": 81,
+  "test": "distinguishes symmetric algorithm restrictions from general allowed-list failures"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-053af417a039",
+  "file": "src/utils/jwt/types.ts",
+  "line": 88,
+  "test": "routes an excluded algorithm to the allowed-list handler rather than the unimplemented handler"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-a9a4d7a45289",
+  "file": "src/utils/jwt/types.ts",
+  "line": 95,
+  "test": "routes signature mismatches separately from invalid tokens by name"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-975c1380ebdb",
+  "file": "src/utils/jwt/types.ts",
+  "line": 102,
+  "test": "routes a missing audience claim separately from an audience mismatch"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-415c3e97c65e",
+  "file": "src/utils/jwt/types.ts",
+  "line": 113,
+  "test": "preserves the audience error name when rendered as a string"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-13027e4593d3",
+  "file": "src/client/utils.ts",
+  "line": 51,
+  "test": "Should preserve leading and trailing spaces in scalar query values"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-8332d1da0614",
+  "file": "src/helper/adapter/index.ts",
+  "line": 31,
+  "test": "uses explicitly selected workerd bindings instead of the detected runtime"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-f830f780d720",
+  "file": "src/helper/adapter/index.ts",
+  "line": 34,
+  "test": "uses process environment rather than request bindings for Bun"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-ecb8c1635f09",
+  "file": "src/helper/adapter/index.ts",
+  "line": 35,
+  "test": "exposes Node process environment variables instead of request bindings"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-7a26ee3c19f2",
+  "file": "src/helper/adapter/index.ts",
+  "line": 36,
+  "test": "uses process environment rather than request bindings for Ant"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-5f09ea656453",
+  "file": "src/helper/adapter/index.ts",
+  "line": 37,
+  "test": "exposes process environment variables for Edge Runtime instead of request bindings"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-18f1ae3a4e20",
+  "file": "src/helper/adapter/index.ts",
+  "line": 41,
+  "test": "exposes configured Deno environment variables instead of request bindings"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-d1cd092f02e6",
+  "file": "src/helper/adapter/index.ts",
+  "line": 43,
+  "test": "returns Cloudflare bindings when the workerd runtime is detected"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-6eb96d244518",
+  "file": "src/helper/adapter/index.ts",
+  "line": 45,
+  "test": "returns an empty environment for Fastly despite request bindings"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-3d771576fda6",
+  "file": "src/helper/adapter/index.ts",
+  "line": 46,
+  "test": "returns an empty environment for other runtimes despite process variables and bindings"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-d93e15c75641",
+  "file": "src/helper/adapter/index.ts",
+  "line": 49,
+  "test": "reads a property directly from explicitly selected workerd bindings"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-fd5cc943d652",
+  "file": "src/helper/adapter/index.ts",
+  "line": 78,
+  "test": "detects a string Edge Runtime marker before the Node fallback"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-8fcdc7f62e21",
+  "file": "src/helper/adapter/index.ts",
+  "line": 83,
+  "test": "detects Fastly only when its global marker is present"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-5b8b9c328eac",
+  "file": "src/helper/adapter/index.ts",
+  "line": 88,
+  "test": "detects older Node without a supported navigator user agent"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-4f3438c07490",
+  "file": "src/helper/adapter/index.ts",
+  "line": 99,
+  "test": "matches versioned runtime user agents by their platform prefix"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-d34fd7ad038e",
+  "file": "src/helper/adapter/index.ts",
+  "line": 56,
+  "test": "does not detect unrelated Cloudflare user agents as Workers"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-892b27b99a3a",
+  "file": "src/helper/html/index.ts",
+  "line": 22,
+  "test": "renders deeply nested arrays as individual HTML children"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-e09b0532a60d",
+  "file": "src/helper/html/index.ts",
+  "line": 30,
+  "test": "preserves fractional numbers when interpolating HTML children"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-7acc63bef41e",
+  "file": "src/helper/css/index.ts",
+  "line": 121,
+  "test": "returns a style insertion script when rendering without a buffer"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-6425eaf667d9",
+  "file": "src/middleware/compress/index.ts",
+  "line": 36,
+  "test": "honors an explicit gzip rejection over an accepted wildcard"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-ee01b057dc2b",
+  "file": "src/middleware/compress/index.ts",
+  "line": 73,
+  "test": "compresses a small known-length response when threshold is zero"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-b9c7f018d0a5",
+  "file": "src/router/pattern-router/router.ts",
+  "line": 33,
+  "test": "matches the shorter optional POST route only for POST"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-ce4916efcd79",
+  "file": "src/router/pattern-router/router.ts",
+  "line": 56,
+  "test": "matches literal route paths with case sensitivity"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-519c74a429d4",
+  "file": "src/middleware/combine/index.ts",
+  "line": 54,
+  "test": "reports the unsuccessful middleware error when every condition returns false"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-3f539cc4a6e7",
+  "file": "src/middleware/combine/index.ts",
+  "line": 110,
+  "test": "preserves middleware route parameters across every composed handler"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-9e5c81a83a37",
+  "file": "src/compose.ts",
+  "line": 55,
+  "test": "restores each middleware route index after downstream middleware returns"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-cb54258b0ce4",
+  "file": "src/middleware/timing/timing.ts",
+  "line": 82,
+  "test": "does not allow cross-origin timing access by default"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-ef541a722073",
+  "file": "src/middleware/timing/timing.ts",
+  "line": 113,
+  "test": "separates multiple server timing metrics with commas"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-df885b6ce521",
+  "file": "src/middleware/timing/timing.ts",
+  "line": 258,
+  "test": "measures wrapped asynchronous work through its settlement"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-e45e8744f237",
+  "file": "src/helper/cookie/index.ts",
+  "line": 70,
+  "test": "returns an empty object when reading all signed cookies without a Cookie header"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-e98d7f989efc",
+  "file": "src/helper/cookie/index.ts",
+  "line": 138,
+  "test": "retains multiple signed cookies in one response"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-5b742bb03826",
+  "file": "src/middleware/method-not-allowed/index.ts",
+  "line": 76,
+  "test": "reuses the route lookup for repeated missing paths"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-10d1cfc94b49",
+  "file": "src/middleware/method-not-allowed/index.ts",
+  "line": 94,
+  "test": "returns 405 for an unsupported method on a mixed-case route"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-14188f8ce803",
+  "file": "src/helper/ssg/utils.ts",
+  "line": 23,
+  "test": "rejects different UNC shares on the same server even when normalized paths coincide"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-8766159ffc8d",
+  "file": "src/helper/ssg/utils.ts",
+  "line": 112,
+  "test": "rejects a file path equal to the output directory"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-3d0fb8187478",
+  "file": "src/request.ts",
+  "line": 233,
+  "test": "text decodes cached array buffer as UTF-8"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-529da58bfd57",
+  "file": "src/request.ts",
+  "line": 239,
+  "test": "bytes preserve surrounding whitespace after reading text"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-1ba9a3860f27",
+  "file": "src/request.ts",
+  "line": 267,
+  "test": "json rejects an empty request body"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-d82042a28f17",
+  "file": "src/middleware/etag/index.ts",
+  "line": 92,
+  "test": "generates an ETag for a successful 201 response"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-da7fd2f797a9",
+  "file": "src/router/utils.ts",
+  "line": 25,
+  "test": "expands an optional parameter embedded in a segment"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-344f4656334d",
+  "file": "src/router/utils.ts",
+  "line": 27,
+  "test": "retains a hyphen-prefixed optional parameter in the expanded route"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-00079a16bbce",
+  "file": "src/helper/route/index.ts",
+  "line": 59,
+  "test": "uses the first matched route for index zero in a later handler"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-4bd76e450101",
+  "file": "src/helper/route/index.ts",
+  "line": 110,
+  "test": "retains the cached base path for a route index when the request path changes"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-00c4bb77c51d",
+  "file": "src/helper/streaming/sse.ts",
+  "line": 23,
+  "test": "preserves leading and trailing whitespace on each SSE data line"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-fd8497c36a86",
+  "file": "src/middleware/mount/index.ts",
+  "line": 81,
+  "test": "passes options object handler results to the mounted application"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-61c9f1d1a9ab",
+  "file": "src/router/reg-exp-router/trie.ts",
+  "line": 10,
+  "test": "assigns consecutive zero-based handler indexes only to dynamic paths"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-c736e4183f0e",
+  "file": "src/router/reg-exp-router/trie.ts",
+  "line": 30,
+  "test": "preserves constrained patterns next to a parameter containing a marker-like suffix"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-bf1bfdd3ea45",
+  "file": "src/router/smart-router/router.ts",
+  "line": 43,
+  "test": "propagates unexpected router failures instead of trying another router"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-2e1e60f9a0cc",
+  "file": "src/middleware/trailing-slash/index.ts",
+  "line": 62,
+  "test": "preserves a forbidden response for a path with a trailing slash"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-a7f4f6be0191",
+  "file": "src/middleware/trailing-slash/index.ts",
+  "line": 130,
+  "test": "passes POST requests without a trailing slash to the handler when append alwaysRedirect is enabled"
+ },
+ {
+  "result": "CAUGHT",
+  "gap": "gap-b2f6a45aa9b5",
+  "file": "src/middleware/trailing-slash/index.ts",
+  "line": 133,
+  "test": "skips append redirects using the request path without the query string"
+ }
+]

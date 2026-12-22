@@ -55,7 +55,8 @@ GitHub returned `pushedDate: null` for every PR commit. Its retained event pages
 | [night.log](2026-12-21-vue/night.log) | Local times, handoffs, decisions and pushes |
 | [log.jsonl](2026-12-21-vue/log.jsonl) | UTC events, heartbeats and recorded test outcomes; download the raw file if GitHub truncates it |
 | [report.md](2026-12-21-vue/report.md) | Full proof cards and timeline; trace paths refer to the run machine |
-| [pull-request.md](2026-12-21-vue/pull-request.md) | Short handover with links to the rejected changes, reverts and tests |
+| [pull-request.md](2026-12-21-vue/pull-request.md) | Short handover with links to the rejected changes, reverts and tests. Rebuilt from the saved log at 13:08 on Dec 21, after the report was improved |
+| [pull-request-0831.md](2026-12-21-vue/pull-request-0831.md) | The original handover, written by the crew at 08:31 and recovered from the pull request's edit history. It says 180 proven and 163 published because it wrongly counted 3 tests from an earlier night; 177 and 160 are right |
 | [gaps.json](2026-12-21-vue/gaps.json) | Mutations, attempts, proof results and SonarQube issue keys |
 
 ### Checked by other clocks
@@ -103,3 +104,16 @@ grep '"event":"job.done"' runs/2026-12-20-plug-pull/log.jsonl | grep -o '"workIt
 ```
 
 **What went wrong:** every SonarQube scan failed in this run, so no gaps were listed. The cause was slow downloads of the scanner's cache, fixed the same day in [pull request 14](https://github.com/Maulik176/nightproof/pull/14).
+
+## Replay of every published test
+
+Nightproof's own records say that each published test fails on its bug. On Dec 22, 2026 we checked that without Nightproof: a separate script took the published test files, planted each bug again in a throwaway copy and ran that test file with the project's own Vitest.
+
+| Target | Tests that pass on the clean code | Tests that fail with their bug planted | Results |
+|---|---:|---:|---|
+| hono, `main` at `46fee888` | 165 of 165 | 165 of 165 | [hono.json](2026-12-22-replay/hono.json) |
+| Vue, [PR #4](https://github.com/Maulik176/nightproof-vue/pull/4) at `7eca33e` | 160 of 160 | 160 of 160 | [vue.json](2026-12-22-replay/vue.json) |
+
+To repeat one by hand, take a gap from the results, find its `original` and `replacement` in that night's `gaps.json`, make that single change in the source file, and run the `.nightproof.test` file beside it. The named test must fail. Claude wrote and ran the replay script; it isn't part of Nightproof.
+
+This shows that each test catches its planted bug. It doesn't show that the tests catch other bugs.
