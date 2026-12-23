@@ -2,9 +2,9 @@
 
 [Back to Nightproof](../README.md) · [Merged pull requests](https://github.com/Maulik176/nightproof/pulls?q=is%3Apr+is%3Amerged) · [SonarQube on main](https://sonarcloud.io/dashboard?id=Maulik176_nightproof)
 
-Tirion wrote Nightproof’s code. Claude helped with planning, research and reviews. This is the build history through #25. [Tirion's own list of all 26 build sessions](TIRION-SESSIONS.md) is on a separate page.
+Tirion wrote Nightproof’s code. Claude helped with planning, research and reviews. This is the build history through #30. [Tirion's own list of all 30 build sessions](TIRION-SESSIONS.md) is on a separate page.
 
-**How to read it.** The PR title links to the change. Each “Pass” links to `sonarqubecloud`’s final comment. All 25 reported zero new issues at the end. Earlier findings come from the **SonarCloud Code Analysis** check annotations on each PR’s commits, read with `gh`. A finding need not fail a gate. The failed checks below required an A on new code; each fix links to the patch, not a change to the gate.
+**How to read it.** The PR title links to the change. Each “Pass” links to `sonarqubecloud`’s final comment. All 30 reported zero new issues at the end. **Seven failed the gate first (#5, #7, #8, #10, #16, #17 and #29), and Tirion fixed each one in the code.** Earlier findings come from the **SonarCloud Code Analysis** check annotations on each PR’s commits, read with `gh`. A finding need not fail a gate. The failed checks below required an A on new code; each fix links to the patch, not a change to the gate.
 
 **Attribution.** Model and time come from `tirion sessions list --include-archived --json` in this checkout. We matched the repository and number in `opened_pull_requests`, using the session’s recorded model and its PR-open event (`opened_at`, UTC, December 2026). This is not an estimate of coding time, nor a claim that one session made every edit. Two records refer to #1. No matching open event means **not recorded**. The table contains no private session transcripts.
 
@@ -35,6 +35,11 @@ Tirion wrote Nightproof’s code. Claude helped with planning, research and revi
 | [#23 Open the README with the problem, the tools and the plug-pull proof][p23] | Docs only, written by Claude. Published the filmed plug pull's log. | [Pass][s23] · no new issues | no Tirion session |
 | [#24 Fix what an outside review found in the docs][p24] | Docs only, written by Claude. Published the original Vue handover and the replay of all 325 tests. | [Pass][s24] · no new issues | no Tirion session |
 | [#25 Keep secrets out of the target's tests and fix two misleading log lines][p25] | Gave the target's own commands only an allowlist of environment variables. | [Pass][s25] · no new issues | Claude Opus 5.5, run by Tirion · 22 14:40:23 |
+| [#26 Add the demo video and finish the build history][p26] | Docs only, written by Claude. | [Pass][s26] · no new issues | no Tirion session |
+| [#27 Show the before and after, and publish Tirion's session records][p27] | Docs only, written by Claude. | [Pass][s27] · no new issues | no Tirion session |
+| [#28 Repair a rejected test file up to three times before withdrawing it][p28] | Gave Writer three repairs, each with SonarQube's findings and Referee's last reason. | [Pass][s28] · no new issues | Claude Opus 5.5, run by Tirion · 23 03:03:33 |
+| [#29 Teach the crew what SonarQube rejected, across files and nights][p29] | Turned each rejected rule into a lesson that Writer gets before later tests. | [Failed: reliability C](https://github.com/Maulik176/nightproof/runs/158286970165). [9a0bb9e](https://github.com/Maulik176/nightproof/commit/9a0bb9e) fixed both issues (`S3516`, `S7727`) in the code. [Pass][s29] | Claude Opus 5.6, run by Tirion · 23 03:55:37 |
+| [#30 Run Breaker and Writer on a Claude plan and wait out its limits][p30] | Made the crew work on a Claude plan, and wait when it reaches a limit. | [Pass][s30] · no new issues | Claude Opus 5.6, run by Tirion · 23 05:21:30 |
 
 [p1]: https://github.com/Maulik176/nightproof/pull/1
 [p2]: https://github.com/Maulik176/nightproof/pull/2
@@ -61,6 +66,11 @@ Tirion wrote Nightproof’s code. Claude helped with planning, research and revi
 [p23]: https://github.com/Maulik176/nightproof/pull/23
 [p24]: https://github.com/Maulik176/nightproof/pull/24
 [p25]: https://github.com/Maulik176/nightproof/pull/25
+[p26]: https://github.com/Maulik176/nightproof/pull/26
+[p27]: https://github.com/Maulik176/nightproof/pull/27
+[p28]: https://github.com/Maulik176/nightproof/pull/28
+[p29]: https://github.com/Maulik176/nightproof/pull/29
+[p30]: https://github.com/Maulik176/nightproof/pull/30
 [s1]: https://github.com/Maulik176/nightproof/pull/1#issuecomment-7812654359
 [s2]: https://github.com/Maulik176/nightproof/pull/2#issuecomment-7830441864
 [s3]: https://github.com/Maulik176/nightproof/pull/3#issuecomment-7831264314
@@ -86,3 +96,8 @@ Tirion wrote Nightproof’s code. Claude helped with planning, research and revi
 [s23]: https://github.com/Maulik176/nightproof/pull/23#issuecomment-7937820984
 [s24]: https://github.com/Maulik176/nightproof/pull/24#issuecomment-7939511815
 [s25]: https://github.com/Maulik176/nightproof/pull/25#issuecomment-7955348440
+[s26]: https://github.com/Maulik176/nightproof/pull/26#issuecomment-7975413590
+[s27]: https://github.com/Maulik176/nightproof/pull/27#issuecomment-7976342306
+[s28]: https://github.com/Maulik176/nightproof/pull/28#issuecomment-7977557505
+[s29]: https://github.com/Maulik176/nightproof/pull/29#issuecomment-7979370462
+[s30]: https://github.com/Maulik176/nightproof/pull/30#issuecomment-7980890401
