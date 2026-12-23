@@ -11,6 +11,7 @@ import { readOptional, safeWriteFile } from "../files.ts";
 import { readGaps, saveGaps, type Gap } from "../sonar/gap-report.ts";
 import { writerFeedback } from "../errors.ts";
 import { stopRunningTests } from "../tests/vitest.ts";
+import { handLessons } from "./learn.ts";
 
 const closeWorkflow: AgentWorkflow = {
   id: "close", name: "Close a gap", entryNodeIds: ["writer"], outputNodeId: "done",
@@ -49,7 +50,8 @@ export async function close(o: Options): Promise<Gap> {
     if (await readOptional(path()) === undefined) {
       const last = gap.evidence?.find(e => e.pass === pass - 1);
       const rejection = last && makeVerifiedHandoff({ verified: false, refutation: { role: "Referee", reason: writerFeedback(last.reason), evidence: writerFeedback(last.output) } });
-      try { await writeDraft({ ...o, gap, pass, path: path(), records: await memory.recallWriter(gap.file), rejection },
+      const lessons = await handLessons(memory, config.sonarqube.projectKey, gap.file, workItem, log);
+      try { await writeDraft({ ...o, gap, pass, path: path(), records: await memory.recallWriter(gap.file), lessons, rejection },
         { ...request, signal: request.signal ? AbortSignal.any([request.signal, shutdown.signal]) : shutdown.signal }); } catch (error) { writerFailure = error; throw error; }
     }
     return { content: `Writer pass ${pass}` };

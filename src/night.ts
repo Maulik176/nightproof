@@ -101,10 +101,9 @@ export async function sweepTemps(dir: string) {
 }
 
 export interface Plan { files: string[]; rounds: number; end: number; carried: string[]; folder: string; projectKey: string }
-/** Preserve the same open gaps before either a new shift or a standalone main scan. */
-export async function carryGaps(config: NightproofConfig, dir: string) {
+/** Other saved nights of the same checkout and SonarQube project, newest first. */
+export async function projectNights(config: NightproofConfig, dir: string) {
   const folder = config.target.folder, projectKey = config.sonarqube.projectKey;
-  const git = async (...args: string[]) => (await exec("git", ["-C", folder, ...args], { maxBuffer: 32 * 1024 * 1024, timeout: 120_000, killSignal: "SIGKILL" })).stdout;
   const history = [];
   for (const e of await readdir(dirname(dir), { withFileTypes: true })) {
     if (!e.isDirectory() || e.name === basename(dir)) continue;
@@ -113,7 +112,13 @@ export async function carryGaps(config: NightproofConfig, dir: string) {
     const meta = rank ?? JSON.parse(await readOptional(join(other, "shift.json")) ?? "null");
     if (meta?.folder === folder && meta.projectKey === projectKey) history.push({ other, rank, time: (await stat(other)).birthtimeMs });
   }
-  history.sort((a, b) => b.time - a.time);
+  return history.sort((a, b) => b.time - a.time);
+}
+
+/** Preserve the same open gaps before either a new shift or a standalone main scan. */
+export async function carryGaps(config: NightproofConfig, dir: string) {
+  const git = async (...args: string[]) => (await exec("git", ["-C", config.target.folder, ...args], { maxBuffer: 32 * 1024 * 1024, timeout: 120_000, killSignal: "SIGKILL" })).stdout;
+  const history = await projectNights(config, dir);
   const gaps = new Map((await readGaps(dir)).map(g => [g.key, g])), seen = new Set<string>();
   for (const [index, { other }] of history.entries()) {
     const published = await publishedGaps(other);

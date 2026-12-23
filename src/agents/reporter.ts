@@ -12,6 +12,7 @@ import type { BugResult } from "./referee.ts";
 import { account, writerFailures, type Publication, type Row } from "./handover.ts";
 import { readReplay, type Replay } from "./replay.ts";
 import { failureGroups } from "./failures.ts";
+import { readTaught, type Taught } from "./taught.ts";
 import { mutationKind } from "./catches.ts";
 
 const number = (n: number) => n.toLocaleString("en-US");
@@ -143,6 +144,18 @@ function gateReplay(events: LogEvent[], replay: Replay, url?: string) {
     lines.push(`- **${undo}${story.result}**${story.repair || story.attempts ? "" : revision(story.repairHead)}`);
   }
   return lines.join("\n");
+}
+
+function taughtSection(rows: Taught[], url?: string) {
+  if (!rows.length) return "";
+  const repo = url?.split("/pull/")[0];
+  return ["## What SonarQube taught the crew", ...rows.map(row => {
+    const link = row.head && repo ? ` in [${row.head.slice(0, 8)}](${repo}/commit/${row.head})` : "";
+    const title = row.name ? `**${plain(row.name)}** (${plain(row.rule)})` : `**${row.condition ? "Gate condition: " : ""}${plain(row.rule)}**`;
+    const result = { fixed: `Tirion fixed it${link}.`, withdrawn: `Nightproof withdrew ${plural(row.tests, "test")}${link}.`, open: "Not settled when this report was written." }[row.outcome];
+    const later = row.later ? `${plural(row.later, "later test file")} rejected` : "No later test file rejected";
+    return `- ${title} · ${plain(row.file)}. ${result} ${later} for the same ${row.condition ? "condition" : "rule"}.`;
+  })].join("\n");
 }
 
 function gateStatus(events: LogEvent[]) {
@@ -455,7 +468,8 @@ export async function report(nightDir: string, options: Options = {}) {
   const stats = account(snapshot(events)?.gaps ?? [], gaps, events, replay);
   const context = { config, gaps, stats, replay, failures: await writerFailures(nightDir, events) };
   const { cards, order } = await proofCards(nightDir, output, events, context);
-  const sections = [gateReplay(events, replay, pr?.url), draftStory(cards), bestCatches(cards, order, config?.report?.sensitive)].filter(Boolean);
+  const taught = taughtSection(await readTaught(nightDir, events, pr?.url), pr?.url);
+  const sections = [gateReplay(events, replay, pr?.url), taught, draftStory(cards), bestCatches(cards, order, config?.report?.sensitive)].filter(Boolean);
   const first = [screen(events, context), ...sections, ""].join("\n\n");
   const history = [timeline(events), ...warnings.map(w => plain(w.message)), ...(snapshot(events)?.failed ?? []).map(plain)].join("\n");
   const providers = new ProviderRegistry().register({ id: agent.model, supports: ["text"], async generate() {

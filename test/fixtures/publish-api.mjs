@@ -23,7 +23,12 @@ export function savedApi(path) {
     if (endpoint === '/api/qualitygates/project_status') {
       if (params.get('projectKey') !== 'fixture' || params.get('pullRequest') !== '7' || [...params].length !== 2) throw Error('gate must use project and PR');
       if (plan.fail === 'gate-http') return new Response(null, { status: 404 });
-      return Response.json({ projectStatus: { ...answers.projectStatus, status: plan.fail === 'pending' ? 'NONE' : (plan.verdicts[plan.scans.length - 1] ?? plan.verdicts.at(-1)) } });
+      const status = plan.fail === 'pending' ? 'NONE' : (plan.verdicts[plan.scans.length - 1] ?? plan.verdicts.at(-1));
+      return Response.json({ projectStatus: { ...answers.projectStatus, status, ...(status === 'ERROR' && { conditions: answers.conditions }) } });
+    }
+    if (endpoint === '/api/rules/show') {
+      if (plan.fail === 'rule') return new Response(null, { status: 500 });
+      return Response.json({ rule: { ...answers.rule, key: params.get('key') } });
     }
     if (endpoint === '/api/issues/search') {
       if (params.get('issues')) {

@@ -170,6 +170,51 @@ it("repairs one rejection, re-proves all gaps, then passes", async () => {
   expect(plan.tags["issue-total"]).toContain("proven");
 }, 60_000);
 
+it.each([undefined, "rule"])("gives every repair the findings and saves one project lesson, rule lookup failure=%s", async fail => {
+  const f = await setup(["ERROR", "OK"], true);
+  await f.update({ testIssue: [true, false], fail });
+  await f.writer(unproven, repaired);
+  expect(await publish(f)).toBe("proven");
+  const calls = await f.calls();
+  expect(calls).toHaveLength(2);
+  const name = fail ? "" : ' "The most specific assertion should be used"';
+  for (const { prompt } of calls) {
+    expect(prompt).toContain(`- price.nightproof.test.ts:3, typescript:S5906${name}: "Use a stronger assertion"`);
+    expect(prompt.includes('- SonarQube explains typescript:S5906: "Dedicated matchers read better."')).toBe(!fail);
+    expect(prompt).toContain("Referee wins: never use test.each or it.each");
+  }
+  const [lesson] = await f.memory.recallLessons("fixture");
+  expect(lesson).toMatchObject({ rule: "typescript:S5906", message: "Use a stronger assertion", rejections: ["night:publish:price.js:r1"], repair: { file: "price.js" } });
+  expect(lesson.repair!.change).toContain("+ it('discount', () => expect(discount(20)).toBe(19));");
+  expect(lesson.explanation).toBe(fail ? undefined : "Dedicated matchers read better.");
+}, 90_000);
+
+it("gives Writer the failed gate conditions when SonarQube names no issue", async () => {
+  const f = await setup(["ERROR", "OK"]);
+  expect(await publish(f)).toBe("proven");
+  expect((await f.calls())[0].prompt).toContain('- Failed gate condition: "duplicated lines on new code (%): 12.5; the gate allows at most 3"');
+  expect(await f.memory.recallLessons("fixture")).toEqual([]);
+}, 60_000);
+
+it("neither loses nor duplicates a lesson when it is killed before and after saving it", async () => {
+  const f = await setup(["ERROR", "OK"]);
+  await f.update({ testIssue: [true, false] });
+  const input = join(f.directory, "worker.json");
+  await writeFile(input, JSON.stringify({ config: f.config, nightDir: f.nightDir, file: f.file, command: f.command }));
+  const worker = fileURLToPath(new URL("./fixtures/publish-worker.mjs", import.meta.url));
+  const saved = ["memory.write", "Remembered the SonarQube lesson"];
+  // Before the lesson, right after it commits, and right after the passing repair is added to it.
+  for (const kill of [["publish.sonar-asked"], saved, saved]) await expect(run(process.execPath, [worker, input, ...kill])).rejects.toMatchObject({ signal: "SIGKILL" });
+  await run(process.execPath, [worker, input]);
+  const memory = await openMemory(join(f.nightDir, "memory.sqlite"), f.log);
+  try {
+    expect(await memory.recallLessons("fixture")).toEqual([expect.objectContaining({ rule: "typescript:S5906", rejections: ["night:publish:price.js:r1"], repair: expect.objectContaining({ file: "price.js" }) })]);
+  } finally { memory.close(); }
+  expect(await f.calls()).toHaveLength(1);
+  expect((await f.plan()).scans).toHaveLength(2);
+  expect((await f.plan()).api.filter((call: { endpoint: string }) => call.endpoint === "/api/rules/show")).toHaveLength(1);
+}, 120_000);
+
 it("accepts a repair on the second attempt and tells Writer why Referee refused the first", async () => {
   const f = await setup(["ERROR", "OK"], true);
   await f.writer(unproven, repaired);

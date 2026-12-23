@@ -73,6 +73,19 @@ it("reads all PR test issues, project PR gates, commit rows and existing gap com
   expect(Object.fromEntries(urls[2].searchParams)).toEqual({ project: "fixture" });
   expect(Object.fromEntries(urls[3].searchParams)).toMatchObject({ issues: "gap-issue", additionalFields: "comments", branch: "main" });
 });
+it("reads one rule for the configured organisation without waiting out a rate limit", async () => {
+  const { rule } = await saved("publish");
+  fetcher.mockResolvedValueOnce(Response.json({ rule }));
+  expect(await client().rule("typescript:S5906")).toEqual(rule);
+  const url = fetcher.mock.calls[0][0] as URL;
+  expect(url.pathname).toBe("/api/rules/show");
+  expect(Object.fromEntries(url.searchParams)).toEqual({ key: "typescript:S5906", organization: "example" });
+  fetcher.mockResolvedValueOnce(Response.json({}));
+  await expect(client().rule("x")).rejects.toThrow("invalid rule at api/rules/show");
+  fetcher.mockResolvedValueOnce(new Response(null, { status: 429 }));
+  await expect(client().rule("x")).rejects.toThrow("while rate limited at api/rules/show");
+  expect(wait).not.toHaveBeenCalled();
+});
 it.each([[401, "invalid or expired"], [403, "needs permission"], [404, "HTTP 404"], [500, "HTTP 500"]])("gives safe actionable HTTP %s errors", async (status, text) => {
   fetcher.mockResolvedValue(new Response("private synthetic-sonar-secret", { status }));
   await expect(client().issues()).rejects.toThrow(String(text));

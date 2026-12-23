@@ -300,6 +300,15 @@ it("verifies a CLI exit 3 red gate without recording a scanner failure", async (
   expect(f.events.map(e => e.event)).toContain("sonar.gate.rejected");
   expect(f.events.map(e => e.event)).not.toContain("sonar.scanner.failed");
 });
+it("saves the failed conditions from the same gate answer only when no issue is named", async () => {
+  const { api, scan, receipt, answers } = await savedPullRequest();
+  api.gate = vi.fn(async () => ({ projectStatus: { status: "ERROR", conditions: answers.conditions } }));
+  expect(await scan()).not.toHaveProperty("conditions");
+  await rm(`${receipt}.result.json`);
+  api.testIssues = vi.fn(async () => []);
+  expect(await scan()).toEqual({ status: "ERROR", issues: [], conditions: [answers.conditions[1]] });
+  expect(api.gate).toHaveBeenCalledTimes(2);
+});
 it.each(["missing", "older commit"])("waits at most two minutes for a PR row with %s and preserves its scan receipt", async mode => {
   const { api, scan, receipt, answers } = await savedPullRequest();
   api.pullRequests = vi.fn(async () => mode === "missing" ? [] : [{ ...answers.pullRequests[0], commit: { sha: "older" } }]);

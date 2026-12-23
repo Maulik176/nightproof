@@ -373,6 +373,30 @@ it("lists every refused repair before the withdrawal", async () => {
     `- **Nightproof withdrew 1 proven test in [bbbbbbbb](https://github.com/example/fixture/commit/${restored}). Re-scan passed.**`].join("\n"));
 });
 
+it("says what SonarQube taught the crew only when a night saved a rejection", async () => {
+  const f = await night(1), head = "a".repeat(40), fixed = "b".repeat(40);
+  const render = async () => { await report(f.dir, { config, output: f.output }); return f.read("pull-request.md"); };
+  expect(await render()).not.toContain("What SonarQube taught the crew");
+  const time = new Date(0).toISOString(), pr = { url: "https://github.com/example/fixture/pull/7" };
+  const save = async (file: string, findings: object[], conditions: string[], repaired: boolean) => {
+    const dir = join(f.dir, "publish", file, "r1");
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "progress.json"), JSON.stringify({ key: `publish:${file}:r1`, gaps: ["gap-x"], pr, versions: [{ head, rejected: true }, ...(repaired ? [{ head: fixed, rejected: false }] : [])] }));
+    await writeFile(join(dir, `${head}.scan.findings.json`), JSON.stringify({ time, findings, explanations: {}, conditions }));
+  };
+  const finding = { rule: "typescript:S5906", name: "Be <b>specific</b>", file: "x", message: "m" };
+  await save("a.ts", [finding], [], true);
+  await save("b.ts", [finding], ["duplicated lines: 12"], false);
+  const log = await openLog(f.dir);
+  await log.append({ event: "publish.gate", workItem: "publish:a.ts:r1", message: "SonarQube passed the pull request" });
+  await log.append({ event: "shift.summary", message: "done", data: { gaps: [], rejected: [] } });
+  await log.close();
+  const section = (await render()).split("## What SonarQube taught the crew\n")[1].split("\n\n")[0];
+  expect(section).toContain(`(typescript:S5906) · a.ts. Tirion fixed it in [bbbbbbbb](https://github.com/example/fixture/commit/${fixed}). 1 later test file rejected for the same rule.`);
+  expect(section).toContain("**Gate condition: duplicated lines: 12** · b.ts. Not settled when this report was written. No later test file rejected for the same condition.");
+  expect(section).not.toContain("<b>");
+});
+
 it("mentions battery use and low stops but never AC-only power", () => {
   const row = { time: new Date().toISOString(), pid: 1, workItem: "night", event: "power.source", message: "Running on AC power.", data: { battery: false } };
   expect(summarize([row])).not.toMatch(/battery|power/i);

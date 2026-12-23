@@ -8,8 +8,10 @@ export interface Component {
 }
 export interface SonarIssue {
   key: string; message: string; component: string; line?: number;
-  severity: string; tags?: string[]; creationDate?: string;
+  severity: string; tags?: string[]; creationDate?: string; rule?: string;
 }
+export interface GateCondition { status: string; metricKey: string; comparator?: string; errorThreshold?: string; actualValue?: string }
+export interface SonarRule { name?: string; htmlDesc?: string; descriptionSections?: { key?: string; content?: string }[] }
 export interface SourceLine { line: number; lineHits?: number }
 export interface PullRequest {
   key: string; status: { qualityGateStatus: string }; analysisDate: string; commit: { sha: string };
@@ -107,7 +109,13 @@ export function sonarClient(config: NightproofConfig["sonarqube"], options: {
     },
     setTags: (issue: string, tags: string[]) => request("api/issues/set_tags", { issue, tags: tags.join(",") }, "POST"),
     addComment: (issue: string, text: string) => request("api/issues/add_comment", { issue, text }, "POST"),
-    gate: (pullRequest: string) => request<{ projectStatus: { status: string } }>("api/qualitygates/project_status", {
+    /** Optional background for Writer, so it gets ten seconds and never a long rate-limit wait. */
+    async rule(key: string): Promise<SonarRule> {
+      const { rule } = await request<{ rule?: SonarRule }>("api/rules/show", { key, organization: config.organisation }, "GET", 10_000);
+      if (!rule || typeof rule !== "object") throw new SonarError("SonarQube returned an invalid rule at api/rules/show");
+      return rule;
+    },
+    gate: (pullRequest: string) => request<{ projectStatus: { status: string; conditions?: GateCondition[] } }>("api/qualitygates/project_status", {
       projectKey: config.projectKey, pullRequest,
     }),
     task: (id: string, timeoutMs: number) => request<{ task: { status: string } }>("api/ce/task", { id }, "GET", timeoutMs),
