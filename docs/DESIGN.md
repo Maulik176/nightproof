@@ -196,7 +196,8 @@ tirion --cd <copy> --prompt - --access workspace --prompt-permission-mode fail-o
 - After each run's result and failure diagnostics are collected, forget only that disposable copy's Tirion workspace aliases and remove its matching storage folder. Never run a global workspace clean: unrelated missing checkouts belong to the person. Startup sweeps only copy identities under this project's state root, including earlier nights. A `serialize.c` error says plainly that Tirion's sandbox has too many old workspaces and triggers this scoped cleanup before retrying. Per-night sessions and Nightproof traces stay outside the removed workspace.
 - Three matching Tirion failures on different jobs pause fixes without spending further retries. Model-free hunts (saved Breaker answers), lists and publishes carry on, including already-proven tests in a file whose other fixes are paused. Try one close every ten minutes, stopping at closing time. A successful close reopens fixes. The log persists the failure streak, pause and probe time across restarts; Reporter measures pause duration and names its reason under What went wrong.
 - Exit code 75 means the connection dropped. Try again.
-- `usage_limit_reached` means the plan's limit. Put the job back with the queue's `defer`, which doesn't use up a try, until the reset time in the message, or for 15 minutes if there is none. Always wait at least one minute, even if the reset time has passed. Log the wait and the reason.
+- Tirion refuses `--output-schema` for the `claude_code` provider before the turn starts. Then Nightproof runs again without the flag, with the JSON Schema at the end of the prompt, and remembers this per provider profile and model until the process ends. Such an answer may have a code fence or text around its one JSON object, but plain code never guesses or repairs brackets. An answer that isn't valid JSON or misses the schema is asked for again, at most twice, with the error; Writer is told to keep its file and only answer. After that the agent refuses it like any bad answer. All asks share the job's one time limit, stop signal and usage count, and each extra ask is one line in the log. Other providers' runs are unchanged.
+- A plan limit is `usage_limit_reached` (ChatGPT), Claude's "You've hit your session limit", "You've hit your usage limit", "You've hit your limit" or "Claude usage limit reached", or Tirion's own words for a used-up Claude plan ("plan's limit is reached", "is out of quota", "quota exhausted; resets in"). Look only at error fields and stderr without its tool lines, never at the model's answer. The reset time can be a timestamp (`resets_at`, `resetsAt`, `resetsAtMs`), a wait ("resets in 3d 1h") or an hour ("resets 7:30pm (Asia/Kolkata)"): the next time that hour comes round there, or in local time without a zone. Put the job back with the queue's `defer`, which doesn't use up a try, until the reset time in the message, or for 15 minutes if there is none. Always wait at least one minute, even if the reset time has passed. Log the wait and the reason.
 
 ## 10. SonarQube
 
@@ -331,7 +332,7 @@ src/
   files.ts        safe writes
   memory.ts       Omega memory: what Breaker tried, why Writer was rejected
   copies.ts       git worktrees, leftover workers
-  brains/         tirion.ts, plain-code.ts
+  brains/         tirion.ts, json-answer.ts, plain-code.ts
   agents/         breaker.ts, writer.ts, referee.ts, reporter.ts
   flows/          hunt.ts, close.ts, publish.ts
   shift.ts        the queue and the main loop
