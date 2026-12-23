@@ -214,10 +214,10 @@ Later in the same Dec 23 run, SonarQube rejected `babelUtils.nightproof.test.ts`
 | Time (IST) | What happened |
 |---|---|
 | 14:12 | [The gate failed](https://github.com/Maulik176/nightproof-vue/runs/158436410267): "Replace these 3 tests with a single Parameterized one." |
-| 14:12 | Writer got that finding and started repair 1 of 3 with Tirion. |
+| 14:12 | Writer got that finding and [started repair 1 of 3](runs/2026-12-23-vue/night.log#L783-L788) with Tirion. |
 | 14:24 | Referee had proven all 20 tests in the file again. One run of Vue's whole test suite failed, so the crew scheduled another try. |
 | 14:27 | The whole suite passed, and the crew [pushed the repair](https://github.com/Maulik176/nightproof-vue/compare/4fae305baff2eaf0ad6e09463c0207de4b830719...d33556d673a8219284313bb546b4ac639a38864a): the repeated steps moved into one helper function. No test was removed. |
-| 14:28 | [The gate passed](https://github.com/Maulik176/nightproof-vue/runs/158446516986). |
+| 14:28 | [The gate passed](https://github.com/Maulik176/nightproof-vue/runs/158446516986), and [the crew moved on](runs/2026-12-23-vue/night.log#L804-L805). |
 
 </div>
 
@@ -244,6 +244,8 @@ So a lesson doesn't stop every repeat. The gate caught this one, and the repair 
 
 Close the window in the middle of a job, run the same command, and the crew carries on. No finished job was repeated: [here is the log](runs/2026-12-20-plug-pull/night.log#L203-L206).
 
+A hard kill works too. On Dec 23 we stopped a run twice with `kill -9`. It [resumed with 20 jobs already finished](runs/2026-12-23-vue/night.log#L338-L339), and [none of its 86 finished jobs ran twice](runs/README.md#daytime-run-dec-23).
+
 <div align="center">
 
 <img src="docs/images/plug-pull-resume.gif" width="800" alt="Real hono run interrupted by closing the shift window at 19:51, then resumed with two jobs already finished">
@@ -261,7 +263,7 @@ Close the window in the middle of a job, run the same command, and the crew carr
 | What you score | Open this |
 |---|---|
 | **Tirion and SonarQube**, 25 | [Seven of our pull requests failed the gate, and Tirion fixed each one](docs/BUILT-WITH-TIRION.md) · [All 30 Tirion build sessions](docs/TIRION-SESSIONS.md) · [The unchanged gate passing on `main`](https://github.com/Maulik176/nightproof/runs/158337919732) · [CI waits for it](.github/workflows/check.yml#L24-L29) |
-| **Omega**, 25 | [Agents handing off work](runs/2026-12-21-vue/night.log#L19-L46) · [Two unattended shifts of over 8 hours](runs/README.md) · [A real run stopped mid-job and resumed](runs/2026-12-20-plug-pull/night.log#L203-L206) · [108 automated interruptions](runs/plug-test-100.log) and [their code](scripts/plug-test.ts) |
+| **Omega**, 25 | [Agents handing off work](runs/2026-12-21-vue/night.log#L19-L46) · [Two unattended shifts of over 8 hours](runs/README.md) · [A real run killed twice with `kill -9`, no finished job repeated](runs/README.md#daytime-run-dec-23) · [108 automated interruptions](runs/plug-test-100.log) and [their code](scripts/plug-test.ts) |
 | **The two together**, 20 | [A real rejection, repaired by Tirion and passed](#a-rejection-repaired-in-16-minutes) · [The night the crew took back 17 tests](#the-night-we-took-back-17-tests) · GitHub blocks a merge until SonarQube passes, on [hono](https://api.github.com/repos/Maulik176/nightproof-hono/rules/branches/main) and [Vue](https://api.github.com/repos/Maulik176/nightproof-vue/rules/branches/main) |
 | **A team would leave it running**, 20 | [Before and after on the same bugs](runs/README.md#before-and-after) · [All 325 tests checked again](runs/README.md#replay-of-every-published-test) · [What it can and cannot touch](#what-it-can-and-cannot-touch) |
 | **Demo video**, 10 | [Watch it on YouTube (2:57)](https://www.youtube.com/watch?v=BlYrglqr800) |
