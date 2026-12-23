@@ -2,9 +2,9 @@
 
 [Back to Nightproof](../README.md) · [Merged pull requests](https://github.com/Maulik176/nightproof/pulls?q=is%3Apr+is%3Amerged) · [SonarQube on main](https://sonarcloud.io/dashboard?id=Maulik176_nightproof)
 
-Tirion wrote Nightproof’s code. Claude helped with planning, research and reviews. This is the build history through #22.
+Tirion wrote Nightproof’s code. Claude helped with planning, research and reviews. This is the build history through #25.
 
-**How to read it.** The PR title links to the change. Each “Pass” links to `sonarqubecloud`’s final comment. All 22 reported zero new issues at the end. Earlier findings come from the **SonarCloud Code Analysis** check annotations on each PR’s commits, read with `gh`. A finding need not fail a gate. The failed checks below required an A on new code; each fix links to the patch, not a change to the gate.
+**How to read it.** The PR title links to the change. Each “Pass” links to `sonarqubecloud`’s final comment. All 25 reported zero new issues at the end. Earlier findings come from the **SonarCloud Code Analysis** check annotations on each PR’s commits, read with `gh`. A finding need not fail a gate. The failed checks below required an A on new code; each fix links to the patch, not a change to the gate.
 
 **Attribution.** Model and time come from `tirion sessions list --include-archived --json` in this checkout. We matched the repository and number in `opened_pull_requests`, using the session’s recorded model and its PR-open event (`opened_at`, UTC, December 2026). This is not an estimate of coding time, nor a claim that one session made every edit. Two records refer to #1. No matching open event means **not recorded**. The table contains no private session transcripts.
 
@@ -32,6 +32,9 @@ Tirion wrote Nightproof’s code. Claude helped with planning, research and revi
 | [#20 Preserve carried gaps and add a read-only live screen][p20] | Kept older gaps open on SonarQube and added `npm run watch`. | [Pass][s20] · no new issues | GPT-6.1 Sol · 21 11:43:20 |
 | [#21 Add real README visuals and project quick start][p21] | Added screenshots, recordings and setup steps. | [Pass][s21] · no new issues | GPT-6.1 Sol · 21 17:14:50 |
 | [#22 Polish README header and centre project evidence][p22] | Reworked the README layout. Claude made the last commit. | [Pass][s22] · no new issues | GPT-6.1 Sol · 21 18:07:37 |
+| [#23 Open the README with the problem, the tools and the plug-pull proof][p23] | Docs only, written by Claude. Published the filmed plug pull's log. | [Pass][s23] · no new issues | no Tirion session |
+| [#24 Fix what an outside review found in the docs][p24] | Docs only, written by Claude. Published the original Vue handover and the replay of all 325 tests. | [Pass][s24] · no new issues | no Tirion session |
+| [#25 Keep secrets out of the target's tests and fix two misleading log lines][p25] | Gave the target's own commands only an allowlist of environment variables. | [Pass][s25] · no new issues | Claude Opus 5.5, run by Tirion · 22 14:40:23 |
 
 [p1]: https://github.com/Maulik176/nightproof/pull/1
 [p2]: https://github.com/Maulik176/nightproof/pull/2
@@ -55,6 +58,9 @@ Tirion wrote Nightproof’s code. Claude helped with planning, research and revi
 [p20]: https://github.com/Maulik176/nightproof/pull/20
 [p21]: https://github.com/Maulik176/nightproof/pull/21
 [p22]: https://github.com/Maulik176/nightproof/pull/22
+[p23]: https://github.com/Maulik176/nightproof/pull/23
+[p24]: https://github.com/Maulik176/nightproof/pull/24
+[p25]: https://github.com/Maulik176/nightproof/pull/25
 [s1]: https://github.com/Maulik176/nightproof/pull/1#issuecomment-7812654359
 [s2]: https://github.com/Maulik176/nightproof/pull/2#issuecomment-7830441864
 [s3]: https://github.com/Maulik176/nightproof/pull/3#issuecomment-7831264314
@@ -77,3 +83,6 @@ Tirion wrote Nightproof’s code. Claude helped with planning, research and revi
 [s20]: https://github.com/Maulik176/nightproof/pull/20#issuecomment-7912199736
 [s21]: https://github.com/Maulik176/nightproof/pull/21#issuecomment-7921111670
 [s22]: https://github.com/Maulik176/nightproof/pull/22#issuecomment-7922352814
+[s23]: https://github.com/Maulik176/nightproof/pull/23#issuecomment-7937820984
+[s24]: https://github.com/Maulik176/nightproof/pull/24#issuecomment-7939511815
+[s25]: https://github.com/Maulik176/nightproof/pull/25#issuecomment-7955348440
