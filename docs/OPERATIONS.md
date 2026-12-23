@@ -62,4 +62,10 @@ node src/cli.ts publish src/example.ts --night <night> --config ../settings/proj
 3. **List and close:** the main scan imports missed mutations as issues with stable keys. The work list selects open issues; Writer must supply a regression test whose behavior Referee can reproduce. Rejected drafts return with reasons. Scanner processing failures are retryable.
 4. **Publish:** the worktree is on `nightproof/<night>`. The guard rejects non-test changes. The full suite and fresh coverage run before publication. SonarQube must analyze the exact pushed revision. An open issue on a generated test can reject the batch even if the gate is green. Writer gets up to three repair attempts, each with SonarQube’s findings and the reason the last one was refused; Referee rechecks every proof in the file each time. An attempt is used up when Referee refuses it, the whole suite fails or SonarQube rejects it again. After the third, a new commit restores that batch’s prior file. The log and report say what SonarQube asked for and why each repair was refused. The crew never merges the PR.
 
+### What SonarQube teaches the crew
+
+When SonarQube rejects a test, Nightproof saves the findings beside the scan and one lesson per rule in the state root's `memory.sqlite`. Writer gets up to five lessons before each test, in any file of the project; `night.log` shows a line such as “Gave Writer 2 lessons from earlier SonarQube rejections before it writes the test for src/example.ts.” Lessons change only Writer’s prompt. Referee and the quality gate stay as strict.
+
+Each start also learns from the project’s earlier nights, so there is nothing to import. If SonarQube can’t explain a rule, the crew carries on with its message and asks again at the next start. The morning report lists each rule, the file, the fix or withdrawal, and how many later test files were rejected for the same rule. It is a count, not proof that a lesson helped. [Lessons](../src/flows/learn.ts) · [Report section](../src/agents/taught.ts)
+
 [Hunt](../src/flows/hunt.ts) · [Close](../src/flows/close.ts) · [Publish](../src/flows/publish.ts) · [Checkpoint queue](../src/shift.ts)
