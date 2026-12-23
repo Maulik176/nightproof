@@ -14,11 +14,13 @@ import { readOptional } from "./files.ts";
 import { hunt } from "./flows/hunt.ts";
 import { close } from "./flows/close.ts";
 import { publish } from "./flows/publish.ts";
+import { learnNights } from "./flows/learn.ts";
 import { humanEvent, openLog, readLog, readable } from "./log.ts";
 import { openMemory } from "./memory.ts";
 import { watchPower } from "./power.ts";
 import { hasConnection, lockNight, preflight, prepareNight, publishedGaps, ShiftError, sweepTemps, type Plan } from "./night.ts";
 import { collectGaps, readGaps, saveGaps, type Gap } from "./sonar/gap-report.ts";
+import { sonarClient } from "./sonar/client.ts";
 import { scanMain } from "./sonar/scan.ts";
 import { sweepScanners } from "./sonar/scanner.ts";
 import { stopRunningTests, testClock } from "./tests/vitest.ts";
@@ -65,6 +67,7 @@ export async function startShift(config: NightproofConfig, nightDir: string, unt
       await log.append({ event: "gap.carried", workItem: key, message: `Kept ${key} from an earlier night.` });
     }
     memory = await openMemory(join(dirname(nightDir), "memory.sqlite"), log);
+    await learnNights(config, nightDir, memory, sonarClient(config.sonarqube), log);
     const journal = log;
     // These receipts follow durable writes. Never interrupt a write or a running test.
     const steps: HuntLog = { async append(event) {
