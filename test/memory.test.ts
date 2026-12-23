@@ -31,6 +31,29 @@ async function start(log: Pick<RunLog, "append"> = { append: vi.fn(async () => {
 }
 
 describe("openMemory", () => {
+  it("keeps one lesson per rule for the whole project and recalls at most five", async () => {
+    const memory = await start();
+    const seen = (rule: string, key: string, time: string) => ({ rule, key, time, message: `Message of ${key}` });
+    for (let i = 1; i <= 6; i++) await memory.rememberLesson("project", seen(`rule-${i}`, "night:a.ts", `2026-12-0${i}`));
+    await memory.rememberLesson("project", { ...seen("rule-1", "night:b.ts", "2026-11-01"), repair: { file: "b.ts", change: "+ b", time: "2026-11-01" } });
+    await memory.rememberLesson("project", { ...seen("rule-1", "night:c.ts", "2026-10-01"), repair: { file: "c.ts", change: "+ c", time: "2026-10-01" } });
+    const lessons = await memory.recallLessons("project");
+    expect(lessons.map(l => l.rule)).toEqual(["rule-1", "rule-6", "rule-5", "rule-4", "rule-3"]);
+    expect(lessons[0]).toMatchObject({ message: "Message of night:a.ts", rejections: ["night:a.ts", "night:b.ts", "night:c.ts"], repair: { file: "b.ts" } });
+    expect(await memory.recallLessons("other")).toEqual([]);
+  });
+  it("does not lose or duplicate a lesson when logging it fails and the write is repeated", async () => {
+    const log = { append: vi.fn<RunLog["append"]>(async () => {}) }, failure = new Error("Log failed after the lesson committed");
+    log.append.mockRejectedValueOnce(failure);
+    const seen = { rule: "typescript:S5906", key: "night:a.ts", time: "2026-12-01", message: "Be specific" };
+    const first = await start(log);
+    await expect(first.rememberLesson("project", seen)).rejects.toBe(failure);
+    first.close();
+    memories = [];
+    const second = await start(log);
+    await second.rememberLesson("project", seen);
+    expect(await second.recallLessons("project")).toEqual([{ rule: seen.rule, message: seen.message, lastSeen: seen.time, rejections: [seen.key] }]);
+  });
   it("remembers a Writer rejection only once across restart and only for its source file", async () => {
     const first = await start();
     await first.rememberWriter("a.ts", "night:gap:1", "Missing assertion", "suite passed");

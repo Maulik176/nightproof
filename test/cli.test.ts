@@ -39,7 +39,7 @@ vi.mock("../src/flows/hunt.ts", () => ({ hunt: vi.fn() }));
 vi.mock("../src/log.ts", () => ({ openLog: vi.fn() }));
 vi.mock("../src/memory.ts", () => ({ openMemory: vi.fn() }));
 const log = { append: vi.fn(async (_event: LogInput) => {}), close: vi.fn(async () => {}), flush: vi.fn(async () => {}), error: undefined };
-const memory = { recallWriter: vi.fn(), rememberWriter: vi.fn(), recallBreaker: vi.fn(async () => []), rememberBreaker: vi.fn(async () => {}), close: vi.fn() };
+const memory = { rememberLesson: vi.fn(async () => {}), recallLessons: vi.fn(async () => []), recallWriter: vi.fn(), rememberWriter: vi.fn(), recallBreaker: vi.fn(async () => []), rememberBreaker: vi.fn(async () => {}), close: vi.fn() };
 let oldCode: typeof process.exitCode;
 beforeEach(() => {
   vi.clearAllMocks();
