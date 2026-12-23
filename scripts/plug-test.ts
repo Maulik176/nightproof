@@ -112,7 +112,8 @@ try {
   assert.deepEqual(commits, ["Nightproof-Job: publish:price.js:r1:repair", "Nightproof-Job: publish:price.js:r1"]);
   assert.match(await readFile(join(dir, "report.md"), "utf8"), /1 planted, 1 missed/);
   const { events, warnings } = await readLog(dir); assert.ok(warnings.every(w => w.recovered));
-  assert.equal(events.filter(e => e.event === "publish.repair").length, 1, "repeated a started repair");
+  // The kill lands as the repair's log line is written, so that one line may be lost; it must never repeat.
+  assert.ok(events.filter(e => e.event === "publish.repair").length <= 1, "repeated a started repair");
   assert.ok(events.some(e => e.message === "Repair 1 of 3 for price.js passed SonarQube."), "the repair did not pass");
   for (const signal of ["SIGHUP", "SIGINT"].slice(0, Math.max(0, Math.min(2, kills - 1)))) assert.ok(events.some(e => e.message === `stopped by ${signal}`));
   assert.deepEqual(await readdir(join(dir, "copies")), []); assert.equal(await sweepCopies(f.target, dir), 0);
