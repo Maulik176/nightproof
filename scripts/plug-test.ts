@@ -14,7 +14,7 @@ if (args.length && (args.length !== 2 || args[0] !== "--kills" || !/^\d+$/.test(
 const f = await offlineShiftFixture("plug");
 const { dir, bins, plan, fixtures } = f;
 const signals = ["SIGHUP", "SIGINT", "SIGTERM", "SIGKILL"] as const;
-type Cut = { phase: string; signal: NodeJS.Signals; scan?: boolean; recovery?: boolean };
+type Cut = { phase: string; signal: NodeJS.Signals; scan?: boolean; recovery?: boolean; repair?: boolean };
 async function alive(pid: number) {
   const { stdout } = await promisify(execFile)("ps", ["-o", "stat=", "-p", String(pid)]).catch(error => {
     if (error.code === 1) return { stdout: "" };
@@ -24,6 +24,8 @@ async function alive(pid: number) {
 }
 try {
   if (kills) await writeFile(join(dir, "log.jsonl"), '{"partial":');
+  // SonarQube rejects the first pull request scan, so Writer repairs the test file once.
+  await writeFile(plan, JSON.stringify({ ...JSON.parse(await readFile(plan, "utf8")), verdicts: ["ERROR", "OK"] }));
   const phases = ["hunt", "list", "close", "publish"];
   const cuts: Cut[] = Array.from({ length: kills }, (_, i) => ({
     phase: phases[Math.min(3, Math.floor(4 * (i - 1) / Math.max(1, kills - 1)))],
@@ -32,6 +34,7 @@ try {
   const firstList = cuts.findIndex(cut => phases.indexOf(cut.phase) >= phases.indexOf("list"));
   cuts.splice(firstList < 0 ? cuts.length : firstList, 0, ...signals.map(signal => ({ phase: "list", signal, scan: true })));
   cuts.push(...signals.map(signal => ({ phase: "publish", signal, scan: true })));
+  cuts.push({ phase: "publish", signal: "SIGKILL", repair: true });
   let interruptedCommit = false, previous: number[] = [];
   for (let i = 0; i <= cuts.length + 1; i++) {
     const low = i === cuts.length;
@@ -41,7 +44,7 @@ try {
       env: { ...process.env, ...identity, GH_TOKEN: "", GITHUB_TOKEN: "", SONAR_TOKEN: "offline-fixture", PATH: `${bins}:${process.env.PATH}`,
         NIGHTPROOF_FIXTURE_TIRION_HOME: join(f.directory, "tirion-home"), PUBLISH_PLAN: plan, PLUG_BATTERY: low ? "15" : "82", PLUG_RECOVERY: cut?.recovery ? "yes" : "",
         PLUG_SCAN_PHASE: cut?.scan ? phase : "", PLUG_PREVIOUS_PIDS: JSON.stringify(previous),
-        PLUG_HOLD_JOB: cut && !cut.scan && phase === "publish" && interruptedCommit ? "publish" : "" },
+        PLUG_HOLD_JOB: cut && !cut.scan && !cut.repair && phase === "publish" && interruptedCommit ? "publish" : "" },
     });
     let sent = false, timer: NodeJS.Timeout | undefined, scannerPids: number[] = [];
     child.on("message", (msg: { event?: string; workItem?: string; phase?: string; pids?: number[] } | string) => {
@@ -51,6 +54,10 @@ try {
           scannerPids = msg.pids!;
           sent = child.kill(signal);
         }
+        return;
+      }
+      if (cut.repair) {
+        if (typeof msg !== "string" && msg.event === "publish.repair") sent = child.kill(signal);
         return;
       }
       if (phase === "publish" && !interruptedCommit) {
@@ -102,18 +109,20 @@ try {
   } finally { queue.close?.(); }
   const gaps = await readGaps(dir); assert.equal(gaps.length, 1); assert.equal(gaps[0].state, "proven"); assert.ok(gaps[0].sonarIssue);
   const commits = (await f.git("log", "--format=%B", "main..nightproof/plug")).stdout.match(/^Nightproof-Job: .+$/gm);
-  assert.deepEqual(commits, ["Nightproof-Job: publish:price.js:r1"]);
+  assert.deepEqual(commits, ["Nightproof-Job: publish:price.js:r1:repair", "Nightproof-Job: publish:price.js:r1"]);
   assert.match(await readFile(join(dir, "report.md"), "utf8"), /1 planted, 1 missed/);
   const { events, warnings } = await readLog(dir); assert.ok(warnings.every(w => w.recovered));
+  assert.equal(events.filter(e => e.event === "publish.repair").length, 1, "repeated a started repair");
+  assert.ok(events.some(e => e.message === "Repair 1 of 3 for price.js passed SonarQube."), "the repair did not pass");
   for (const signal of ["SIGHUP", "SIGINT"].slice(0, Math.max(0, Math.min(2, kills - 1)))) assert.ok(events.some(e => e.message === `stopped by ${signal}`));
   assert.deepEqual(await readdir(join(dir, "copies")), []); assert.equal(await sweepCopies(f.target, dir), 0);
   assert.deepEqual(await readdir(join(dir, "scanners")), []);
   assert.deepEqual(await readdir(join(f.directory, "tirion-home", "workspaces")), [], "left a Tirion workspace behind");
   assert.deepEqual(JSON.parse(await readFile(join(f.directory, "tirion-home", "registry.json"), "utf8")), [], "left a Tirion workspace registered");
   const published = JSON.parse(await readFile(plan, "utf8"));
-  assert.equal(published.scans.length, 1, "repeated a finished publish scan");
+  assert.equal(published.scans.length, 2, "repeated a finished publish scan");
   assert.equal(published.gh.filter((args: string[]) => args[0] === "pr" && args[1] === "create").length, 1, "repeated PR creation");
   assert.equal(published.gh.filter((args: string[]) => args[1] === "edit").length, 1, "expected one morning PR update");
   assert.equal(events.filter(e => e.event === "sonar.listed").length, 1, "repeated a finished list scan");
-  console.log(`Passed: ${cuts.length} interruptions (eight during list/publish scans), five jobs finished once, one commit, one proven gap, no leftover workers or scanners.`);
+  console.log(`Passed: ${cuts.length} interruptions (eight during list/publish scans, one during a gate repair), five jobs finished once, one commit and one repair, one proven gap, no leftover workers or scanners.`);
 } finally { await rm(f.directory, { recursive: true, force: true }); }
