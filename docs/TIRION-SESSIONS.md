@@ -2,9 +2,9 @@
 
 [Back to Nightproof](../README.md) · [Build history by pull request](BUILT-WITH-TIRION.md)
 
-**26 build sessions, 101 turns and 2,736 tool calls, Dec 17 to 22, 2026.** By model: GPT-6.1 Sol 22, GPT-6.2 Astra 2, GPT-6.3 Astra 1, Claude Opus 5.5 1.
+**30 build sessions, 116 turns and 3,005 tool calls, Dec 17 to 23, 2026.** By model: GPT-6.1 Sol 23, GPT-6.2 Astra 2, GPT-6.3 Astra 1, Claude Opus 5.5 2, Claude Opus 5.6 2.
 
-This is every session Tirion 0.4.0.980 lists for the Nightproof checkout, printed by `tirion sessions list --include-archived --json` on Dec 23. Nothing was left out, including the failed one and four short sessions on Dec 21 that looked into the sandbox crash. Times are UTC. The branch is the last one the session was on. Input tokens include cached ones.
+This is every session Tirion 0.4.0.980 lists for the Nightproof checkout, printed by `tirion sessions list --include-archived --json` on Dec 23. Nothing was left out, including the failed one, four short sessions on Dec 21 that looked into the sandbox crash, and one on Dec 23 that was opened and closed without a prompt. Times are UTC. The branch is the last one the session was on. Input tokens include cached ones.
 
 | Session | Started | Model | Branch | Turns | Tool calls | Tokens in / out | Opened pull requests | Status |
 |---|---|---|---|---:|---:|---:|---|---|
@@ -34,8 +34,12 @@ This is every session Tirion 0.4.0.980 lists for the Nightproof checkout, printe
 | `sess_7e7c9fd5a716cf14` | 12-21 10:52 | GPT-6.1 Sol | `feat/live-screen` | 6 | 141 | 14,984,931 / 65,403 | [#20](https://github.com/Maulik176/nightproof/pull/20) | completed |
 | `sess_83fc5c863c2dd720` | 12-21 16:53 | GPT-6.1 Sol | `docs/readme-top` | 6 | 126 | 12,660,497 / 41,283 | [#21](https://github.com/Maulik176/nightproof/pull/21), [#22](https://github.com/Maulik176/nightproof/pull/22) | failed |
 | `sess_753850e03a33902e` | 12-22 06:23 | Claude Opus 5.5 | `fix/clean-test-environment` | 6 | 116 | 14,150,658 / 56,767 | [#25](https://github.com/Maulik176/nightproof/pull/25) | completed |
+| `sess_bc8394c51373dd55` | 12-23 02:24 | Claude Opus 5.5 | `feat/repair-rejected-tests` | 3 | 96 | 13,510,792 / 90,549 | [#28](https://github.com/Maulik176/nightproof/pull/28) | completed |
+| `sess_2e9bc2345d12daca` | 12-23 02:32 | GPT-6.1 Sol | `main` | 0 | 0 | none | none recorded | completed |
+| `sess_6e7429e4bfb994a8` | 12-23 03:19 | Claude Opus 5.6 | `feat/sonarqube-lessons` | 6 | 114 | 13,416,582 / 77,073 | [#29](https://github.com/Maulik176/nightproof/pull/29) | completed |
+| `sess_a5ca39744d5af67d` | 12-23 04:45 | Claude Opus 5.6 | `fix/claude-plan` | 6 | 59 | 3,862,994 / 41,159 | [#30](https://github.com/Maulik176/nightproof/pull/30) | completed |
 
-**What it doesn't show.** Pull requests 11, 12, 13 and 15 have no session that opened them, and 23, 24 and later docs changes were written by Claude. The failed session ran out of its weekly model limit. We don't publish the transcripts, because they contain local paths and private notes.
+**What it doesn't show.** Pull requests 11, 12, 13 and 15 have no session that opened them, and 23, 24, 26, 27 and later docs changes were written by Claude. The failed session ran out of its weekly model limit. We don't publish the transcripts, because they contain local paths and private notes.
 
 ## The night sessions
 
