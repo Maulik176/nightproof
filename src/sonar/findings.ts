@@ -21,7 +21,7 @@ function without(html: string, tag: string): string {
 }
 // Code samples and headings go first: samples may show a test form that Referee refuses.
 function plainText(html: string): string {
-  const prose = ["pre", "h2", "h3", "h4"].reduce(without, html);
+  const prose = ["pre", "h2", "h3", "h4"].reduce((text, tag) => without(text, tag), html);
   return prose.replace(/<\/?(?:code|em|strong|a|b|i)\b[^<>]*>/g, "").replace(/<[^<>]*>/g, " ")
     .replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&nbsp;", " ").replaceAll("&amp;", "&");
 }

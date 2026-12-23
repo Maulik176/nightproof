@@ -88,9 +88,10 @@ export async function learnNights(config: NightproofConfig, nightDir: string, me
 /** Hand Writer the project's lessons. They only shape its prompt; nothing here reaches Referee or the gate. */
 export async function handLessons(memory: HuntMemory, project: string, file: string, workItem: string, log: HuntLog): Promise<Lesson[]> {
   const lessons = await memory.recallLessons(project, file);
-  if (!lessons.length) return lessons;
-  const receipt = createHandoffReceipt({ from: { id: "memory" }, to: { id: "writer" }, workItem, stateSummary: `SonarQube lessons: ${lessons.map(l => l.rule).join(", ")}` });
-  await log.append({ event: "handoff", workItem, data: receipt,
-    message: `Gave Writer ${lessons.length} lesson${lessons.length === 1 ? "" : "s"} from earlier SonarQube rejections before it writes the test for ${file}.` });
+  if (lessons.length) {
+    const receipt = createHandoffReceipt({ from: { id: "memory" }, to: { id: "writer" }, workItem, stateSummary: `SonarQube lessons: ${lessons.map(l => l.rule).join(", ")}` });
+    await log.append({ event: "handoff", workItem, data: receipt,
+      message: `Gave Writer ${lessons.length} lesson${lessons.length === 1 ? "" : "s"} from earlier SonarQube rejections before it writes the test for ${file}.` });
+  }
   return lessons;
 }
