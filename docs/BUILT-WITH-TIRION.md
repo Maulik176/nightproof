@@ -2,7 +2,7 @@
 
 [Back to Nightproof](../README.md) · [Merged pull requests](https://github.com/Maulik176/nightproof/pulls?q=is%3Apr+is%3Amerged) · [SonarQube on main](https://sonarcloud.io/dashboard?id=Maulik176_nightproof)
 
-Tirion wrote Nightproof’s code. Claude helped with planning, research and reviews. This is the build history through #25.
+Tirion wrote Nightproof’s code. Claude helped with planning, research and reviews. This is the build history through #25. [Tirion's own list of all 26 build sessions](TIRION-SESSIONS.md) is on a separate page.
 
 **How to read it.** The PR title links to the change. Each “Pass” links to `sonarqubecloud`’s final comment. All 25 reported zero new issues at the end. Earlier findings come from the **SonarCloud Code Analysis** check annotations on each PR’s commits, read with `gh`. A finding need not fail a gate. The failed checks below required an A on new code; each fix links to the patch, not a change to the gate.
 

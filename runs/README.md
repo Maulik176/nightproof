@@ -105,6 +105,20 @@ grep '"event":"job.done"' runs/2026-12-20-plug-pull/log.jsonl | grep -o '"workIt
 
 **What went wrong:** every SonarQube scan failed in this run, so no gaps were listed. The cause was slow downloads of the scanner's cache, fixed the same day in [pull request 14](https://github.com/Maulik176/nightproof/pull/14).
 
+## Before and after
+
+How many of the same planted bugs the tests catch, before the crew's tests and with them:
+
+| Target | Planted | Caught before | Missed before | Closed by a published test | Still missed | Caught after |
+|---|---:|---:|---:|---:|---:|---:|
+| hono | 1,030 | 855 (83.0%) | 175 | 162 | 13 | **1,017 (98.7%)** |
+| Vue | 566 | 378 (66.8%) | 188 | 148 | 40 | **526 (92.9%)** |
+| Both | 1,596 | 1,233 (77.3%) | 363 | 310 | 53 | **1,543 (96.7%)** |
+
+"Closed" means a published test failed with that bug planted in the [replay below](#replay-of-every-published-test). The other 15 of the 325 published tests close gaps from earlier runs, so they aren't counted here. The crew only adds tests, so we count every bug caught before as still caught; we didn't plant those 1,233 again.
+
+This measures the bugs the crew planted, not every bug these projects could have. hono's tests are merged into our copy. Vue's are in a pull request that is still open.
+
 ## Replay of every published test
 
 Nightproof's own records say that each published test fails on its bug. On Dec 22, 2026 we checked that without Nightproof: a separate script took the published test files, planted each bug again in a throwaway copy and ran that test file with the project's own Vitest.

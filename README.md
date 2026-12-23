@@ -20,7 +20,7 @@ It needs [Tirion](https://github.com/tirioncode/tirion) (Sonar's coding agent), 
 
 Built for [**Night Shift**](https://www.wemakedevs.org/hackathons/nightshift), the [WeMakeDevs](https://www.wemakedevs.org) hackathon with [Sonar](https://www.sonarsource.com) and [Future AGI](https://github.com/future-agi/omega)
 
-**On two real nights, 363 of 1,596 planted bugs got past hono's tests and Vue's unit tests.<br>The crew published 325 new tests, each proven to fail on the bug it was written for.**<br>We [planted all 325 bugs again](runs/README.md#replay-of-every-published-test) outside Nightproof: 325 of 325 were caught.
+**On two real nights, 363 of 1,596 planted bugs got past hono's tests and Vue's unit tests.<br>The crew published 325 new tests, each proven to fail on the bug it was written for.<br>[On those same 1,596 bugs](runs/README.md#before-and-after), the tests caught 77.3% before and 96.7% after.**<br>We [planted all 325 bugs again](runs/README.md#replay-of-every-published-test) outside Nightproof: 325 of 325 were caught.
 
 **[Watch the demo video](https://www.youtube.com/watch?v=BlYrglqr800) (2:57)** · [Run the demo](docs/OPERATIONS.md#local-demo) (`npm run demo`, no account, about 3 minutes) · [The problem](#the-problem) · [How it uses Tirion, SonarQube and Omega](#built-on-tirion-sonarqube-and-omega) · [Two real nights](#two-unattended-nights) · [For the judges](#for-the-judges)
 
@@ -155,6 +155,7 @@ flowchart LR
 | Missed by existing tests | [175][h-report] | [188][v-report] |
 | Tests proven that night | [170][h-report] | [177][v-report] |
 | Tests published | [165 in 60 files][h-pr] | [160 in 30 files][v-pr] |
+| Planted bugs caught, [before → after](runs/README.md#before-and-after) | **83.0% → 98.7%** | **66.8% → 92.9%** |
 | Morning pull request | [hono #6][h-pr] | [Vue #4][v-pr] |
 
 </div>
@@ -218,7 +219,7 @@ Close the window in the middle of a job, run the same command, and the crew carr
 |---|---|
 | 6+ hours unattended | [Two shifts, timestamps and heartbeat journals](runs/README.md) |
 | Pull the plug | [Real run, stopped mid-job and resumed](runs/2026-12-20-plug-pull/night.log#L203-L206) · [108 automated interruptions](runs/plug-test-100.log) · [Test code](scripts/plug-test.ts) |
-| Tirion as the main development tool | [Merged PRs and session records](docs/BUILT-WITH-TIRION.md) |
+| Tirion as the main development tool | [Merged PRs](docs/BUILT-WITH-TIRION.md) · [All 26 build sessions, from Tirion's own records](docs/TIRION-SESSIONS.md) |
 | Unchanged SonarQube gate passing on `main` | [Passing main scan](https://github.com/Maulik176/nightproof/runs/156617519590) · [CI waits for the gate](.github/workflows/check.yml#L24-L29) |
 | Omega agents | [Handoffs](runs/2026-12-21-vue/night.log#L19-L46) |
 | Morning report | [Read the handover](runs/2026-12-21-vue/pull-request.md) · [The original from 08:31](runs/2026-12-21-vue/pull-request-0831.md) · [Inspect the full evidence](runs/2026-12-21-vue/report.md) |
