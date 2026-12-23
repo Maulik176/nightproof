@@ -4,10 +4,16 @@
     { "key": "7", "status": { "qualityGateStatus": "OK" }, "analysisDate": "2026-12-19T00:00:00+0000", "commit": { "sha": "scanned-head" } }
   ],
   "projectStatus": { "status": "OK" },
+  "conditions": [
+    { "status": "OK", "metricKey": "new_coverage", "comparator": "LT", "errorThreshold": "80", "actualValue": "94.4" },
+    { "status": "ERROR", "metricKey": "new_duplicated_lines_density", "comparator": "GT", "errorThreshold": "3", "actualValue": "12.5" }
+  ],
+  "rule": { "key": "typescript:S5906", "name": "The most specific assertion should be used",
+    "htmlDesc": "<h2>Why is this an issue?</h2>\n<p>Dedicated <code>matchers</code> read better.</p><pre>test.each([1])</pre>" },
   "issues": {
     "total": 1,
     "issues": [
-      { "key": "test-issue", "message": "Use a stronger assertion", "component": "fixture:price.nightproof.test.ts", "severity": "MAJOR" }
+      { "key": "test-issue", "rule": "typescript:S5906", "line": 3, "message": "Use a stronger assertion", "component": "fixture:price.nightproof.test.ts", "severity": "MAJOR" }
     ]
   }
 }

@@ -7,7 +7,7 @@ import type { NightproofConfig } from "../config.ts";
 import type { HuntLog } from "../agents/breaker.ts";
 import { runScanner, ScannerTimedOut } from "./scanner.ts";
 import { coverageSuite } from "../tests/coverage.ts";
-import { sonarClient, SonarError, type SonarClient } from "./client.ts";
+import { sonarClient, SonarError, type GateCondition, type SonarClient } from "./client.ts";
 import { saveGaps, writeGapReport } from "./gap-report.ts";
 import { readOptional, safeWriteFile } from "../files.ts";
 
@@ -32,7 +32,7 @@ export async function scanPullRequest(config: NightproofConfig, folder: string, 
   head: string, receipt: string, client: SonarClient, nightDir: string, log?: HuntLog) {
   const resultPath = `${receipt}.result.json`;
   const saved = await readOptional(resultPath);
-  if (saved) return JSON.parse(saved) as { status: string; issues: Awaited<ReturnType<SonarClient["testIssues"]>> };
+  if (saved) return JSON.parse(saved) as { status: string; issues: Awaited<ReturnType<SonarClient["testIssues"]>>; conditions?: GateCondition[] };
   if (!process.env.SONAR_TOKEN) throw new SonarError("Set SONAR_TOKEN before scanning SonarQube.");
   if (await readOptional(receipt) === undefined) {
     await mkdir(`${receipt}.work`, { recursive: true });
@@ -78,7 +78,9 @@ export async function scanPullRequest(config: NightproofConfig, folder: string, 
   if (current?.commit?.sha !== head) throw new SonarError("SonarQube PR commit changed during the read; retry publishing.");
   if (projectStatus.status === "ERROR") await log?.append({ event: "sonar.gate.rejected",
     message: `SonarQube's gate rejected pull request #${pullRequest}.`, data: { pullRequest, head } });
-  const result = { status: projectStatus.status, issues };
+  // A red gate that names no issue in our tests still says which of its conditions failed.
+  const conditions = projectStatus.status === "ERROR" && !issues.length ? projectStatus.conditions?.filter(c => c.status === "ERROR") : undefined;
+  const result = { status: projectStatus.status, issues, ...(conditions?.length ? { conditions } : {}) };
   await safeWriteFile(resultPath, JSON.stringify(result));
   return result;
 }
