@@ -87,6 +87,31 @@ Count distinct source paths in `bug.checked` events. Count `caught` and `gap` ve
 
 New misses and carried work are different. Vue tracked 188 new gaps and 15 carried: 3 already had proof, 177 earned proof this shift and 23 remained unproven. Of the 160 published, 148 cover new gaps and 12 cover carried gaps. A withdrawn proof still counts as proven, not published. See [the accounting code](../src/agents/handover.ts).
 
+## Daytime run, Dec 23
+
+**This is not a third unattended night.** It ran for 2 h 46 min in the daytime, 12:05 to 14:51 IST, on four Vue files we picked with `--files` because they had unfinished gaps. We killed it twice on purpose at the start. After the second restart it ran for 2 h 19 min with nobody touching the agents, and ended by itself when the four files were done.
+
+| Measure | Result |
+|---|---|
+| Bugs planted | [147: 121 caught by the tests, 26 missed](2026-12-23-vue/pull-request.md) |
+| Tests published | 44 in 4 files, for 22 new gaps and 22 from earlier runs: [Vue PR #5](https://github.com/Maulik176/nightproof-vue/pull/5) |
+| SonarQube's gate | Passed 10 batches first time. [Rejected 1 at 14:12](2026-12-23-vue/night.log#L783), and [passed its repair at 14:28](2026-12-23-vue/night.log#L804-L805) |
+| Hard kills (`kill -9`) | 2: [resumed with 0 finished jobs at 12:08](2026-12-23-vue/night.log#L200-L201), and [with 20 at 12:32](2026-12-23-vue/night.log#L338-L339) |
+| Finished jobs | 86, none twice |
+| Models, through Tirion | Claude Sonnet 5.5 as the everyday model |
+
+Files: [night.log](2026-12-23-vue/night.log) · [log.jsonl](2026-12-23-vue/log.jsonl) · [pull-request.md](2026-12-23-vue/pull-request.md), the handover as the crew wrote it · [report.md](2026-12-23-vue/report.md) · [gaps.json](2026-12-23-vue/gaps.json)
+
+To check that no job finished twice, run this from the repository root. It prints nothing:
+
+```sh
+grep '"event":"job.done"' runs/2026-12-23-vue/log.jsonl | grep -o '"workItem":"[^"]*"' | sort | uniq -d
+```
+
+**What went wrong:** in the third round the crew skipped two of the four files, because Vue's own tests failed or didn't finish on the clean code. The same files had passed that check in the first two rounds, so a busy Mac is the likely cause. The handover doesn't mention those two skips; the log does. The whole test suite also failed once during the repair and passed on the next try, and one Tirion job stopped to ask for a permission and was repeated. 2 gaps were given up and 5 were inconclusive.
+
+These bugs aren't part of the 1,596 or the before and after below.
+
 ## Plug pull on a real run
 
 Dec 20, 2026, on the hono copy, with the real Tirion. This is a short run made to stop the crew on purpose, not one of the two unattended nights.
