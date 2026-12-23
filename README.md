@@ -341,6 +341,7 @@ Referee **does temporarily edit production source in disposable copies** to plan
 
 - **It writes to SonarQube.** Each missed bug becomes an issue on the target project's `main`, where your whole team sees it until a later scan closes it. Use a separate SonarQube project if you don't want that.
 - **Your tests see only basic environment variables.** The tests, type check and coverage that Nightproof runs get what Node and the package managers need (such as `PATH`, `HOME`, `TMPDIR`, `LANG`, `TZ`, `CI` and version-manager folders), plus the names you list in `tests.environment`. `SONAR_TOKEN`, `GH_TOKEN` and `GITHUB_TOKEN` are always refused. Tirion still gets your other variables, and tests that Writer runs through Tirion's shell can see them, so start it from a shell without other secrets.
+- **Your Git hooks see your whole environment.** When Nightproof commits and pushes, `git` and `gh` keep every variable, `SONAR_TOKEN` included, so a hook in the target could read it. Check the target's hooks first.
 - **There is no spending limit.** Only the closing time and your Tirion plan stop it. The two nights used 287 and 299 Tirion sessions.
 - **A full night is a big review.** The two pull requests added 60 and 30 test files. For a shorter list, pick the files with `--files` or set an earlier `--until`.
 
@@ -361,9 +362,9 @@ Referee **does temporarily edit production source in disposable copies** to plan
 [Configure and check the target](docs/OPERATIONS.md#connect-a-project). Use the [launchd plist](docs/schedule/nightproof.plist) on a macOS team machine or self-hosted runner. Or use the [cron line](docs/schedule/nightproof.cron). [GitHub-hosted jobs stop at six hours](https://docs.github.com/en/actions/reference/limits).
 
 ```sh
-node src/cli.ts start --until 06:30 --night "$(date +%Y-%m-%d)"
+node src/cli.ts start --until 06:30 --night "$(date +%Y-%m-%d)" --config ../settings/project.json
 ```
-Watch a real night in a second window: `npm run watch -- --night "$(date +%Y-%m-%d)"`.
+Watch a real night in a second window: `npm run watch -- --night "$(date +%Y-%m-%d)" --config ../settings/project.json`. Without `--config`, Nightproof uses the settings committed here, which point at our demo copy of hono.
 
 [Scheduling and recovery](docs/schedule/README.md). [Configuration and individual commands](docs/OPERATIONS.md).
 
@@ -390,7 +391,7 @@ These are measured run totals, not estimates for your project. Job starts includ
 
 </div>
 
-Tirion usage counts against your own model plan. There is no guessed price here; the archived runs do not establish what another project's night will cost.
+The hono night used 287 Tirion sessions and the Vue night 299. Tirion usage counts against your own model plan. There is no guessed price here; the archived runs do not establish what another project's night will cost.
 
 <h2 align="center">We found a bug in Tirion</h2>
 
