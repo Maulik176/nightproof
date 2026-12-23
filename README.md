@@ -22,15 +22,21 @@ Built for [**Night Shift**](https://www.wemakedevs.org/hackathons/nightshift), t
 
 **On two real nights, 363 of 1,596 planted bugs got past hono's tests and Vue's unit tests.<br>The crew published 325 new tests, each proven to fail on the bug it was written for.<br>[On those same 1,596 bugs](runs/README.md#before-and-after), the tests caught 77.3% before and 96.7% after.** Vue's new tests are still in an open pull request.<br>We [planted all 325 bugs again](runs/README.md#replay-of-every-published-test) outside Nightproof: 325 of 325 were caught.
 
-**SonarQube said no, and it counted.** On Dec 21 its gate rejected two test files, and the crew withdrew all 17 proven tests in them.<br>On Dec 23, with SonarQube's reasons, clearer rules from us and a different model, the crew covered the same 17 gaps and [the gate passed first time](#two-days-later-all-17-passed).
+**When SonarQube says no, the crew fixes it.** On Dec 23 its gate [rejected a test file](https://github.com/Maulik176/nightproof-vue/runs/158436410267) at 14:12.<br>Tirion repaired it, all 20 tests in the file were proven again, and [the gate passed](https://github.com/Maulik176/nightproof-vue/runs/158446516986) at 14:28. [See the repair](#a-rejection-repaired-in-16-minutes).
 
-**[Watch the demo video](https://www.youtube.com/watch?v=BlYrglqr800) (2:57)** · [Run the demo](docs/OPERATIONS.md#local-demo) (`npm run demo`, no account, about 3 minutes) · [The problem](#the-problem) · [How it uses Tirion, SonarQube and Omega](#built-on-tirion-sonarqube-and-omega) · [Two real nights](#two-unattended-nights) · [For the judges](#for-the-judges)
+**[Watch the demo video](https://www.youtube.com/watch?v=BlYrglqr800) (2:57)** · [Run the demo](docs/OPERATIONS.md#local-demo) (`npm run demo`, no account, about 3 minutes) · [The problem](#the-problem) · [How it uses Tirion, SonarQube and Omega](#built-on-tirion-sonarqube-and-omega) · [Two real nights](#two-unattended-nights) · [For the judges, by scorecard](#for-the-judges)
 
 <img src="docs/images/live-screen-demo.gif" width="900" alt="Offline demo with the crew log on the left and npm run watch live screen on the right">
 
 *Offline demo (no Tirion, SonarQube or GitHub account needed), sped up 8x: stand-ins for Tirion, SonarQube and GitHub; the live screen (npm run watch) on the right.*
 
 </div>
+
+Try the same demo yourself. It needs only Git and Node 22.18 or newer:
+
+```sh
+git clone https://github.com/Maulik176/nightproof && cd nightproof && npm ci && npm run demo
+```
 
 <h2 align="center">The problem</h2>
 
@@ -89,7 +95,7 @@ flowchart LR
 | SonarQube holds missed mutations as issues on the target’s `main`. | [Issue import](src/sonar/gap-report.ts) · [Selection](src/sonar/next-gap.ts) | [Main scan and work list](runs/2026-12-21-vue/night.log#L38-L44) |
 | SonarQube checks each target PR revision and gates Nightproof’s own PRs. | [Publish guard](src/flows/publish.ts) · [CI](.github/workflows/check.yml#L22-L29) | [Vue replay][v-replay] · [Nightproof PR check](https://github.com/Maulik176/nightproof/pull/18#issuecomment-7904854552) |
 | SonarQube's reasons become lessons. Nightproof saves each rejected rule with SonarQube's own explanation, and Writer gets up to five before every test, in any file, on any later night. | [Learning](src/flows/learn.ts#L70-L97) · [Rule explanations](src/sonar/findings.ts#L36-L47) | [17 rejected, then 17 passed](#two-days-later-all-17-passed) |
-| SonarQube can send a test file back three times. Each repair must satisfy both Referee and the gate, or the tests are withdrawn. | [Repairs](src/flows/publish.ts#L189-L200) | [The plug test's code](scripts/plug-test.ts#L104-L118) kills it mid-repair and checks that it resumes. It hasn't been needed in a real run since we added it on Dec 23. |
+| SonarQube can send a test file back three times. Each repair must satisfy both Referee and the gate, or the tests are withdrawn. | [Repairs](src/flows/publish.ts#L189-L200) | [The plug test's code](scripts/plug-test.ts#L104-L118) kills it mid-repair and checks that it resumes. · [A real rejection, repaired and passed](#a-rejection-repaired-in-16-minutes) |
 | It stopped our own code too. Seven of Nightproof's pull requests failed the gate, and Tirion fixed every one. | [Ranking](src/sonar/rank.ts) · [Scanner](src/sonar/scanner.ts) · [Findings](src/sonar/findings.ts) | [All seven](docs/BUILT-WITH-TIRION.md): #5, #7, #8, #10, #16, #17 and #29. For example, [PR #5](https://github.com/Maulik176/nightproof/pull/5): [failed](https://github.com/Maulik176/nightproof/runs/155075238658) → [fix](https://github.com/Maulik176/nightproof/commit/8fa4ec5759c4c2844176e52bbd561b742c6231e0). [PR #17](https://github.com/Maulik176/nightproof/pull/17): [failed](https://github.com/Maulik176/nightproof/runs/156545619499) → [fix](https://github.com/Maulik176/nightproof/commit/813b525c0d86c06d0de901f23e3ceac3c5b3f977). [PR #29](https://github.com/Maulik176/nightproof/pull/29): [failed](https://github.com/Maulik176/nightproof/runs/158286970165) → [fix](https://github.com/Maulik176/nightproof/commit/9a0bb9e). |
 
 </div>
@@ -199,6 +205,24 @@ The 17 gaps stayed on the work list. We then changed what a rejection does: Nigh
 
 **What this doesn't prove.** We can't say the lessons alone did it, because two other things changed. The crew's everyday model was different (GPT-6.1 Terra on Dec 21, Claude Sonnet 5.5 on Dec 23). And that morning we added [a rule to Writer's prompt](src/agents/writer.ts#L71-L79): move shared steps into a helper function. The new tests are still separate, not the parameterized test SonarQube asked for, because Referee needs one named test per bug. This was a daytime run on four files we picked with `--files`, not a third night. All of its tests are in [nightproof-vue PR 5](https://github.com/Maulik176/nightproof-vue/pull/5).
 
+<h3 align="center">A rejection, repaired in 16 minutes</h3>
+
+Later in the same Dec 23 run, SonarQube rejected `babelUtils.nightproof.test.ts` again, for the same rule. This time the crew repaired it, with nobody touching the agents.
+
+<div align="center">
+
+| Time (IST) | What happened |
+|---|---|
+| 14:12 | [The gate failed](https://github.com/Maulik176/nightproof-vue/runs/158436410267): "Replace these 3 tests with a single Parameterized one." |
+| 14:12 | Writer got that finding and started repair 1 of 3 with Tirion. |
+| 14:24 | Referee had proven all 20 tests in the file again. One run of Vue's whole test suite failed, so the crew scheduled another try. |
+| 14:27 | The whole suite passed, and the crew [pushed the repair](https://github.com/Maulik176/nightproof-vue/compare/4fae305baff2eaf0ad6e09463c0207de4b830719...d33556d673a8219284313bb546b4ac639a38864a): the repeated steps moved into one helper function. No test was removed. |
+| 14:28 | [The gate passed](https://github.com/Maulik176/nightproof-vue/runs/158446516986). |
+
+</div>
+
+So a lesson doesn't stop every repeat. The gate caught this one, and the repair fixed it.
+
 <div align="center">
 
 <table align="center">
@@ -234,15 +258,14 @@ Close the window in the middle of a job, run the same command, and the crew carr
 
 <div align="center">
 
-| Requirement | Check it |
+| What you score | Open this |
 |---|---|
-| 6+ hours unattended | [Two shifts, timestamps and heartbeat journals](runs/README.md) |
-| Pull the plug | [Real run, stopped mid-job and resumed](runs/2026-12-20-plug-pull/night.log#L203-L206) · [108 automated interruptions](runs/plug-test-100.log) · [Test code](scripts/plug-test.ts) |
-| Tirion as the main development tool | [Merged PRs](docs/BUILT-WITH-TIRION.md) · [All 30 build sessions, from Tirion's own records](docs/TIRION-SESSIONS.md) |
-| Unchanged SonarQube gate passing on `main` | [Passing main scan](https://github.com/Maulik176/nightproof/runs/158337919732) · [CI waits for the gate](.github/workflows/check.yml#L24-L29) |
-| SonarQube in charge | GitHub requires its check before anything merges on [hono](https://api.github.com/repos/Maulik176/nightproof-hono/rules/branches/main) and [Vue](https://api.github.com/repos/Maulik176/nightproof-vue/rules/branches/main) · [17 tests withdrawn, then the same gaps passed](#two-days-later-all-17-passed) · [Seven of our own pull requests failed its gate, then were fixed](docs/BUILT-WITH-TIRION.md) |
-| Omega agents | [Handoffs](runs/2026-12-21-vue/night.log#L19-L46) |
-| Morning report | [Read the handover](runs/2026-12-21-vue/pull-request.md) · [The original from 08:31](runs/2026-12-21-vue/pull-request-0831.md) · [Inspect the full evidence](runs/2026-12-21-vue/report.md) |
+| **Tirion and SonarQube**, 25 | [Seven of our pull requests failed the gate, and Tirion fixed each one](docs/BUILT-WITH-TIRION.md) · [All 30 Tirion build sessions](docs/TIRION-SESSIONS.md) · [The unchanged gate passing on `main`](https://github.com/Maulik176/nightproof/runs/158337919732) · [CI waits for it](.github/workflows/check.yml#L24-L29) |
+| **Omega**, 25 | [Agents handing off work](runs/2026-12-21-vue/night.log#L19-L46) · [Two unattended shifts of over 8 hours](runs/README.md) · [A real run stopped mid-job and resumed](runs/2026-12-20-plug-pull/night.log#L203-L206) · [108 automated interruptions](runs/plug-test-100.log) and [their code](scripts/plug-test.ts) |
+| **The two together**, 20 | [A real rejection, repaired by Tirion and passed](#a-rejection-repaired-in-16-minutes) · [The night the crew took back 17 tests](#the-night-we-took-back-17-tests) · GitHub blocks a merge until SonarQube passes, on [hono](https://api.github.com/repos/Maulik176/nightproof-hono/rules/branches/main) and [Vue](https://api.github.com/repos/Maulik176/nightproof-vue/rules/branches/main) |
+| **A team would leave it running**, 20 | [Before and after on the same bugs](runs/README.md#before-and-after) · [All 325 tests checked again](runs/README.md#replay-of-every-published-test) · [What it can and cannot touch](#what-it-can-and-cannot-touch) |
+| **Demo video**, 10 | [Watch it on YouTube (2:57)](https://www.youtube.com/watch?v=BlYrglqr800) |
+| **Morning report**, bonus | [Read the handover](runs/2026-12-21-vue/pull-request.md) · [The original from 08:31](runs/2026-12-21-vue/pull-request-0831.md) · [The full evidence](runs/2026-12-21-vue/report.md) |
 
 </div>
 
