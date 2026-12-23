@@ -218,6 +218,12 @@ it("defers a plan wait without spending a try, and retries a disconnect soon", a
   expect(n.now()).toBe(3660_000); expect(n.queue.list()[0].attempts).toBe(0);
   expect(n.events.filter(e => e.event === "job.wait")).toHaveLength(2);
 });
+it.each(["hunt", "close", "publish"])("never spends a %s try on a plan limit, however often it comes back", async kind => {
+  const n = night(); let limits = 0;
+  await n.run(j => { if (j.kind === kind && limits < 6) { limits++; throw new PlanLimitError(); } });
+  expect(limits).toBe(6); expect(n.now()).toBe(6 * 15 * 60_000);
+  expect(n.queue.list().every(j => j.state === "done" && j.attempts === 0)).toBe(true);
+});
 it("finishes an in-flight job, or reports immediately on a weekly limit", async () => {
   for (const weekly of [true, false]) {
     const n = night(); await n.run(j => { if (j.kind === "hunt") { if (weekly) throw new PlanLimitError(new Date(n.plan.end + 1)); n.advance(n.plan.end); } });

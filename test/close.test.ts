@@ -4,6 +4,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { close } from "../src/flows/close.ts";
 import { openMemory } from "../src/memory.ts";
 import { readGaps, saveGaps, type Gap } from "../src/sonar/gap-report.ts";
+import { PlanLimitError } from "../src/brains/tirion.ts";
+import { claudeTirion } from "./claude-fixture.ts";
 import { fixture, suggestions } from "./hunt-fixture.ts";
 import * as tests from "../src/tests/vitest.ts";
 
@@ -95,6 +97,18 @@ it("discards an unanswered copy, then replays an answered Writer before its chec
   expect(calls).toHaveLength(2);
   expect(calls[0].copy).not.toBe(calls[1].copy);
 }, 30_000);
+it("hands a Claude plan limit to the queue without using up a Writer pass, then keeps the file across an extra ask", async () => {
+  const f = await setup([]);
+  Object.assign(f.config.models, { providerProfile: "claude-plan", everyday: "close-claude" });
+  await claudeTirion(f.command, [{ failed: true, error: "You've hit your session limit · resets 7pm" }]);
+  await expect(close(f)).rejects.toBeInstanceOf(PlanLimitError);
+  expect((await readGaps(f.nightDir))[0]).toEqual(gap);
+  const answer = JSON.stringify({ kind: "test", reason: "Checks the price", quote: "" });
+  const calls = await claudeTirion(f.command, [{ answer: answer + "}", file, content: good }, { answer }]);
+  expect(await close(f)).toMatchObject({ state: "proven", evidence: [{ pass: 1, verdict: "CLOSED" }] });
+  expect(await calls()).toHaveLength(2);
+  expect(f.events.find(e => e.event === "tirion.ask-again")?.message).toBe("Writer's answer was not valid JSON; asking again (1 of 2). (price.js)");
+}, 20_000);
 it("sends useful, copy-free rejection evidence and keeps Writer inside its checkout", async () => {
   const f = await setup([edit(weak), edit(good)]);
   expect((await close(f)).state).toBe("proven");

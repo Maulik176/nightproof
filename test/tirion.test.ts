@@ -11,6 +11,7 @@ import { ConnectionLostError, createTirionBrain, deleteTirionSessions, installTi
 import { bugAnswerSchema } from "../src/agents/breaker.ts";
 import { writerSchema } from "../src/agents/writer.ts";
 import type { LogInput } from "../src/log.ts";
+import { claudeTirion } from "./claude-fixture.ts";
 
 let night: string, copy: string, command: string;
 let events: LogInput[];
@@ -37,6 +38,7 @@ beforeEach(async () => {
   events = [];
 });
 afterEach(async () => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   await rm(night, { recursive: true, force: true });
 });
@@ -116,6 +118,135 @@ it.each([
   const time = (error as PlanLimitError).resetAt!.getTime();
   expect(time).toBeGreaterThanOrEqual(start + delay);
   expect(time).toBeLessThanOrEqual(Date.now() + delay);
+});
+
+const valid = '{"kind":"test","reason":"Checks the price","quote":""}';
+const askedAgain = () => events.filter(e => e.event === "tirion.ask-again").map(e => e.message);
+// The refusal is remembered for the whole process, so each test uses its own model name.
+const claude = (model: string, patch?: Partial<PreparedTirionRun>) =>
+  setup("Write a test", { providerProfile: "claude-plan", model, outputSchema: writerSchema, ...patch }).brain;
+
+it.each(["result", "stderr"])("moves the schema into the prompt when Tirion refuses the flag on its %s, and remembers it per profile and model", async refuseOn => {
+  const calls = await claudeTirion(command, Array.from({ length: 4 }, () => ({ answer: valid })), refuseOn);
+  const model = `remembered-${refuseOn}`;
+  expect(await claude(model).generate(request)).toMatchObject({ content: valid });
+  expect(await claude(model).generate(request)).toMatchObject({ content: valid });
+  expect((await calls()).map(c => c.schema)).toEqual([true, false, false]);
+  const [refused, first] = await calls();
+  expect(refused.prompt).toBe("Write a test");
+  expect(first.prompt.startsWith("Write a test\n")).toBe(true);
+  expect(first.prompt).toContain("exactly one JSON object");
+  expect(first.prompt.endsWith(JSON.stringify(writerSchema))).toBe(true);
+  expect(first.args).toEqual(refused.args.slice(0, refused.args.indexOf("--output-schema")));
+  await claude(`${model}-other`).generate(request);
+  await claude(model, { providerProfile: "claude-plan-work" }).generate(request);
+  expect((await calls()).slice(3).map(c => c.schema)).toEqual([true, false, true, false]);
+  expect(events.filter(e => e.event === "tirion.failed")).toEqual([]);
+});
+
+it("asks again after one extra bracket, keeps Writer's file and counts the usage of both answers", async () => {
+  const calls = await claudeTirion(command, [{ answer: valid + "}", file: "price.nightproof.test.ts" }, { answer: "```json\n" + valid + "\n```" }]);
+  expect(await claude("extra-bracket").generate(request)).toEqual({ content: valid,
+    usage: { inputTokens: 20, outputTokens: 6, reasoningTokens: 2, cacheReadInputTokens: undefined, totalTokens: 28 } });
+  const [, , again] = await calls();
+  expect(again.prompt).toMatch(/Problem: The answer was not valid JSON: Unexpected .*position \d+/);
+  expect(again.prompt).toContain(JSON.stringify(valid + "}"));
+  expect(again.prompt).toContain("Keep it as it is: do not edit files");
+  expect(await readFile(join(copy, "price.nightproof.test.ts"), "utf8")).toBe("written once");
+  expect(askedAgain()).toEqual(["Breaker's answer was not valid JSON; asking again (1 of 2)."]);
+});
+
+it("asks at most twice more, then hands over the last answer for the agent to refuse", async () => {
+  const calls = await claudeTirion(command, [{ answer: "No JSON" }, { answer: '{"kind":"test"}' }, { answer: valid + "]" }, { answer: valid }]);
+  expect(await claude("gives-up").generate(request)).toMatchObject({ content: valid + "]", usage: { inputTokens: 30, totalTokens: 42 } });
+  expect(await calls()).toHaveLength(4);
+  expect(askedAgain()).toEqual(["Breaker's answer was not valid JSON; asking again (1 of 2).", "Breaker's answer did not match the schema; asking again (2 of 2)."]);
+});
+
+it("stops an extra ask like any other run and starts no more", async () => {
+  const calls = await claudeTirion(command, [{ answer: "No JSON" }, { hang: true }, { answer: valid }]);
+  const brain = claude("stopped");
+  const result = expect(brain.generate(request)).rejects.toMatchObject({ name: "AbortError" });
+  try { await vi.waitFor(() => readFile(join(copy, "hanging")), { timeout: 5000 }); }
+  finally { await brain.stop(); }
+  await result;
+  expect(await readFile(join(copy, "signal"), "utf8")).toBe("SIGTERM");
+  expect(await calls()).toHaveLength(3);
+});
+
+it("starts no extra ask when Omega cancels between two answers", async () => {
+  const calls = await claudeTirion(command, [{ answer: "No JSON" }, { answer: valid }]), controller = new AbortController();
+  const brain = claude("cancelled", { log: { async append(event: LogInput) { if (event.event === "tirion.ask-again") controller.abort(); } } });
+  await expect(brain.generate({ ...request, signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
+  expect(await calls()).toHaveLength(2);
+});
+
+it("gives all asks of a job one time limit", async () => {
+  const calls = await claudeTirion(command, [{ answer: "No JSON", delay: 1100 }, { hang: true }]), started = performance.now();
+  await expect(claude("deadline", { timeoutSeconds: 3 }).generate(request)).rejects.toMatchObject({ name: "AbortError" });
+  expect(performance.now() - started).toBeLessThan(3900);
+  const limits = (await calls()).map(c => Number(c.args[c.args.indexOf("--timeout") + 1]));
+  expect(limits[0]).toBe(3);
+  expect(limits[2]).toBeLessThan(3);
+});
+
+it.each([
+  "You've hit your session limit", "You’ve hit your usage limit", "You've hit your limit", "Claude usage limit reached",
+  "Your Claude plan's limit is reached · try again once it resets", "claude-plan is out of quota", "the stated reset (7:30pm) has passed",
+])("recognises a Claude plan limit in the error or on stderr: %s", async message => {
+  await claudeTirion(command, [{ failed: true, error: message }, { failed: true, error: { type: "error", message } }, { failed: true, stderr: `error: ${message}` }]);
+  for (let i = 0; i < 3; i++) {
+    const error = await claude("limit").generate(request).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(PlanLimitError);
+    expect(error).toHaveProperty("resetAt", undefined);
+  }
+});
+
+it("defers on a limit during an extra ask, without another ask", async () => {
+  const calls = await claudeTirion(command, [{ answer: "No JSON" }, { failed: true, error: "You've hit your session limit" }, { answer: valid }]);
+  await expect(claude("limit-later").generate(request)).rejects.toBeInstanceOf(PlanLimitError);
+  expect(await calls()).toHaveLength(3);
+});
+
+it("never takes a model's own words for a plan limit", async () => {
+  const words = "You've hit your usage limit · resets 7:30pm", answer = JSON.stringify({ kind: "test", reason: words, quote: "" });
+  await claudeTirion(command, [{ answer }, { failed: true, answer: words, error: "The tool failed", stderr: `tool: shell · grep "${words}" src\n${words}` }]);
+  const brain = claude("mention");
+  expect(await brain.generate(request)).toMatchObject({ content: answer });
+  const error = await brain.generate(request).catch((err: unknown) => err);
+  expect(error).toBeInstanceOf(TirionRunError);
+  expect((error as Error).message).toContain("The tool failed");
+});
+
+it.each([
+  // It is 13:00 UTC, 18:30 in Kolkata and 08:00 in New York.
+  [{ resetsAtMs: 1798817400000 }, "2027-01-01T15:30:00Z"],
+  [{ resetsAt: 1798817400 }, "2027-01-01T15:30:00Z"],
+  [{ resetsAt: 1798817400000 }, "2027-01-01T15:30:00Z"],
+  [{ resetsAt: "2027-01-01T15:30:00Z" }, "2027-01-01T15:30:00Z"],
+  [{ resetsAt: null, resetsAtMs: 1798817400000 }, "2027-01-01T15:30:00Z"],
+  ["resets 7:30pm (Asia/Kolkata)", "2026-12-23T14:00:00Z"],
+  ["resets 6:30pm (Asia/Kolkata)", "2026-12-23T13:00:00Z"],
+  ["resets 6:29pm (Asia/Kolkata)", "2026-12-24T12:59:00Z"],
+  ["resets at 12am (America/New_York)", "2026-12-24T05:00:00Z"],
+  ["resets 12pm (America/New_York)", "2026-12-23T17:00:00Z"],
+  ["it resets in 3d 1h", "2026-12-26T14:00:40Z"],
+  ["resets 7pm (Nowhere/Land)", undefined],
+  ["resets 19pm", undefined],
+  ["resets soon", undefined],
+])("reads the reset time from %j", async (reset, expected) => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-23T13:00:40Z") });
+  const message = "You've hit your session limit";
+  await claudeTirion(command, [{ failed: true, error: typeof reset === "string" ? `${message} · ${reset}` : { message, ...reset } }]);
+  const error = await claude("reset").generate(request).catch((err: unknown) => err);
+  expect(error).toBeInstanceOf(PlanLimitError);
+  expect(error).toHaveProperty("resetAt", expected && new Date(expected));
+});
+
+it.each([[12, 23], [20, 24]])("reads an hour without a zone as local time: at %i:00", async (hour, day) => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 23, hour) });
+  await claudeTirion(command, [{ failed: true, error: "Claude usage limit reached, resets at 7pm." }]);
+  await expect(claude("local").generate(request)).rejects.toHaveProperty("resetAt", new Date(2026, 11, day, 19));
 });
 
 it("saves up to the last 4,000 diagnostic characters and names the redacted file on failure", async () => {
