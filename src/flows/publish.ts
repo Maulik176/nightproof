@@ -14,19 +14,18 @@ import { linkDependencies } from "../copies.ts";
 import { errorDetails, writerFeedback } from "../errors.ts";
 import { readOptional, safeWriteFile } from "../files.ts";
 import { sonarClient, SonarError, type SonarClient } from "../sonar/client.ts";
+import { saveRejection, type Scan } from "../sonar/findings.ts";
 import { readGaps, saveGaps } from "../sonar/gap-report.ts";
 import { scanPullRequest } from "../sonar/scan.ts";
 import { stopRunningTests } from "../tests/vitest.ts";
 import { coverageSuite } from "../tests/coverage.ts";
+import { handLessons, learnBatch, suffix } from "./learn.ts";
 
 const execute = promisify(execFile);
 /** Writer gets this many repairs of a test file SonarQube rejected; then the file's tests are withdrawn. */
 export const REPAIR_ATTEMPTS = 3;
-// Repair 1 keeps the receipt names that nights saved before several repairs already use.
-const suffix = (attempt: number) => attempt === 1 ? "" : `-${attempt}`;
 const refereeRefused = "Writer's gate repair is not proven for every gap: ";
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
-type Scan = { status: string; issues: { message: string }[] };
 /** What SonarQube asked for, in its own words; plain code never judges the findings. */
 function sonarAsked(scan: Scan, test: string) {
   const messages = [...new Set(scan.issues.map(issue => issue.message))];
@@ -161,11 +160,13 @@ export async function publish(o: Options) {
     const head = version.scanHead ?? version.head, text = head ? await readOptional(join(dir, `${head}.scan.result.json`)) : undefined;
     return text ? JSON.parse(text) as Scan : undefined;
   };
+  const findings = (version: Version, scan: Scan) => saveRejection(join(dir, `${version.scanHead ?? version.head}.scan.findings.json`), scan, client);
+  const learn = () => learnBatch({ dir, night, project: config.sonarqube.projectKey, state, memory: o.memory });
   // The newest SonarQube result that rejected this batch: the original tests or a committed repair.
   const rejectingScan = async (attempt: number) => {
     for (let i = attempt - 1; i >= 0; i--) {
       const scan = state.versions[i].rejected ? await scanned(state.versions[i]) : undefined;
-      if (scan) return scan;
+      if (scan) return { scan, sonar: await findings(state.versions[i], scan) };
     }
     throw new Error("Missing the SonarQube result that rejected the tests");
   };
@@ -187,14 +188,15 @@ export async function publish(o: Options) {
   // Each attempt owns its draft, proofs, commit and scan, so a restart repeats none that finished.
   const repair = async (attempt: number, version: Version) => {
     await step("repair", String(attempt), `Repair ${attempt} of ${REPAIR_ATTEMPTS} for ${file}: Writer is fixing what SonarQube asked for.`);
-    const rejected = await rejectingScan(attempt), last = attempt > 1 ? await refusal(attempt - 1) : undefined;
+    const { scan: rejected, sonar } = await rejectingScan(attempt), last = attempt > 1 ? await refusal(attempt - 1) : undefined;
     const reason = errorDetails([`SonarQube gate ${rejected.status}; ${rejected.issues.map(i => i.message).join("; ")}`, last?.writer].filter(Boolean).join("\n")).message;
     const evidence = errorDetails([JSON.stringify(rejected), last?.output && writerFeedback(last.output)].filter(Boolean).join("\n")).message;
     const rejection = makeVerifiedHandoff({ verified: false, refutation: { role: "Referee", reason, evidence } });
     const draftPath = join(dir, `repair${suffix(attempt)}.json`);
     // Writer starts from the night's saved test file: the last version Referee proved.
     if (await readOptional(draftPath) === undefined) {
-      await writeDraft({ ...o, gap: selected[0], pass: 2, path: draftPath, records: await o.memory.recallWriter(file), rejection, revision: true },
+      const lessons = await handLessons(o.memory, config.sonarqube.projectKey, file, state.key, log);
+      await writeDraft({ ...o, gap: selected[0], pass: 2, path: draftPath, records: await o.memory.recallWriter(file), lessons, sonar, rejection, revision: true },
         { agent: writerAgent, messages: [{ role: "user", content: state.key }], modalities: ["text"], tools: [], signal: shutdown.signal });
     }
     const draft = await readDraft(draftPath);
@@ -286,7 +288,11 @@ export async function publish(o: Options) {
       }
       if (version.rejected && !withdrawing()) {
         const asked = version.head ? await scanned(version) : undefined;
-        if (asked) await step("sonar-asked", version.scanHead ?? version.head!, sonarAsked(asked, test));
+        if (asked) {
+          await step("sonar-asked", version.scanHead ?? version.head!, sonarAsked(asked, test));
+          await findings(version, asked);
+          await learn();
+        }
         if (index) await step("repair-refused", String(index), (await refusal(index)).line);
       }
       // A rejected original goes to Writer only after SonarQube judged it; a refused repair spends one attempt.
@@ -299,7 +305,10 @@ export async function publish(o: Options) {
         await log.append({ event: "handoff", agent: "referee", workItem: state.key, message: `${receipt.stateSummary} for ${file}`, data: receipt });
         continue;
       }
-      if (!version.rejected && index) await step("repair-passed", String(index), `Repair ${index} of ${REPAIR_ATTEMPTS} for ${file} passed SonarQube.`);
+      if (!version.rejected && index) {
+        await step("repair-passed", String(index), `Repair ${index} of ${REPAIR_ATTEMPTS} for ${file} passed SonarQube.`);
+        await learn();
+      }
       const outcome = version.rejected ? "gave-up" : "proven";
       if (version.rejected) {
         await step("rejection", `rejected: ${version.reason ?? "SonarQube gate or test issues"}`,
