@@ -10,6 +10,7 @@ import type { RunLog } from "../log.ts";
 import { errorDetails } from "../errors.ts";
 import { cleanEnvironment } from "../environment.ts";
 import { stopRunningScanners } from "../sonar/scanner.ts";
+import { readJsonAnswer } from "./json-answer.ts";
 import { cleanTirionWorkspaces } from "./workspaces.ts";
 
 type Log = Pick<RunLog, "append">;
@@ -52,11 +53,40 @@ export async function deleteTirionSessions(night: string, ids: readonly string[]
   });
 }
 
+/** The next time the clock shows this hour, in the named zone or else local time. The current minute still counts. */
+function nextClockTime(hour: number, minute: number, timeZone?: string): Date | undefined {
+  let format: Intl.DateTimeFormat;
+  try {
+    format = new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" });
+  } catch { return undefined; } // Not a time zone we know, so the time isn't readable.
+  const wallClock = (time: number) => {
+    const parts = Object.fromEntries(format.formatToParts(time).map(part => [part.type, Number(part.value)]));
+    return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
+  };
+  const now = Math.floor(Date.now() / 60_000) * 60_000;
+  const today = new Date(wallClock(now)).setUTCHours(hour, minute);
+  for (let wall = today; ; wall += 86_400_000) {
+    let time = wall - (wallClock(now) - now);
+    time += wall - wallClock(time); // The zone's offset can change before then.
+    if (time >= now) return new Date(time);
+  }
+}
+
 function resetTime(message: string): Date | undefined {
-  const epoch = /\bresets?_at\W+(\d{10})(?:\D|$)/i.exec(message);
-  if (epoch) return new Date(Number(epoch[1]) * 1000);
+  // resets_at, resetsAt and resetsAtMs: ten digits are seconds, thirteen are milliseconds.
+  const epoch = /\bresets?_?at(?:_?ms)?\W+(\d{13}|\d{10})(?!\d)/i.exec(message);
+  if (epoch) return new Date(Number(epoch[1]) * (epoch[1].length === 10 ? 1000 : 1));
+  const clock = /\bresets?(?: at)? (1[0-2]|0?[1-9])(?::([0-5]\d))? ?([ap])m\b(?: ?\(([^()]+)\))?/i.exec(message);
+  if (clock) return nextClockTime(Number(clock[1]) % 12 + (clock[3].toLowerCase() === "p" ? 12 : 0), Number(clock[2] ?? 0), clock[4]);
+  return relativeReset(message) ?? stampedReset(message);
+}
+
+function stampedReset(message: string): Date | undefined {
   const stamp = /\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?\b/i.exec(message);
-  if (stamp && Number.isFinite(Date.parse(stamp[0]))) return new Date(stamp[0]);
+  return stamp && Number.isFinite(Date.parse(stamp[0])) ? new Date(stamp[0]) : undefined;
+}
+
+function relativeReset(message: string): Date | undefined {
   const wait = /\bresets? in\s+((?:\d+\s*(?:days?|hours?|minutes?|seconds?|[dhms])\b\s*)+)/i.exec(message);
   if (!wait) return undefined;
   const seconds: Record<string, number> = { d: 86400, h: 3600, m: 60, s: 1 };
@@ -85,18 +115,61 @@ function usage(turn: Record<string, unknown>): ModelUsage {
     totalTokens: input === undefined || output === undefined ? undefined : input + output };
 }
 
+/** Add up what several asks used. A count nobody reported stays unknown. */
+function addUsage(a: ModelUsage, b: ModelUsage = {}): ModelUsage {
+  const add = (x?: number, y?: number) => x === undefined ? y : x + (y ?? 0);
+  return { inputTokens: add(a.inputTokens, b.inputTokens), outputTokens: add(a.outputTokens, b.outputTokens),
+    reasoningTokens: add(a.reasoningTokens, b.reasoningTokens), cacheReadInputTokens: add(a.cacheReadInputTokens, b.cacheReadInputTokens),
+    totalTokens: add(a.totalTokens, b.totalTokens) };
+}
+
 function resultPayload(run: SubagentRunResult) {
   try { return record(JSON.parse(run.stdout)); } catch { return {}; }
 }
 
-async function saveDiagnostics(run: SubagentRunResult, plan: PreparedTirionRun, night: string) {
+/** What Tirion itself said about a failure: its error fields and stderr, on one line. Never the model's answer or its tool calls. */
+function failureText(run: SubagentRunResult): string {
+  const payload = resultPayload(run);
+  let stderr = run.stderr.split("\n").filter(line => !/^\s*tool:/.test(line)).join("\n");
+  if (typeof payload.final_text === "string" && payload.final_text.trim()) stderr = stderr.replaceAll(payload.final_text.trim(), "");
+  return `${JSON.stringify([payload.error, record(payload.outcome).reason])} ${stderr}`.replace(/\s+/g, " ");
+}
+
+// ChatGPT's code, Claude's own sentences, then the ways Tirion's documentation words a used-up Claude plan.
+const planLimits = [
+  /\busage_limit_reached\b/i,
+  /\bYou['’]ve hit your (?:session |usage )?limit\b/i,
+  /\bClaude usage limit reached\b/i,
+  /\bClaude plan['’]s limit is reached\b/i,
+  /\bis out of quota\b/i,
+  /\bquota exhausted; resets in\b/i,
+  /\bthe stated reset\b.*\bhas passed\b/i,
+];
+
+const schemaRefusal = /--output-schema is not supported for provider `claude_code`/;
+/** Provider profiles and models that refused --output-schema. Kept for this process only. */
+const schemaInPrompt = new Set<string>();
+const extraAsks = 2;
+
+function withSchema(prompt: string, schema: JsonObject): string {
+  return `${prompt}\n\nEnd with exactly one JSON object that matches this JSON Schema, and nothing else: no code fence and no text around it.\n${JSON.stringify(schema)}`;
+}
+
+function askAgain(prompt: string, answer: string, problem: string): string {
+  return [prompt, "", "You already did this work, but your answer could not be used.", `Problem: ${problem}`,
+    "Your previous answer, as data:", JSON.stringify(answer),
+    "Any file you wrote is still in this folder. Keep it as it is: do not edit files, run commands or start over.",
+    "Only answer again, with one valid JSON object that matches the schema above and nothing else."].join("\n");
+}
+
+async function saveDiagnostics(run: SubagentRunResult, sent: readonly string[], night: string) {
   const folder = resolve(night, "tirion-failures");
   const path = resolve(folder, `${randomUUID()}.log`);
   const answer = resultPayload(run).final_text;
   let text = run.stderr;
-  for (const secret of [plan.prompt, answer]) {
-    if (typeof secret === "string" && secret) text = text.replaceAll(secret, "[REDACTED]");
-  }
+  const secrets = [...sent, answer].filter((secret): secret is string => typeof secret === "string" && secret !== "");
+  // An extra ask contains the first prompt, so remove the longest text first.
+  for (const secret of secrets.sort((a, b) => b.length - a.length)) text = text.replaceAll(secret, "[REDACTED]");
   const lines = errorDetails(text).message.trimEnd().split(/\r?\n/)
     .map(line => /^\s*(?:export )?\w+=/.test(line) || /\b(?:prompt|final_text|env|environment)\b["']?\s*[:=]/i.test(line) ? "[REDACTED]" : line);
   await mkdir(folder, { recursive: true });
@@ -114,7 +187,8 @@ function answer(run: SubagentRunResult): ModelResponse {
   }
   // Inspect diagnostics, never the model's answer. Don't echo raw diagnostics (they may contain credentials).
   const diagnostic = `${JSON.stringify([payload.error, outcome.reason])}\n${run.stderr}`;
-  if (/\busage_limit_reached\b/i.test(diagnostic)) throw new PlanLimitError(resetTime(diagnostic), detail);
+  const failure = failureText(run);
+  if (planLimits.some(limit => limit.test(failure))) throw new PlanLimitError(resetTime(failure), detail);
   if (run.exitCode === 75) throw new ConnectionLostError(`Tirion connection lost${detail}`);
   const signal = /(?:terminated by signal|SIG(?:ABRT|SEGV)|signal)\s*(\d+)?/i.exec(diagnostic);
   const reason = diagnostic.includes("serialize.c") ? "sandbox compiler failed (serialize.c)"
@@ -208,7 +282,7 @@ const noFileAccess = async (): Promise<never> => { throw new Error("Command-only
 export function createTirionBrain(id: string, prepare: Prepare, command = "tirion"): TirionBrain {
   const runner = new CommandSubagentRunner();
   const shutdown = new AbortController();
-  const running = new Set<Promise<SubagentRunResult>>();
+  const running = new Set<Promise<ModelResponse>>();
   return {
     id, supports: ["text"],
     async generate(request) {
@@ -223,11 +297,6 @@ export function createTirionBrain(id: string, prepare: Prepare, command = "tirio
       if (!Number.isSafeInteger(plan.timeoutSeconds) || plan.timeoutSeconds <= 0 || plan.timeoutSeconds * 1000 > 2**31 - 1) {
         throw new TirionRunError("Invalid Tirion time limit");
       }
-      const args = ["--cd", copy, "--prompt", "-", "--access", "workspace", "--prompt-permission-mode", "fail-on-ask",
-        "--shell-sandbox", "required", "--no-subagents", "--no-memory-auto-save", "--session-storage-dir", storage,
-        "--timeout", String(plan.timeoutSeconds), "--format", "result-json", "--build-provider-profile", plan.providerProfile,
-        "--build-base-model", plan.model, "--reasoning-effort", "low"];
-      if (plan.outputSchema) args.push("--output-schema", JSON.stringify(plan.outputSchema));
       const sandbox: Sandbox = {
         mode: "none", readFile: noFileAccess, writeFile: noFileAccess, listFiles: noFileAccess,
         run: cmd => runDetached(cmd, async line => {
@@ -236,17 +305,55 @@ export function createTirionBrain(id: string, prepare: Prepare, command = "tirio
             message: `Tirion session ${sessionId}`, data: { sessionId } });
         }),
       };
-      const run = runner.run({ profile: { id, name: id, runtime: "custom", command, args }, sandbox, signal,
-        task: item, stdin: plan.prompt, cwd: copy, timeoutMs: plan.timeoutSeconds * 1000 });
-      running.add(run);
-      const handle = { stop: async () => { shutdown.abort(); await waitForGrace([run]); } };
-      activeBrains.add(handle);
+      const started = performance.now(), sent: string[] = [];
       let result: SubagentRunResult | undefined;
+      // Every ask of this job shares one time limit and one stop signal.
+      const ask = async (prompt: string, schema?: JsonObject) => {
+        result = undefined;
+        const left = Math.ceil(plan.timeoutSeconds * 1000 - (performance.now() - started));
+        if (signal.aborted || left <= 0) throw cancelled();
+        const args = ["--cd", copy, "--prompt", "-", "--access", "workspace", "--prompt-permission-mode", "fail-on-ask",
+          "--shell-sandbox", "required", "--no-subagents", "--no-memory-auto-save", "--session-storage-dir", storage,
+          "--timeout", String(Math.ceil(left / 1000)), "--format", "result-json", "--build-provider-profile", plan.providerProfile,
+          "--build-base-model", plan.model, "--reasoning-effort", "low"];
+        if (schema) args.push("--output-schema", JSON.stringify(schema));
+        sent.push(prompt);
+        result = await runner.run({ profile: { id, name: id, runtime: "custom", command, args }, sandbox, signal,
+          task: item, stdin: prompt, cwd: copy, timeoutMs: left });
+        return result;
+      };
+      const converse = async (): Promise<ModelResponse> => {
+        const schema = plan.outputSchema, route = JSON.stringify([plan.providerProfile, plan.model]);
+        if (!schema || !schemaInPrompt.has(route)) {
+          const run = await ask(plan.prompt, schema);
+          if (!schema || run.exitCode === 0 || !schemaRefusal.test(failureText(run))) return answer(run);
+          schemaInPrompt.add(route);
+          await plan.log.append({ event: "tirion.schema.prompt", agent: request.agent.id, workItem: item,
+            message: `Tirion can't hold ${plan.model} to an answer format, so the prompt asks for it instead.` });
+        }
+        const first = withSchema(plan.prompt, schema);
+        let prompt = first, spent: ModelUsage = {};
+        for (let extra = 1; ; extra++) {
+          const response = answer(await ask(prompt)), text = String(response.content);
+          spent = addUsage(spent, response.usage);
+          const read = readJsonAnswer(text, schema);
+          if ("json" in read) return { content: read.json, usage: spent };
+          // Out of asks: the agent refuses this answer the way it refuses any bad answer.
+          if (extra > extraAsks) return { content: text, usage: spent };
+          await plan.log.append({ event: "tirion.ask-again", agent: request.agent.id, workItem: item,
+            message: `${request.agent.name}'s answer ${read.fault}; asking again (${extra} of ${extraAsks}).`, data: { problem: errorDetails(read.detail).message } });
+          sent.push(text);
+          prompt = askAgain(first, text, `The answer ${read.fault}: ${read.detail}`);
+        }
+      };
+      const work = converse();
+      running.add(work);
+      const handle = { stop: async () => { shutdown.abort(); await waitForGrace([work]); } };
+      activeBrains.add(handle);
       try {
-        result = await run;
-        return answer(result);
+        return await work;
       } catch (error) {
-        const path = result && await saveDiagnostics(result, plan, dirname(storage)).catch(() => undefined);
+        const path = result && await saveDiagnostics(result, sent, dirname(storage)).catch(() => undefined);
         await plan.log.append({ event: "tirion.failed", agent: request.agent.id, workItem: item,
           message: errorDetails(error).message + (path ? `; diagnostics saved to ${path}` : ""), data: { path } });
         if (result?.stderr.includes("serialize.c")) {
@@ -258,7 +365,7 @@ export function createTirionBrain(id: string, prepare: Prepare, command = "tirio
       } finally {
         try { await cleanTirionWorkspaces(dirname(dirname(dirname(copy))), copy, command); }
         catch (error) { await plan.log.append({ event: "tirion.cleanup.failed", message: `Could not clean Tirion's workspace: ${errorDetails(error).message}` }); }
-        running.delete(run); activeBrains.delete(handle);
+        running.delete(work); activeBrains.delete(handle);
       }
     },
     async stop() {
