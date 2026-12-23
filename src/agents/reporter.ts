@@ -136,9 +136,11 @@ function gateReplay(events: LogEvent[], replay: Replay, url?: string) {
   for (const story of replay.incidents) {
     const file = story.file ? ` · ${plain(story.file)}` : "";
     lines.push("", `### ${local(story.time)}${file}`, `- **SonarQube rejected**${revision(story.head)}. ${story.finding ?? ""}`.trimEnd());
-    if (story.repair) lines.push(`- ${story.repair}${revision(story.repairHead)}`);
+    if (story.attempts) {
+      lines.push(`- Writer tried ${plural(story.attempts.length, "repair")}.`, ...story.attempts.map((a, i) => `- Repair ${i + 1}: ${a.text}${revision(a.head)}`));
+    } else if (story.repair) lines.push(`- ${story.repair}${revision(story.repairHead)}`);
     const undo = story.withdrawn ? `Nightproof withdrew ${plural(story.count!, "proven test")} in${revision(story.withdrawn)}. ` : "";
-    lines.push(`- **${undo}${story.result}**${story.repair ? "" : revision(story.repairHead)}`);
+    lines.push(`- **${undo}${story.result}**${story.repair || story.attempts ? "" : revision(story.repairHead)}`);
   }
   return lines.join("\n");
 }

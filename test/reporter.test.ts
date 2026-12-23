@@ -341,6 +341,38 @@ it.each([true, false])("ties the closing line to a confirmed later Writer crash,
   expect(body).not.toMatch(/1 gaps|1 proven tests|still local/);
 });
 
+it("lists every refused repair before the withdrawal", async () => {
+  const f = await night(0);
+  const url = "https://github.com/example/fixture/pull/7";
+  const key = "publish:a.ts:r1", head = "a".repeat(40), restored = "b".repeat(40), second = "c".repeat(40);
+  const batch = join(f.dir, "publish", "a", "r1");
+  await mkdir(batch, { recursive: true });
+  const refused = "Writer's gate repair is not proven for every gap: ";
+  await writeFile(join(batch, "progress.json"), JSON.stringify({ key, gaps: ["gap-a"], pr: { url }, outcome: "gave-up",
+    versions: [{ head, rejected: true }, { rejected: true, reason: `${refused}Use a single directly named test` }, { head: second, rejected: true },
+      { rejected: true, reason: `${refused}The new test did not fail with the bug` }],
+    steps: ["4:rejection: rejected", `4:push: ${restored}`] }));
+  await writeFile(join(batch, `${head}.scan.result.json`), JSON.stringify({ status: "ERROR", issues: [{ rule: "typescript:S5976" }] }));
+  await writeFile(join(batch, `${second}.scan.result.json`), JSON.stringify({ status: "ERROR", issues: [{ rule: "typescript:S5906" }] }));
+  await writeFile(join(batch, `${restored}.scan.result.json`), JSON.stringify({ status: "OK", issues: [] }));
+  const log = await openLog(f.dir);
+  await log.append({ event: "publish.pull-request", message: `pull request: ${url}` });
+  await log.append({ event: "publish.gate", workItem: key, message: "gate: rejected" });
+  await log.append({ event: "publish.gate", workItem: key, message: "gate: rejected" });
+  await log.append({ event: "publish.rejection", workItem: key, message: "Withdrawing 1 proven test for a.ts after 3 refused repairs." });
+  await log.append({ event: "publish.push", workItem: key, message: "Pushed bbbbbbbb" });
+  await log.append({ event: "shift.summary", message: "done", data: { gaps: [{ key: "gap-a", state: "gave-up", proven: true, published: false }], rejected: [] } });
+  await log.close();
+  await report(f.dir, { config, output: f.output });
+  const body = await f.read("pull-request.md");
+  expect(body).toContain("SonarQube requested parameterized tests.");
+  expect(body).toContain(["- Writer tried 3 repairs.",
+    "- Repair 1: Referee rejected Writer’s repair: a single directly named test was required.",
+    `- Repair 2: SonarQube rejected it. SonarQube flagged generic assertions. [cccccccc](https://github.com/example/fixture/commit/${second})`,
+    "- Repair 3: Referee rejected Writer’s repair: it did not catch the planted bug.",
+    `- **Nightproof withdrew 1 proven test in [bbbbbbbb](https://github.com/example/fixture/commit/${restored}). Re-scan passed.**`].join("\n"));
+});
+
 it("mentions battery use and low stops but never AC-only power", () => {
   const row = { time: new Date().toISOString(), pid: 1, workItem: "night", event: "power.source", message: "Running on AC power.", data: { battery: false } };
   expect(summarize([row])).not.toMatch(/battery|power/i);
