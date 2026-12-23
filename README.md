@@ -20,9 +20,9 @@ It needs [Tirion](https://github.com/tirioncode/tirion) (Sonar's coding agent), 
 
 Built for [**Night Shift**](https://www.wemakedevs.org/hackathons/nightshift), the [WeMakeDevs](https://www.wemakedevs.org) hackathon with [Sonar](https://www.sonarsource.com) and [Future AGI](https://github.com/future-agi/omega)
 
-**On two real nights, 363 of 1,596 planted bugs got past hono's tests and Vue's unit tests.<br>The crew published 325 new tests, each proven to fail on the bug it was written for.<br>[On those same 1,596 bugs](runs/README.md#before-and-after), the tests caught 77.3% before and 96.7% after.**<br>We [planted all 325 bugs again](runs/README.md#replay-of-every-published-test) outside Nightproof: 325 of 325 were caught.
+**On two real nights, 363 of 1,596 planted bugs got past hono's tests and Vue's unit tests.<br>The crew published 325 new tests, each proven to fail on the bug it was written for.<br>[On those same 1,596 bugs](runs/README.md#before-and-after), the tests caught 77.3% before and 96.7% after.** Vue's new tests are still in an open pull request.<br>We [planted all 325 bugs again](runs/README.md#replay-of-every-published-test) outside Nightproof: 325 of 325 were caught.
 
-**SonarQube teaches the crew.** On Dec 21 its gate rejected 17 proven tests and the crew withdrew them.<br>On Dec 23 the crew read SonarQube's reasons, wrote tests for the same 17 gaps again, and [the gate passed them first time](#two-days-later-all-17-passed).
+**SonarQube said no, and it counted.** On Dec 21 its gate rejected two test files, and the crew withdrew all 17 proven tests in them.<br>On Dec 23, with SonarQube's reasons, clearer rules from us and a different model, the crew covered the same 17 gaps and [the gate passed first time](#two-days-later-all-17-passed).
 
 **[Watch the demo video](https://www.youtube.com/watch?v=BlYrglqr800) (2:57)** · [Run the demo](docs/OPERATIONS.md#local-demo) (`npm run demo`, no account, about 3 minutes) · [The problem](#the-problem) · [How it uses Tirion, SonarQube and Omega](#built-on-tirion-sonarqube-and-omega) · [Two real nights](#two-unattended-nights) · [For the judges](#for-the-judges)
 
@@ -89,7 +89,7 @@ flowchart LR
 | SonarQube holds missed mutations as issues on the target’s `main`. | [Issue import](src/sonar/gap-report.ts) · [Selection](src/sonar/next-gap.ts) | [Main scan and work list](runs/2026-12-21-vue/night.log#L38-L44) |
 | SonarQube checks each target PR revision and gates Nightproof’s own PRs. | [Publish guard](src/flows/publish.ts) · [CI](.github/workflows/check.yml#L22-L29) | [Vue replay][v-replay] · [Nightproof PR check](https://github.com/Maulik176/nightproof/pull/18#issuecomment-7904854552) |
 | SonarQube's reasons become lessons. Nightproof saves each rejected rule with SonarQube's own explanation, and Writer gets up to five before every test, in any file, on any later night. | [Learning](src/flows/learn.ts#L70-L97) · [Rule explanations](src/sonar/findings.ts#L36-L47) | [17 rejected, then 17 passed](#two-days-later-all-17-passed) |
-| SonarQube can send a test file back three times. Each repair must satisfy both Referee and the gate, or the tests are withdrawn. | [Repairs](src/flows/publish.ts#L189-L200) | [Killed mid-repair and resumed, in the plug test](scripts/plug-test.ts#L104-L118). It hasn't been needed in a real run since we added it on Dec 23. |
+| SonarQube can send a test file back three times. Each repair must satisfy both Referee and the gate, or the tests are withdrawn. | [Repairs](src/flows/publish.ts#L189-L200) | [The plug test's code](scripts/plug-test.ts#L104-L118) kills it mid-repair and checks that it resumes. It hasn't been needed in a real run since we added it on Dec 23. |
 | It stopped our own code too. Seven of Nightproof's pull requests failed the gate, and Tirion fixed every one. | [Ranking](src/sonar/rank.ts) · [Scanner](src/sonar/scanner.ts) · [Findings](src/sonar/findings.ts) | [All seven](docs/BUILT-WITH-TIRION.md): #5, #7, #8, #10, #16, #17 and #29. For example, [PR #5](https://github.com/Maulik176/nightproof/pull/5): [failed](https://github.com/Maulik176/nightproof/runs/155075238658) → [fix](https://github.com/Maulik176/nightproof/commit/8fa4ec5759c4c2844176e52bbd561b742c6231e0). [PR #17](https://github.com/Maulik176/nightproof/pull/17): [failed](https://github.com/Maulik176/nightproof/runs/156545619499) → [fix](https://github.com/Maulik176/nightproof/commit/813b525c0d86c06d0de901f23e3ceac3c5b3f977). [PR #29](https://github.com/Maulik176/nightproof/pull/29): [failed](https://github.com/Maulik176/nightproof/runs/158286970165) → [fix](https://github.com/Maulik176/nightproof/commit/9a0bb9e). |
 
 </div>
@@ -197,7 +197,7 @@ The 17 gaps stayed on the work list. We then changed what a rejection does: Nigh
 
 </div>
 
-**What this doesn't prove.** The lessons weren't the only change: the crew's everyday model was also different (GPT-6.1 Terra on Dec 21, Claude Sonnet 5.5 on Dec 23). This was a daytime run on four files we picked with `--files`, not a third night. All of its tests are in [nightproof-vue PR 5](https://github.com/Maulik176/nightproof-vue/pull/5).
+**What this doesn't prove.** We can't say the lessons alone did it, because two other things changed. The crew's everyday model was different (GPT-6.1 Terra on Dec 21, Claude Sonnet 5.5 on Dec 23). And that morning we added [a rule to Writer's prompt](src/agents/writer.ts#L71-L79): move shared steps into a helper function. The new tests are still separate, not the parameterized test SonarQube asked for, because Referee needs one named test per bug. This was a daytime run on four files we picked with `--files`, not a third night. All of its tests are in [nightproof-vue PR 5](https://github.com/Maulik176/nightproof-vue/pull/5).
 
 <div align="center">
 
@@ -225,7 +225,7 @@ Close the window in the middle of a job, run the same command, and the crew carr
 <img src="docs/images/plug-pull-resume.gif" width="800" alt="Real hono run interrupted by closing the shift window at 19:51, then resumed with two jobs already finished">
 
 <table align="center">
-<tr><td><em><a href="runs/README.md#plug-pull-on-a-real-run">Real hono run, Dec 20</a>: the shift's window is closed mid-job at 19:51; the same command resumes it: 'Resumed with 2 jobs already finished.' · 100 hard kills: <a href="runs/plug-test-100.log">runs/plug-test-100.log</a></em></td></tr>
+<tr><td><em><a href="runs/README.md#plug-pull-on-a-real-run">Real hono run, Dec 20</a>: the shift's window is closed mid-job at 19:51; the same command resumes it: 'Resumed with 2 jobs already finished.' · 108 automated interruptions, a mix of hard kills, closed windows and Ctrl+C: <a href="runs/plug-test-100.log">runs/plug-test-100.log</a></em></td></tr>
 </table>
 
 </div>
@@ -239,8 +239,8 @@ Close the window in the middle of a job, run the same command, and the crew carr
 | 6+ hours unattended | [Two shifts, timestamps and heartbeat journals](runs/README.md) |
 | Pull the plug | [Real run, stopped mid-job and resumed](runs/2026-12-20-plug-pull/night.log#L203-L206) · [108 automated interruptions](runs/plug-test-100.log) · [Test code](scripts/plug-test.ts) |
 | Tirion as the main development tool | [Merged PRs](docs/BUILT-WITH-TIRION.md) · [All 30 build sessions, from Tirion's own records](docs/TIRION-SESSIONS.md) |
-| Unchanged SonarQube gate passing on `main` | [Passing main scan](https://github.com/Maulik176/nightproof/runs/156617519590) · [CI waits for the gate](.github/workflows/check.yml#L24-L29) |
-| SonarQube in charge | [17 tests rejected, then passed](#two-days-later-all-17-passed) · [Seven of our own pull requests failed its gate, then were fixed](docs/BUILT-WITH-TIRION.md) |
+| Unchanged SonarQube gate passing on `main` | [Passing main scan](https://github.com/Maulik176/nightproof/runs/158337919732) · [CI waits for the gate](.github/workflows/check.yml#L24-L29) |
+| SonarQube in charge | GitHub requires its check before anything merges on [hono](https://api.github.com/repos/Maulik176/nightproof-hono/rules/branches/main) and [Vue](https://api.github.com/repos/Maulik176/nightproof-vue/rules/branches/main) · [17 tests withdrawn, then the same gaps passed](#two-days-later-all-17-passed) · [Seven of our own pull requests failed its gate, then were fixed](docs/BUILT-WITH-TIRION.md) |
 | Omega agents | [Handoffs](runs/2026-12-21-vue/night.log#L19-L46) |
 | Morning report | [Read the handover](runs/2026-12-21-vue/pull-request.md) · [The original from 08:31](runs/2026-12-21-vue/pull-request-0831.md) · [Inspect the full evidence](runs/2026-12-21-vue/report.md) |
 
