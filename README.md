@@ -22,7 +22,7 @@ Built for [**Night Shift**](https://www.wemakedevs.org/hackathons/nightshift), t
 
 **On two real nights, 363 of 1,596 planted bugs got past hono's tests and Vue's unit tests.<br>The crew published 325 new tests, each proven to fail on the bug it was written for.**<br>We [planted all 325 bugs again](runs/README.md#replay-of-every-published-test) outside Nightproof: 325 of 325 were caught.
 
-[Demo video (coming Dec 23)](#demo-video) · [Run the demo](docs/OPERATIONS.md#local-demo) (`npm run demo`, no account, about 3 minutes) · [The problem](#the-problem) · [How it uses Tirion, SonarQube and Omega](#built-on-tirion-sonarqube-and-omega) · [Two real nights](#two-unattended-nights) · [For the judges](#for-the-judges)
+**[Watch the demo video](https://www.youtube.com/watch?v=BlYrglqr800) (2:57)** · [Run the demo](docs/OPERATIONS.md#local-demo) (`npm run demo`, no account, about 3 minutes) · [The problem](#the-problem) · [How it uses Tirion, SonarQube and Omega](#built-on-tirion-sonarqube-and-omega) · [Two real nights](#two-unattended-nights) · [For the judges](#for-the-judges)
 
 <img src="docs/images/live-screen-demo.gif" width="900" alt="Offline demo with the crew log on the left and npm run watch live screen on the right">
 
@@ -360,12 +360,20 @@ The [handover records 56 sandbox failures](runs/2026-12-21-vue/pull-request.md#w
 
 <h2 align="center">AI tools used</h2>
 
-- **[Tirion](docs/BUILT-WITH-TIRION.md)** wrote Nightproof's code.
+- **[Tirion](docs/BUILT-WITH-TIRION.md)** wrote Nightproof's code. That page lists the model it used for each pull request.
 - **The overnight crew** used [GPT-6.1 Terra](nightproof.config.json#L24-L25) as its everyday model, through Tirion.
-- **Claude (Anthropic)** was used for planning, research, reviews, the demo video and this README's layout and banner, not for Nightproof's code.
+- **Claude (Anthropic)**, outside Tirion, was used for planning, research, reviews, the demo video and this README's layout and banner, not for Nightproof's code.
 
 <a id="demo-video"></a>
-**Demo video: coming Dec 23.** Until then, [run the offline demo](docs/OPERATIONS.md#local-demo). After `npm ci`, it uses a local Git remote and stand-ins for Tirion, SonarQube and GitHub.
+<div align="center">
+
+<a href="https://www.youtube.com/watch?v=BlYrglqr800"><img src="docs/images/demo-video.png" width="640" alt="Watch the Nightproof demo video on YouTube, 2 minutes 57 seconds"></a>
+
+**[Watch the demo video](https://www.youtube.com/watch?v=BlYrglqr800) (2:57).** The login bug at the start is a demonstration, planted in a copy of hono.
+
+</div>
+
+To try it yourself, [run the offline demo](docs/OPERATIONS.md#local-demo). After `npm ci`, it uses a local Git remote and stand-ins for Tirion, SonarQube and GitHub.
 
 [hono]: runs/README.md#night-1-hono
 [vue]: runs/README.md#night-2-vue
