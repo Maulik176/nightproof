@@ -17,7 +17,7 @@ export type Replay = {
   final?: { status: string; time: string };
 };
 
-const sha = (value?: string) => value && /^[a-f0-9]{40}$/.test(value) ? value : undefined;
+export const sha = (value?: string) => value && /^[a-f0-9]{40}$/.test(value) ? value : undefined;
 async function folders(dir: string) {
   const entries = await readdir(dir, { withFileTypes: true }).catch(error => {
     if (error.code === "ENOENT") return [];
@@ -25,14 +25,15 @@ async function folders(dir: string) {
   });
   return entries.filter(e => e.isDirectory()).map(e => join(dir, e.name));
 }
-async function batches(dir: string, url: string) {
+/** Without a URL, every batch counts: a local remote has no GitHub pull request to match. */
+export async function batches(dir: string, url?: string) {
   const result = new Map<string, Batch>();
   for (const root of await folders(join(dir, "publish"))) {
     for (const folder of await folders(root)) {
       const text = await readOptional(join(folder, "progress.json"));
       if (!text) continue;
       const batch: Progress = JSON.parse(text);
-      if (batch.pr?.url === url) result.set(batch.key, { ...batch, dir: folder });
+      if (url === undefined || batch.pr?.url === url) result.set(batch.key, { ...batch, dir: folder });
     }
   }
   return result;
@@ -70,7 +71,7 @@ async function attempt(batch: Batch, version: Batch["versions"][number]) {
 }
 
 // A repair push is not a withdrawal. Only a push *after* this batch's rejection step restores its file.
-function withdrawal(batch: Batch, events: LogEvent[]) {
+export function withdrawal(batch: Progress, events: LogEvent[]) {
   const steps = batch.steps ?? [];
   const index = steps.findIndex(step => /^\d+:rejection: /.test(step));
   if (index < 0) return;
