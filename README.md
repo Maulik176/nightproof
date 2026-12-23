@@ -24,7 +24,7 @@ Built for [**Night Shift**](https://www.wemakedevs.org/hackathons/nightshift), t
 
 **When SonarQube says no, the crew fixes it.** On Dec 23 its gate [rejected a test file](https://github.com/Maulik176/nightproof-vue/runs/158436410267) at 14:12.<br>Tirion repaired it, all 20 tests in the file were proven again, and [the gate passed](https://github.com/Maulik176/nightproof-vue/runs/158446516986) at 14:28. [See the repair](#a-rejection-repaired-in-16-minutes).
 
-**[Watch the demo video](https://www.youtube.com/watch?v=BlYrglqr800) (2:57)** · [Run the demo](docs/OPERATIONS.md#local-demo) (`npm run demo`, no account, about 3 minutes) · [The problem](#the-problem) · [How it uses Tirion, SonarQube and Omega](#built-on-tirion-sonarqube-and-omega) · [Two real nights](#two-unattended-nights) · [For the judges, by scorecard](#for-the-judges)
+**[Watch the demo video](https://www.youtube.com/watch?v=ZkfD28W1-VQ) (2:56)** · [Run the demo](docs/OPERATIONS.md#local-demo) (`npm run demo`, no account, about 3 minutes) · [The problem](#the-problem) · [How it uses Tirion, SonarQube and Omega](#built-on-tirion-sonarqube-and-omega) · [Two real nights](#two-unattended-nights) · [For the judges, by scorecard](#for-the-judges)
 
 <img src="docs/images/live-screen-demo.gif" width="900" alt="Offline demo with the crew log on the left and npm run watch live screen on the right">
 
@@ -266,7 +266,7 @@ A hard kill works too. On Dec 23 we stopped a run twice with `kill -9`. It [resu
 | **Omega**, 25 | [Agents handing off work](runs/2026-12-21-vue/night.log#L19-L46) · [Two unattended shifts of over 8 hours](runs/README.md) · [A real run killed twice with `kill -9`, no finished job repeated](runs/README.md#daytime-run-dec-23) · [108 automated interruptions](runs/plug-test-100.log) and [their code](scripts/plug-test.ts) |
 | **The two together**, 20 | [A real rejection, repaired by Tirion and passed](#a-rejection-repaired-in-16-minutes) · [The night the crew took back 17 tests](#the-night-we-took-back-17-tests) · GitHub blocks a merge until SonarQube passes, on [hono](https://api.github.com/repos/Maulik176/nightproof-hono/rules/branches/main) and [Vue](https://api.github.com/repos/Maulik176/nightproof-vue/rules/branches/main) |
 | **A team would leave it running**, 20 | [Before and after on the same bugs](runs/README.md#before-and-after) · [All 325 tests checked again](runs/README.md#replay-of-every-published-test) · [What it can and cannot touch](#what-it-can-and-cannot-touch) |
-| **Demo video**, 10 | [Watch it on YouTube (2:57)](https://www.youtube.com/watch?v=BlYrglqr800) |
+| **Demo video**, 10 | [Watch it on YouTube (2:56)](https://www.youtube.com/watch?v=ZkfD28W1-VQ) |
 | **Morning report**, bonus | [Read the handover](runs/2026-12-21-vue/pull-request.md) · [The original from 08:31](runs/2026-12-21-vue/pull-request-0831.md) · [The full evidence](runs/2026-12-21-vue/report.md) |
 
 </div>
@@ -414,9 +414,9 @@ The [handover records 56 sandbox failures](runs/2026-12-21-vue/pull-request.md#w
 <a id="demo-video"></a>
 <div align="center">
 
-<a href="https://www.youtube.com/watch?v=BlYrglqr800"><img src="docs/images/demo-video.png" width="640" alt="Watch the Nightproof demo video on YouTube, 2 minutes 57 seconds"></a>
+<a href="https://www.youtube.com/watch?v=ZkfD28W1-VQ"><img src="docs/images/demo-video.png" width="640" alt="Watch the Nightproof demo video on YouTube, 2 minutes 56 seconds"></a>
 
-**[Watch the demo video](https://www.youtube.com/watch?v=BlYrglqr800) (2:57).** The login bug at the start is a demonstration, planted in a copy of hono.
+**[Watch the demo video](https://www.youtube.com/watch?v=ZkfD28W1-VQ) (2:56).** The login bug at the start is a demonstration, planted in a copy of hono.
 
 </div>
 
