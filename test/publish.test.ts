@@ -39,7 +39,11 @@ vi.mock("node:util", async original => {
 });
 const run = promisify(execFile), testFile = "price.nightproof.test.ts";
 const authored = "import { it, expect } from 'vitest';\nimport { discount, total } from './price.js';\nit('discount', () => expect(discount(10)).toBe(9));\nit('total', () => expect(total(10)).toBe(20));\n";
-const repaired = authored.replace("discount(10)).toBe(9)", "discount(20)).toBe(19)");
+// Each repair differs from the last, so a repair that starts from a committed one still changes the file.
+const repairOf = (n: number) => authored.replace("discount(10)).toBe(9)", `discount(${10 + 10 * n})).toBe(${9 + 10 * n})`);
+const repaired = repairOf(1);
+const unproven = repaired.replace("toBe(19)", "toBeGreaterThan(0)");
+const steps = (...files: string[]) => JSON.stringify({ steps: files.map(file => ({ files: { [testFile]: file } })), calls: [] });
 const gap = (index: number, title: string): Gap => ({ ...suggestions[index], id: title, key: `gap-${title}`, file: "price.js", round: 1, line: 3,
   state: "proven", sonarIssue: `issue-${title}`, evidence: [{ gapKey: `gap-${title}`, pass: 1, verdict: "CLOSED", reason: "behaviour", output: "", title,
     realRuns: [true, true, true], failsOnBug: true, earlierCaught: true, testFile }] });
@@ -83,12 +87,15 @@ async function setup(verdicts = ["OK"], secondGap = false) {
   const command = join(f.directory, "writer.mjs");
   for (const name of ["schema.mjs", "writer.mjs"]) await copyFile(new URL(`./fixtures/${name}`, import.meta.url), join(f.directory, name));
   await chmod(command, 0o700);
-  await writeFile(join(f.directory, "plan.json"), JSON.stringify({ steps: [{ files: { [testFile]: repaired } }], calls: [] }));
+  await writeFile(join(f.directory, "plan.json"), steps(repairOf(1), repairOf(2), repairOf(3)));
   const plan = async () => JSON.parse(await readFile(planPath, "utf8"));
+  const writer = async (...files: string[]) => writeFile(join(f.directory, "plan.json"), steps(...files));
+  const calls = async () => JSON.parse(await readFile(join(f.directory, "plan.json"), "utf8")).calls as { prompt: string }[];
   const update = async (values: object) => writeFile(planPath, JSON.stringify({ ...await plan(), ...values }));
   const folder = join(f.nightDir, "worktree");
   const git = async (...args: string[]) => (await run("git", ["-C", folder, ...args])).stdout.trim();
-  return { ...f, file: "price.js", client, memory, command, plan, update, git, folder, bare, print: vi.fn() };
+  const batchDir = join(f.nightDir, "publish", createHash("sha256").update("price.js").digest("hex").slice(0, 16), "r1");
+  return { ...f, file: "price.js", client, memory, command, plan, update, git, folder, bare, writer, calls, batchDir, print: vi.fn() };
 }
 
 it("publishes one proven file, pins the scan, preserves tags and comments once", async () => {
@@ -139,24 +146,120 @@ it.each(["push", "pr"])("leaves a timed-out %s command retryable", async command
   expect(await publish(f)).toBe("proven");
 }, 30_000);
 
-it.each(["OK", "ERROR"])("repairs one rejection, re-proves all gaps, then finishes with %s", async status => {
-  const f = await setup(["ERROR", status], true);
-  expect(await publish(f)).toBe(status === "OK" ? "proven" : "gave-up");
+it("repairs one rejection, re-proves all gaps, then passes", async () => {
+  const f = await setup(["ERROR", "OK"], true);
+  await f.update({ testIssue: [true, false] });
+  expect(await publish(f)).toBe("proven");
   expect(f.events.some(e => e.event === "sonar.scanner.failed")).toBe(false);
   expect(f.events).toContainEqual(expect.objectContaining({ event: "sonar.gate.rejected", message: expect.stringContaining("gate rejected") }));
   const plan = await f.plan();
-  expect(plan.scans).toHaveLength(status === "OK" ? 2 : 3);
+  expect(plan.scans).toHaveLength(2);
   expect(plan.scans.at(-1).head).toBe(await f.git("rev-parse", "HEAD"));
-  const calls = JSON.parse(await readFile(join(f.directory, "plan.json"), "utf8")).calls;
+  const calls = await f.calls();
   expect(calls).toHaveLength(1);
-  expect(calls[0].prompt).toContain("SonarQube gate ERROR");
+  expect(calls[0].prompt).toContain("SonarQube gate ERROR; Use a stronger assertion");
   expect(calls[0].prompt).toContain("Repair the existing tests");
+  for (const rule of ["keep every directly named test and its literal title", "no test.each or it.each", "move the shared steps into a helper function", "assert the exact value that differs between the original code and the bug"]) expect(calls[0].prompt).toContain(rule);
   expect(f.events.some(e => e.event === "handoff")).toBe(true);
-  expect(await f.git("rev-list", "--count", "main..HEAD")).toBe(status === "OK" ? "2" : "3");
-  expect((await readGaps(f.nightDir)).map(g => g.state)).toEqual([status === "OK" ? "proven" : "gave-up", status === "OK" ? "proven" : "gave-up"]);
-  if (status === "ERROR") expect(await f.git("diff", "--name-only", "main")).toBe("");
-  else expect(plan.tags["issue-total"]).toContain("proven");
+  const messages = f.events.map(e => e.message);
+  expect(messages).toContain("SonarQube asked for changes in price.nightproof.test.ts: Use a stronger assertion");
+  expect(messages).toContain("Repair 1 of 3 for price.js passed SonarQube.");
+  expect(await f.git("rev-list", "--count", "main..HEAD")).toBe("2");
+  expect(await f.git("show", "-s", "--format=%B", "HEAD")).toMatch(/^Nightproof-Job: publish:price\.js:r1:repair$/m);
+  expect((await readGaps(f.nightDir)).map(g => g.state)).toEqual(["proven", "proven"]);
+  expect(plan.tags["issue-total"]).toContain("proven");
 }, 60_000);
+
+it("accepts a repair on the second attempt and tells Writer why Referee refused the first", async () => {
+  const f = await setup(["ERROR", "OK"], true);
+  await f.writer(unproven, repaired);
+  expect(await publish(f)).toBe("proven");
+  const calls = await f.calls();
+  expect(calls).toHaveLength(2);
+  expect(calls[0].prompt).not.toContain("Referee refused");
+  expect(calls[1].prompt).toContain("SonarQube gate ERROR");
+  expect(calls[1].prompt).toContain("Referee refused repair 1: The new test did not fail with the bug");
+  // The second attempt starts from the last proven file, not from the refused draft.
+  expect(JSON.parse(await readFile(join(f.batchDir, "repair-2.json"), "utf8")).before).toBe(authored);
+  const messages = f.events.map(e => e.message);
+  expect(messages).toContain("Referee refused repair 1 of 3 for price.js: The new test did not fail with the bug");
+  expect(messages).toContain("Repair 2 of 3 for price.js passed SonarQube.");
+  expect((await f.plan()).scans).toHaveLength(2);
+  expect(await f.git("show", "-s", "--format=%B", "HEAD")).toContain("Nightproof-Job: publish:price.js:r1:repair-2");
+  expect(await f.git("show", `HEAD:${testFile}`)).toBe(repaired.trim());
+  expect((await readGaps(f.nightDir)).map(g => g.state)).toEqual(["proven", "proven"]);
+}, 90_000);
+
+it("withdraws the tests after Referee refuses three repairs", async () => {
+  const f = await setup(["ERROR"], true);
+  await f.writer(unproven, unproven, unproven);
+  expect(await publish(f)).toBe("gave-up");
+  const calls = await f.calls();
+  expect(calls).toHaveLength(3);
+  expect(calls[2].prompt).toContain("Referee refused repair 2: The new test did not fail with the bug");
+  const messages = f.events.map(e => e.message);
+  for (const n of [1, 2, 3]) expect(messages).toContain(`Referee refused repair ${n} of 3 for price.js: The new test did not fail with the bug`);
+  expect(messages).toContain("Withdrawing 2 proven tests for price.js after 3 refused repairs.");
+  expect((await f.plan()).scans).toHaveLength(2);
+  expect(await f.git("diff", "--name-only", "main")).toBe("");
+  expect((await readGaps(f.nightDir)).map(g => g.state)).toEqual(["gave-up", "gave-up"]);
+}, 120_000);
+
+it("repairs again after SonarQube rejects a repair, starting from that proven repair", async () => {
+  const f = await setup(["ERROR", "ERROR", "OK"], true);
+  expect(await publish(f)).toBe("proven");
+  const calls = await f.calls();
+  expect(calls).toHaveLength(2);
+  expect(calls[1].prompt).toContain("SonarQube also rejected repair 1.");
+  expect(JSON.parse(await readFile(join(f.batchDir, "repair-2.json"), "utf8")).before).toBe(repaired);
+  expect(f.events.map(e => e.message)).toContain("SonarQube rejected repair 1 of 3 for price.js.");
+  expect((await f.plan()).scans).toHaveLength(3);
+  expect(await f.git("rev-list", "--count", "main..HEAD")).toBe("3");
+  expect(await f.git("show", `HEAD:${testFile}`)).toBe(repairOf(2).trim());
+}, 90_000);
+
+it("survives a SIGKILL during each repair attempt without repeating a finished attempt, commit or scan", async () => {
+  const f = await setup(["ERROR"]);
+  const input = join(f.directory, "worker.json");
+  await writeFile(input, JSON.stringify({ config: f.config, nightDir: f.nightDir, file: f.file, command: f.command }));
+  const worker = fileURLToPath(new URL("./fixtures/publish-worker.mjs", import.meta.url));
+  const kills = [["publish.repair", "Repair 1 of 3"], ["publish.commit"], ["publish.gate"], ["publish.repair", "Repair 2 of 3"],
+    ["publish.repair-refused", "repair 2"], ["publish.repair", "Repair 3 of 3"], ["publish.rejection"]];
+  for (const kill of kills) await expect(run(process.execPath, [worker, input, ...kill])).rejects.toMatchObject({ signal: "SIGKILL" });
+  await run(process.execPath, [worker, input]);
+  expect(await f.calls()).toHaveLength(3);
+  const plan = await f.plan();
+  expect(plan.scans).toHaveLength(5);
+  expect(new Set(plan.scans.map((s: { head: string }) => s.head)).size).toBe(5);
+  expect(await f.git("rev-list", "--count", "main..HEAD")).toBe("5");
+  const events = (await readFile(join(f.nightDir, "worker-events.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
+  const count = (name: string) => events.filter(e => e.event === `publish.${name}`).length;
+  expect(["repair", "repair-refused", "commit", "gate", "rejection"].map(count)).toEqual([3, 3, 4, 4, 1]);
+  expect(await f.git("diff", "--name-only", "main")).toBe("");
+  expect(await publish(f)).toBe("gave-up");
+}, 180_000);
+
+it.each(["during its repair", "while withdrawing"])("resumes a night saved by the single-repair version %s", async moment => {
+  const f = await setup(["ERROR", "OK"]);
+  if (moment === "while withdrawing") await f.writer(unproven);
+  const input = join(f.directory, "worker.json");
+  await writeFile(input, JSON.stringify({ config: f.config, nightDir: f.nightDir, file: f.file, command: f.command }));
+  const worker = fileURLToPath(new URL("./fixtures/publish-worker.mjs", import.meta.url));
+  const kill = moment === "while withdrawing" ? ["publish.repair-refused"] : ["publish.repair"];
+  await expect(run(process.execPath, [worker, input, ...kill])).rejects.toMatchObject({ signal: "SIGKILL" });
+  // Rewrite the receipt as the single-repair version saved it: none of the new steps, and a started withdrawal.
+  const path = join(f.batchDir, "progress.json");
+  const state = JSON.parse(await readFile(path, "utf8"));
+  state.steps = state.steps.filter((id: string) => !/^\d+:(sonar-asked|repair|repair-refused): /.test(id));
+  if (moment === "while withdrawing") state.steps.push(`2:rejection: rejected: ${state.versions[1].reason}`);
+  await writeFile(path, JSON.stringify(state));
+  expect(await publish(f)).toBe(moment === "while withdrawing" ? "gave-up" : "proven");
+  expect(await f.calls()).toHaveLength(1);
+  if (moment === "while withdrawing") {
+    expect(await f.git("diff", "--name-only", "main")).toBe("");
+    expect((await f.plan()).scans).toHaveLength(2);
+  } else expect(await f.git("show", "-s", "--format=%B", "HEAD")).toMatch(/^Nightproof-Job: publish:price\.js:r1:repair$/m);
+}, 90_000);
 
 it.each(["dirty", "untracked", "committed"])("refuses a forbidden %s branch file before pushing anything", async kind => {
   const f = await setup();
@@ -226,10 +329,10 @@ it("rejects an open issue in our tests even when the gate is green", async () =>
 it("does not accept a repair that stops catching a different proven gap", async () => {
   const f = await setup(["ERROR", "OK"], true);
   const path = join(f.directory, "plan.json");
-  const plan = JSON.parse(await readFile(path, "utf8"));
-  plan.steps[0].files[testFile] = repaired.replace("total(10)).toBe(20)", "total(10)).toBeGreaterThan(0)");
-  await writeFile(path, JSON.stringify(plan));
+  const weaker = repaired.replace("total(10)).toBe(20)", "total(10)).toBeGreaterThan(0)");
+  await writeFile(path, steps(weaker, weaker, weaker));
   expect(await publish(f)).toBe("gave-up");
+  expect(f.events.map(e => e.message)).toContain("Referee refused repair 3 of 3 for price.js: The new test did not fail with the bug");
   expect((await f.plan()).scans).toHaveLength(2);
   expect(await f.git("diff", "--name-only", "main")).toBe("");
   expect((await readGaps(f.nightDir)).every(g => g.state === "gave-up")).toBe(true);
@@ -258,23 +361,28 @@ async function publishOther(f: Awaited<ReturnType<typeof setup>>) {
 }
 
 it.each(["invalid repair", "unproven repair", "repair suite", "red gate", "new suite"])("keeps the next file publishable after %s gives up", async reason => {
-  const f = await setup(reason === "new suite" ? ["OK"] : ["ERROR", "ERROR", "OK"]);
-  if (reason === "invalid repair") await writeFile(join(f.directory, "plan.json"), JSON.stringify({ steps: [{ raw: "not JSON" }], calls: [] }));
-  if (reason === "unproven repair") await writeFile(join(f.directory, "plan.json"), JSON.stringify({ steps: [{ files: { [testFile]: repaired.replace("toBe(19)", "toBeGreaterThan(0)") } }], calls: [] }));
+  // Only repairs that reach SonarQube add scans before the revert's and the next file's.
+  const f = await setup(reason === "new suite" ? ["OK"] : reason === "red gate" ? ["ERROR", "ERROR", "ERROR", "ERROR", "ERROR", "OK"] : ["ERROR", "ERROR", "OK"]);
+  if (reason === "invalid repair") await writeFile(join(f.directory, "plan.json"), JSON.stringify({ steps: [1, 2, 3].map(() => ({ raw: "not JSON" })), calls: [] }));
+  if (reason === "unproven repair") await f.writer(unproven, unproven, unproven);
   if (reason === "new suite" || reason === "repair suite") {
     const real = tests.runTests;
     vi.spyOn(tests, "runTests").mockImplementation(async (...args) => {
-      if (args[1].full === f.config.tests.coverage && (await readFile(join(args[0], testFile), "utf8").catch(() => "")) === (reason === "new suite" ? authored : repaired)) {
+      const content = await readFile(join(args[0], testFile), "utf8").catch(() => "");
+      if (args[1].full === f.config.tests.coverage && (reason === "new suite" ? content === authored : content && content !== authored)) {
         return { state: "failed", ms: 1, output: "interaction with another suite", reason: "suite conflict" };
       }
       return real(...args);
     });
-    await expect(publish(f)).rejects.toThrow(/whole suite failed/);
+    // Each repair's suite failure is repeated once before it spends the attempt.
+    for (let i = 0; i < (reason === "repair suite" ? 3 : 1); i++) await expect(publish(f)).rejects.toThrow(/whole suite failed/);
     expect(await f.git("status", "--porcelain")).toBe("");
   }
   expect(await publish(f)).toBe("gave-up");
   expect((await readGaps(f.nightDir))[0].state).toBe("gave-up");
   expect(f.events.some(e => e.message.includes(reason.includes("suite") ? "interaction with another suite" : "rejected"))).toBe(true);
+  if (reason === "repair suite") expect(f.events.map(e => e.message)).toContain("The whole test suite rejected repair 3 of 3 for price.js.");
+  if (reason === "red gate") expect(f.events.map(e => e.message)).toContain("SonarQube rejected repair 3 of 3 for price.js.");
   expect(await f.git("diff", "--name-only", "main")).toBe("");
   await publishOther(f);
   expect(await f.git("diff", "--name-only", "main")).toBe("other.nightproof.test.ts");
@@ -283,7 +391,7 @@ it.each(["invalid repair", "unproven repair", "repair suite", "red gate", "new s
 }, 60_000);
 
 it.each(["OK", "ERROR"])("retries an older file against the current Nightproof head with gate %s", async status => {
-  const f = await setup(["OK", "OK", status, status, "OK"]);
+  const f = await setup(status === "OK" ? ["OK", "OK", "OK"] : ["OK", "OK", "ERROR", "ERROR", "ERROR", "ERROR", "OK"]);
   await f.update({ fail: "scanner" });
   await expect(publish(f)).rejects.toThrow(/scanner/);
   await f.update({ fail: undefined });
@@ -309,8 +417,8 @@ it("retries the scan after reverting without letting its red gate reject again",
   expect(await publish(f)).toBe("gave-up");
   expect(await f.git("rev-parse", "HEAD")).toBe(head);
   expect((await f.plan()).scans.at(-1).head).toBe(head);
-  expect(JSON.parse(await readFile(join(f.directory, "plan.json"), "utf8")).calls).toHaveLength(1);
-}, 60_000);
+  expect(await f.calls()).toHaveLength(3);
+}, 90_000);
 
 it("publishes a second proven batch in the same round with its own durable key", async () => {
   const f = await setup();

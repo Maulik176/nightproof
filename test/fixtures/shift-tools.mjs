@@ -27,7 +27,9 @@ if (basename(process.argv[1]) === 'pmset') {
       { original: 'amount * 2', replacement: 'amount * 3', userSees: 'The total is too high' });
     answer = { bugs };
   } else {
-    await writeFile('price.nightproof.test.ts', "import { it, expect } from 'vitest';\nimport { discount } from './price.js';\nit('discount', () => expect(discount(10)).toBe(9));\n");
+    // A gate repair keeps the proven title and asserts another exact value, so Referee can prove it again.
+    const amount = prompt.includes('Repair the existing tests') ? 20 : 10;
+    await writeFile('price.nightproof.test.ts', `import { it, expect } from 'vitest';\nimport { discount } from './price.js';\nit('discount', () => expect(discount(${amount})).toBe(${amount - 1}));\n`);
     answer = { kind: 'test', reason: 'Check the price after the discount.', quote: '' };
   }
   console.log(JSON.stringify({ outcome: { status: 'completed' }, final_text: JSON.stringify(answer), usage: { turn: { input_tokens: 23, output_tokens: 7 } } }));

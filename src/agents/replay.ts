@@ -9,6 +9,8 @@ type Batch = Progress & { dir: string };
 export type Incident = {
   time: string; file?: string; head?: string; finding?: string; repair?: string; repairHead?: string;
   withdrawn?: string; count?: number; result: string;
+  /** One line per repair, only when Writer tried more than one; a single repair keeps the older `repair` line. */
+  attempts?: { text: string; head?: string }[];
 };
 export type Replay = {
   incidents: Incident[]; withdrawn: Set<string>; revisions: Map<string, string>;
@@ -51,34 +53,53 @@ function refusal(reason?: string) {
   const prefix = "Referee rejected Writer’s repair";
   if (reason.endsWith("The new test did not fail with the bug")) return `${prefix}: it did not catch the planted bug.`;
   if (reason.endsWith("Use a single directly named test")) return `${prefix}: a single directly named test was required.`;
+  if (reason.endsWith("Preserve every proven test title")) return `${prefix}: it renamed, added or removed a test.`;
+  if (reason.endsWith("Test did not pass on the real code")) return `${prefix}: it did not pass on the real code.`;
+  if (/Earlier gap \S+ is no longer caught$/.test(reason)) return `${prefix}: it stopped catching an earlier gap.`;
   return `${prefix}: not every gap was proven.`;
+}
+// Why one of several repairs ended, from its own receipts: Referee, the whole suite or SonarQube.
+async function attempt(batch: Batch, version: Batch["versions"][number]) {
+  const head = sha(version.scanHead ?? version.head);
+  if (version.rejected === false) return { text: "Referee proved it and SonarQube passed.", head };
+  if (!version.rejected) return { text: "Not finished.", head };
+  const result = await scan(batch, head);
+  if (result) return { text: `SonarQube rejected it. ${finding(result) ?? ""}`.trimEnd(), head };
+  if (version.reason?.startsWith("Publish whole suite failed")) return { text: "The whole test suite failed with it." };
+  return { text: refusal(version.reason) };
 }
 
 // A repair push is not a withdrawal. Only a push *after* this batch's rejection step restores its file.
 function withdrawal(batch: Batch, events: LogEvent[]) {
   const steps = batch.steps ?? [];
-  const index = steps.findIndex(step => step.startsWith("2:rejection: "));
+  const index = steps.findIndex(step => /^\d+:rejection: /.test(step));
   if (index < 0) return;
-  const head = sha(steps.slice(index + 1).find(step => step.startsWith("2:push: "))?.slice(8));
+  const prefix = `${steps[index].split(":")[0]}:push: `;
+  const head = sha(steps.slice(index + 1).find(step => step.startsWith(prefix))?.slice(prefix.length));
   const rejected = events.findIndex(e => e.workItem === batch.key && e.event === "publish.rejection");
   if (!head || rejected < 0) return;
   const push = events.slice(rejected + 1).find(e => e.workItem === batch.key && e.event === "publish.push" && e.message === `Pushed ${head.slice(0, 8)}`);
   if (push) return { head, push };
 }
 async function describe(batch: Batch, event: LogEvent, events: LogEvent[], replay: Replay) {
-  const [first, repair] = batch.versions;
+  const [first, ...repairs] = batch.versions;
   const head = sha(first.scanHead ?? first.head);
   const incident: Incident = { time: event.time, file: batch.key.slice(8, batch.key.lastIndexOf(":")),
     head, finding: finding(await scan(batch, head)), result: "Recovery not confirmed." };
   replay.incidents.push(incident);
+  const repair = repairs.at(-1);
   if (!repair) return;
   incident.repairHead = sha(repair.scanHead ?? repair.head);
+  if (repairs.length > 1) {
+    incident.attempts = [];
+    for (const version of repairs) incident.attempts.push(await attempt(batch, version));
+  }
   if (repair.rejected === false && batch.outcome === "proven" && events.some(e => e.workItem === batch.key && e.event === "publish.gate" && e.message.includes("passed"))) {
-    incident.result = "Writer’s repair was accepted. SonarQube passed.";
+    incident.result = repairs.length > 1 ? `Writer’s repair ${repairs.length} was accepted. SonarQube passed.` : "Writer’s repair was accepted. SonarQube passed.";
     return;
   }
   if (!repair.rejected) return;
-  incident.repair = refusal(repair.reason);
+  if (!incident.attempts) incident.repair = refusal(repair.reason);
   const revert = withdrawal(batch, events);
   if (!revert) return;
   incident.withdrawn = revert.head;
@@ -112,7 +133,7 @@ export async function readReplay(dir: string, events: LogEvent[], url?: string):
   // A crash can leave only the scanner event, before publish.gate is recorded.
   for (const e of events.filter(e => e.event === "sonar.gate.rejected")) {
     const head = sha((e.data as { head?: string })?.head);
-    if (replay.incidents.some(i => head ? [i.head, i.repairHead, i.withdrawn].includes(head) : i.time === e.time)) continue;
+    if (replay.incidents.some(i => head ? [i.head, i.repairHead, i.withdrawn, ...(i.attempts ?? []).map(a => a.head)].includes(head) : i.time === e.time)) continue;
     replay.incidents.push({ time: e.time, head, result: "Recovery not confirmed." });
   }
   replay.incidents.sort((a, b) => a.time.localeCompare(b.time));
