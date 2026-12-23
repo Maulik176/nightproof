@@ -58,6 +58,13 @@ export async function readDraft(path: string): Promise<Draft> {
   } catch { return { model: "unknown", problem: "Invalid saved Writer handoff" }; }
 }
 
+/** The rules Referee applies to a repair, so Writer can meet them instead of guessing. */
+const repairRules = ["Repair the existing tests. Referee refuses a repair that adds, removes, renames or merges a test:",
+  "keep every directly named test and its literal title, and use no test.each or it.each.",
+  "If SonarQube asks for a parameterized test, move the shared steps into a helper function so the test bodies are no longer duplicates.",
+  "If it flags a generic assertion, assert the exact value that differs between the original code and the bug.",
+  "Referee still proves every gap in the file against its own bug."].join(" ");
+
 interface WriteOptions {
   config: NightproofConfig; nightDir: string; gap: Gap; log: HuntLog; pass: number; path: string;
   records: string[]; rejection?: VerifiedHandoff; command?: string; revision?: boolean;
@@ -101,7 +108,7 @@ export async function writeDraft(o: WriteOptions, request: ModelRequest): Promis
     const baseline = await inventory(copy);
     if (baseline.has(file) && !(await lstat(path)).isFile()) throw new Error("Expected a regular Nightproof test file");
     const original = await readOptional(path);
-    const context = [writerAgent.instructions, `Edit only ${file}. ${o.revision ? "Repair the existing tests; preserve their literal titles and do not add or remove cases." : "Preserve earlier tests. Add one uniquely named it/test with a literal title."}`,
+    const context = [writerAgent.instructions, `Edit only ${file}. ${o.revision ? repairRules : "Preserve earlier tests. Add one uniquely named it/test with a literal title."}`,
       "Stay inside this folder; never read files outside it, copy the project or run inline code. Do not simulate the bug; the Referee does that. Compare the original and the bug line by line, and test an input where they give different results.",
       `Run only this command from the root of your copy (${copy}) to check your test:\n${o.config.tests.file.replace("{file}", () => JSON.stringify(file))}`,
       "Never use pnpm, npm, npx or yarn, and never install anything.",
